@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Save, UserCircle2, Users } from 'lucide-react';
-import { Badge, Button, Card, EmptyState, Input, Switch } from '@/components/ui';
+import { Save, Users } from 'lucide-react';
+import { EntityHeader, MediaCard, ShelfSection } from '@/components/media/MediaPrimitives';
+import { Button, EmptyState, Input, Switch } from '@/components/ui';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -30,72 +31,74 @@ export const UserProfilePage: React.FC = () => {
       pushToast({ tone: 'success', title: 'Profile updated' });
     } else {
       setCurrentUser({ ...currentUser, displayName, bio, privateListening });
-      pushToast({ tone: 'info', title: 'Profile updated for current session' });
+      pushToast({ tone: 'info', title: 'Profile updated for session' });
     }
   };
 
   return (
     <div className="sn-page-container">
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <div
-            style={{
-              width: 64,
-              height: 64,
-              borderRadius: 'var(--radius-full)',
-              background: 'var(--accent-soft)',
-              color: 'var(--accent-primary)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <UserCircle2 size={36} />
-          </div>
-          <div>
-            <h1 style={{ fontSize: 26, fontWeight: 800 }}>{currentUser.displayName}</h1>
-            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-              @{currentUser.username} · {currentUser.followersCount} followers · {currentUser.followingCount} following
-            </p>
-          </div>
-        </div>
+      <EntityHeader
+        typeLabel="Profile"
+        title={currentUser.displayName}
+        description={currentUser.bio || undefined}
+        artworkSrc={currentUser.avatarPath}
+        circle
+        fallbackKind="artist"
+        meta={
+          <>
+            <span>@{currentUser.username}</span>
+            <span>·</span>
+            <span>{publicPlaylists.length} Public Playlists</span>
+            <span>·</span>
+            <span>{currentUser.followersCount} Followers</span>
+            <span>·</span>
+            <span>{currentUser.followingCount} Following</span>
+          </>
+        }
+      />
+
+      <div className="sn-action-bar">
         <Button variant="secondary" size="sm" onClick={() => navigate('settings-account')}>
           Account &amp; Sync Settings
         </Button>
       </div>
 
-      <div className="sn-grid-2">
-        <Card>
-          <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Edit Profile</h2>
-          <form onSubmit={(e) => void handleSaveProfile(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <Input label="Display Name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+      {publicPlaylists.length > 0 && (
+        <ShelfSection title="Public Playlists">
+          <div className="sn-shelf__grid">
+            {publicPlaylists.map((pl) => (
+              <MediaCard
+                key={pl.id}
+                title={pl.name}
+                subtitle={`${pl.trackCount} songs`}
+                artworkSrc={pl.artworkPath}
+                fallbackKind="playlist"
+                onClick={() => navigate('playlist-detail', { entityId: pl.id })}
+              />
+            ))}
+          </div>
+        </ShelfSection>
+      )}
+
+      <div className="sn-settings-col">
+        <section className="sn-settings-section">
+          <h2 className="sn-settings-section__title">Edit profile</h2>
+          <form onSubmit={(e) => void handleSaveProfile(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 460 }}>
+            <Input label="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
             <Input label="Bio" value={bio} onChange={(e) => setBio(e.target.value)} />
             <Switch
-              label="Private Listening Mode"
-              description="Pause sharing listening status with followers."
+              label="Private listening session"
+              description="Pause sharing listening activity with followers."
               checked={privateListening}
               onChange={setPrivateListening}
             />
-            <Button type="submit" variant="primary" size="sm" leftIcon={<Save size={14} />}>
-              Save Profile
-            </Button>
+            <div>
+              <Button type="submit" variant="primary" size="sm" leftIcon={<Save size={14} />}>
+                Save profile
+              </Button>
+            </div>
           </form>
-        </Card>
-
-        <Card elevated>
-          <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 10 }}>Account Status &amp; Public Playlists</h2>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-            <Badge tone={currentUser.isGuest ? 'neutral' : 'success'}>
-              {currentUser.isGuest ? 'Offline Guest Mode' : 'Registered Account'}
-            </Badge>
-            <Badge tone={currentUser.syncServerUrl ? 'success' : 'warning'}>
-              {currentUser.syncServerUrl ? 'Sync Server Connected' : 'Cloud Sync Unconfigured'}
-            </Badge>
-          </div>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-            Public playlists: {publicPlaylists.length}
-          </p>
-        </Card>
+        </section>
       </div>
     </div>
   );
@@ -107,29 +110,19 @@ export const FriendsActivityPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Friends Activity</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Live friend listening activity, collaborative playlists, and shared sessions.
-          </p>
-        </div>
-        <Badge tone={currentUser.syncServerUrl ? 'success' : 'warning'}>
-          {currentUser.syncServerUrl ? 'Sync Configured' : 'Sync Server Required'}
-        </Badge>
-      </div>
+      <h1 style={{ fontSize: 28, fontWeight: 700 }}>Friend Activity</h1>
 
       <EmptyState
-        icon={<Users size={22} />}
+        icon={<Users size={30} />}
         title={
           currentUser.syncServerUrl
-            ? 'No Followed Friends Listening Right Now'
-            : 'Multi-User Sync Server Not Configured'
+            ? 'No friends listening right now'
+            : 'Connect a sync server to see friend activity'
         }
         description={
           currentUser.syncServerUrl
-            ? `Connected to ${currentUser.syncServerUrl}. Follow friends to view live listening sessions.`
-            : 'SONORA never fabricates fake friends or simulated activity. Configure your self-hosted SONORA Sync Server URL in Account Settings to enable multi-user social activity.'
+            ? `Connected to ${currentUser.syncServerUrl}. Follow friends to view live listening activity.`
+            : 'Configure a SONORA Sync Server URL in Account Settings to enable multi-user friend activity and shared sessions.'
         }
         action={
           <Button variant="secondary" size="sm" onClick={() => navigate('settings-account')}>

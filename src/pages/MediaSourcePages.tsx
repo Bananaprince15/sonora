@@ -15,8 +15,9 @@ import {
   RotateCw,
   Trash2,
 } from 'lucide-react';
+import { MediaCard, ShelfSection } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
-import { Badge, Button, Card, EmptyState, Input, Tabs } from '@/components/ui';
+import { Badge, Button, EmptyState, Input, Tabs } from '@/components/ui';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -44,7 +45,7 @@ export const LocalFilesPage: React.FC = () => {
       pushToast({
         tone: 'warning',
         title: 'Desktop Runtime Required',
-        description: 'Native Explorer folder picker is available when running the desktop application.',
+        description: 'Native folder picker is available in the SONORA desktop app.',
       });
       return;
     }
@@ -60,7 +61,7 @@ export const LocalFilesPage: React.FC = () => {
         setScanning(false);
         pushToast({
           tone: res.ok ? 'success' : 'warning',
-          title: res.ok ? 'Folder Scanned' : 'Scan Notice',
+          title: res.ok ? 'Folder scanned' : 'Scan notice',
           description: res.message,
         });
       }
@@ -79,7 +80,7 @@ export const LocalFilesPage: React.FC = () => {
     setScanning(true);
     const res = await addLocalFolder(folderPath.trim());
     setScanning(false);
-    pushToast({ tone: res.ok ? 'success' : 'warning', title: res.ok ? 'Folder Scanned' : 'Scan Notice', description: res.message });
+    pushToast({ tone: res.ok ? 'success' : 'warning', title: res.ok ? 'Folder scanned' : 'Scan notice', description: res.message });
     if (res.ok) setFolderPath('');
   };
 
@@ -87,63 +88,54 @@ export const LocalFilesPage: React.FC = () => {
     setScanning(true);
     const msg = await rescanAllFolders();
     setScanning(false);
-    pushToast({ tone: 'info', title: 'Library Rescan Complete', description: msg });
+    pushToast({ tone: 'info', title: 'Rescan complete', description: msg });
   };
 
   return (
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Local Music Library</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Watched folders for FLAC, MP3, WAV, OGG, and M4A with Lofty tag/artwork extraction, duplicate detection, and missing-file checks.
+          <h1 style={{ fontSize: 28, fontWeight: 700 }}>Local Files</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
+            Play FLAC, MP3, WAV, OGG, and M4A directly from your folders. Local files are never uploaded.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Badge tone="accent">Never uploaded without consent</Badge>
-          <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} loading={scanning} onClick={() => void handleRescanAll()}>
-            Rescan All
-          </Button>
-        </div>
+        <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} loading={scanning} onClick={() => void handleRescanAll()}>
+          Rescan all
+        </Button>
       </div>
 
-      <Card>
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <form onSubmit={(e) => void handleAddFolder(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 220 }}>
+          <div style={{ flex: 1, minWidth: 240 }}>
             <Input
-              label="Add Watched Music Folder Path"
+              label="Music folder path"
               placeholder="C:\Users\YourName\Music or /home/user/Music"
               value={folderPath}
               onChange={(e) => setFolderPath(e.target.value)}
             />
           </div>
           <Button type="button" variant="secondary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => void handleBrowseFolder()}>
-            Browse Folder…
+            Browse folder…
           </Button>
           <Button type="submit" variant="primary" size="md" leftIcon={<FolderPlus size={15} />} loading={scanning}>
-            Add &amp; Scan
+            Add &amp; scan
           </Button>
         </form>
 
         {folders.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {folders.map((f) => (
               <div
                 key={f.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 12px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-surface-elevated)',
-                }}
+                className="sn-lib-row"
+                style={{ padding: '8px 10px', justifyContent: 'space-between' }}
               >
-                <div>
-                  <div className="font-mono" style={{ fontSize: 12.5 }}>{f.path}</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>
-                    {f.trackCount} tracks · {f.autoScan ? 'Auto-watching changes' : 'Manual scan'}
-                  </div>
+                <div className="sn-lib-row__meta">
+                  <span className="font-mono" style={{ fontSize: 13, color: 'var(--text-primary)' }}>{f.path}</span>
+                  <span className="sn-lib-row__sub">
+                    {f.trackCount} tracks · {f.autoScan ? 'Watching for changes' : 'Manual scan'}
+                  </span>
                 </div>
                 <Button variant="ghost" size="icon" aria-label={`Remove folder ${f.path}`} onClick={() => void removeLocalFolder(f.id)}>
                   <Trash2 size={14} />
@@ -152,14 +144,14 @@ export const LocalFilesPage: React.FC = () => {
             ))}
           </div>
         )}
-      </Card>
+      </section>
 
       <Tabs<'all' | 'duplicates' | 'missing'>
         layoutId="local-files-filter"
         value={filter}
         onChange={setFilter}
         options={[
-          { id: 'all', label: `All Local (${tracks.filter((t) => t.providerId === 'local').length})` },
+          { id: 'all', label: `All (${tracks.filter((t) => t.providerId === 'local').length})` },
           { id: 'duplicates', label: `Duplicates (${tracks.filter((t) => t.isDuplicate).length})` },
           { id: 'missing', label: `Missing (${tracks.filter((t) => t.isMissing).length})` },
         ]}
@@ -169,9 +161,9 @@ export const LocalFilesPage: React.FC = () => {
         tracks={localTracks}
         emptyFallback={
           <EmptyState
-            icon={<FolderOpen size={22} />}
-            title="No Matching Local Audio Files"
-            description="Enter any directory containing MP3, FLAC, WAV, OGG, or M4A audio files above to scan and play locally."
+            icon={<FolderOpen size={30} />}
+            title="No local audio files"
+            description="Add a folder containing FLAC, MP3, WAV, OGG, or M4A files above to index your music."
           />
         }
       />
@@ -187,68 +179,53 @@ export const DownloadsPage: React.FC = () => {
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Downloads &amp; Offline Library</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Resumable downloads strictly for permitted podcast enclosures, public-domain audiobooks, and authorized servers.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+          <h1 style={{ fontSize: 28, fontWeight: 700 }}>Downloads</h1>
           {storageUsage && (
-            <Badge tone="accent">
-              {storageUsage.completedCount} offline · {formatBytes(storageUsage.totalBytes)}
-            </Badge>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
+              {storageUsage.completedCount} offline files · {formatBytes(storageUsage.totalBytes)} used
+            </p>
           )}
-          <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} onClick={() => void refreshDownloads()}>
-            Refresh
-          </Button>
         </div>
+        <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} onClick={() => void refreshDownloads()}>
+          Refresh
+        </Button>
       </div>
 
       {downloads.length === 0 ? (
         <EmptyState
-          icon={<Download size={22} />}
-          title="No Active or Completed Downloads"
-          description="Download eligible podcast episodes or authorized tracks to play offline. SONORA never bypasses DRM."
+          icon={<Download size={30} />}
+          title="No downloads yet"
+          description="Download permitted podcast episodes or authorized tracks for offline playback."
         />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           {downloads.map((d) => {
             const pct = d.totalBytes > 0 ? Math.min(100, Math.round((d.bytesDownloaded / d.totalBytes) * 100)) : 0;
             return (
-              <Card key={d.id} elevated style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, padding: 14 }}>
+              <div key={d.id} className="sn-lib-row" style={{ padding: '10px 12px', justifyContent: 'space-between' }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Badge tone={d.status === 'completed' ? 'success' : d.status === 'failed' ? 'danger' : 'accent'}>
+                    <Badge tone={d.status === 'completed' ? 'success' : d.status === 'failed' ? 'danger' : 'neutral'}>
                       {d.status}
                     </Badge>
                     <span className="font-mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                       {formatBytes(d.bytesDownloaded)} {d.totalBytes > 0 ? `/ ${formatBytes(d.totalBytes)} (${pct}%)` : ''}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12.5, color: 'var(--text-tertiary)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {d.sourceUrl}
                   </div>
                   {d.errorMessage && <div style={{ fontSize: 12, color: 'var(--status-danger)', marginTop: 2 }}>{d.errorMessage}</div>}
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 4 }}>
                   {d.status === 'downloading' && (
-                    <Button
-                      variant="secondary"
-                      size="icon"
-                      aria-label="Pause download"
-                      onClick={() => void tauriClient.downloadPause(d.id).then(() => refreshDownloads())}
-                    >
-                      <Pause size={14} />
+                    <Button variant="ghost" size="icon" aria-label="Pause download" onClick={() => void tauriClient.downloadPause(d.id).then(() => refreshDownloads())}>
+                      <Pause size={15} />
                     </Button>
                   )}
                   {(d.status === 'paused' || d.status === 'failed') && (
-                    <Button
-                      variant="primary"
-                      size="icon"
-                      aria-label="Resume download"
-                      onClick={() => void tauriClient.downloadResume(d.id).then(() => refreshDownloads())}
-                    >
-                      <Play size={14} />
+                    <Button variant="ghost" size="icon" aria-label="Resume download" onClick={() => void tauriClient.downloadResume(d.id).then(() => refreshDownloads())}>
+                      <Play size={15} />
                     </Button>
                   )}
                   <Button
@@ -262,10 +239,10 @@ export const DownloadsPage: React.FC = () => {
                       });
                     }}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={15} />
                   </Button>
                 </div>
-              </Card>
+              </div>
             );
           })}
         </div>
@@ -301,21 +278,16 @@ export const PodcastsPage: React.FC = () => {
       setFeedUrl('');
       await refreshPodcasts();
       setSelectedPodcastId(res.data.id);
-      pushToast({ tone: 'success', title: `Subscribed to ${res.data.title}`, description: `${res.data.episodeCount} episodes indexed` });
+      pushToast({ tone: 'success', title: `Subscribed to ${res.data.title}`, description: `${res.data.episodeCount} episodes` });
     } else {
-      pushToast({ tone: 'error', title: 'Subscription Failed', description: res.error.message });
+      pushToast({ tone: 'error', title: 'Subscription failed', description: res.error.message });
     }
   };
 
   return (
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Podcasts</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Standard RSS/Atom podcast subscriptions with ±15s / ±30s skip, playback speed, progress resume, and episode downloads.
-          </p>
-        </div>
+        <h1 style={{ fontSize: 28, fontWeight: 700 }}>Podcasts</h1>
         <div style={{ display: 'flex', gap: 6 }}>
           <Button variant="secondary" size="sm" leftIcon={<RotateCcw size={13} />} onClick={() => seek(Math.max(0, positionMs - 15_000))}>
             -15s
@@ -326,73 +298,75 @@ export const PodcastsPage: React.FC = () => {
         </div>
       </div>
 
-      <Card>
-        <form onSubmit={(e) => void handleSubscribe(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
-          <div style={{ flex: 1 }}>
-            <Input
-              label="Subscribe via Podcast RSS Feed URL"
-              placeholder="https://feeds.example.org/podcast.xml"
-              value={feedUrl}
-              onChange={(e) => setFeedUrl(e.target.value)}
-            />
-          </div>
-          <Button type="submit" variant="primary" size="md" loading={subscribing}>
-            Subscribe
-          </Button>
-        </form>
-      </Card>
+      <form onSubmit={(e) => void handleSubscribe(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', maxWidth: 680 }}>
+        <div style={{ flex: 1 }}>
+          <Input
+            label="Subscribe via RSS feed URL"
+            placeholder="https://feeds.example.org/podcast.xml"
+            value={feedUrl}
+            onChange={(e) => setFeedUrl(e.target.value)}
+          />
+        </div>
+        <Button type="submit" variant="primary" size="md" loading={subscribing}>
+          Subscribe
+        </Button>
+      </form>
 
       {podcasts.length === 0 ? (
         <EmptyState
-          icon={<Mic2 size={22} />}
-          title="No Podcast Subscriptions Yet"
-          description="Enter any standard RSS 2.0 podcast feed URL above to subscribe, browse episodes, and download audio enclosures."
+          icon={<Mic2 size={30} />}
+          title="No podcast subscriptions"
+          description="Enter an RSS podcast feed URL above to follow shows and download episodes."
         />
       ) : (
-        <div className="sn-grid-2">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {podcasts.map((pod) => (
-              <Card
-                key={pod.id}
-                interactive
-                elevated={selectedPodcastId === pod.id}
-                onClick={() => setSelectedPodcastId(pod.id)}
-                style={{ cursor: 'pointer', padding: 14 }}
-              >
-                <div style={{ fontWeight: 700, fontSize: 15 }}>{pod.title}</div>
-                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{pod.author} · {pod.episodeCount} episodes</div>
-              </Card>
-            ))}
-          </div>
+        <>
+          <ShelfSection title="Your shows">
+            <div className="sn-shelf__grid">
+              {podcasts.map((pod) => (
+                <MediaCard
+                  key={pod.id}
+                  title={pod.title}
+                  subtitle={`${pod.author} · ${pod.episodeCount} episodes`}
+                  artworkSrc={pod.artworkUrl}
+                  fallbackIcon={<Mic2 size={32} />}
+                  onClick={() => setSelectedPodcastId(pod.id)}
+                />
+              ))}
+            </div>
+          </ShelfSection>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {episodes.map((ep) => (
-              <Card key={ep.id} style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>{ep.title}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{formatDuration(ep.durationMs)}</div>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leftIcon={<Download size={13} />}
-                  onClick={() => {
-                    void tauriClient
-                      .downloadStart({ entityType: 'episode', entityId: ep.id, sourceUrl: ep.audioUrl })
-                      .then((res) => {
-                        if (res.ok) {
-                          void refreshDownloads();
-                          pushToast({ tone: 'success', title: 'Episode download queued', description: ep.title });
-                        }
-                      });
-                  }}
-                >
-                  Download
-                </Button>
-              </Card>
-            ))}
-          </div>
-        </div>
+          {episodes.length > 0 && (
+            <ShelfSection title="Episodes">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {episodes.map((ep) => (
+                  <div key={ep.id} className="sn-lib-row" style={{ padding: '10px 12px', justifyContent: 'space-between' }}>
+                    <div className="sn-lib-row__meta">
+                      <span className="sn-lib-row__title">{ep.title}</span>
+                      <span className="sn-lib-row__sub">{formatDuration(ep.durationMs)}</span>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Download size={13} />}
+                      onClick={() => {
+                        void tauriClient
+                          .downloadStart({ entityType: 'episode', entityId: ep.id, sourceUrl: ep.audioUrl })
+                          .then((res) => {
+                            if (res.ok) {
+                              void refreshDownloads();
+                              pushToast({ tone: 'success', title: 'Episode download queued', description: ep.title });
+                            }
+                          });
+                      }}
+                    >
+                      Download
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </ShelfSection>
+          )}
+        </>
       )}
     </div>
   );
@@ -427,79 +401,74 @@ export const AudiobooksPage: React.FC = () => {
   return (
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Audiobooks</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Chaptered local M4B/MP3 audiobooks with bookmarks, variable speed, resume, and sleep timer.
-          </p>
-        </div>
+        <h1 style={{ fontSize: 28, fontWeight: 700 }}>Audiobooks</h1>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <Moon size={15} style={{ color: 'var(--accent-primary)' }} />
+          <Moon size={15} style={{ color: 'var(--text-secondary)', marginRight: 2 }} />
           {[null, 15, 30, 45, 60].map((mins) => (
-            <Button
+            <button
               key={String(mins)}
-              variant={
-                (mins === null && !sleepTimerEndAt) || (mins !== null && sleepTimerEndAt !== null)
-                  ? 'secondary'
-                  : 'ghost'
-              }
-              size="sm"
+              type="button"
+              className={`sn-chip ${
+                (mins === null && !sleepTimerEndAt) ? 'sn-chip--active' : ''
+              }`.trim()}
               onClick={() => {
                 setSleepTimerMinutes(mins);
                 pushToast({
                   tone: 'info',
-                  title: mins ? `Sleep timer set for ${mins} minutes` : 'Sleep timer turned off',
+                  title: mins ? `Sleep timer set for ${mins} minutes` : 'Sleep timer off',
                 });
               }}
             >
               {mins ? `${mins}m` : 'Off'}
-            </Button>
+            </button>
           ))}
         </div>
       </div>
 
-      <Card>
-        <form onSubmit={(e) => void handleAddBookmark(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
-          <div style={{ flex: 1 }}>
-            <Input
-              label={`Add Bookmark at ${formatDuration(positionMs)}`}
-              placeholder="Chapter note or memorable quote..."
-              value={bookmarkNote}
-              onChange={(e) => setBookmarkNote(e.target.value)}
-            />
-          </div>
-          <Button type="submit" variant="primary" size="md" leftIcon={<Bookmark size={14} />}>
-            Save Bookmark
-          </Button>
-        </form>
-        {bookmarks.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 }}>
-            {bookmarks.map((bm) => (
-              <div key={bm.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '6px 10px', background: 'var(--bg-surface-elevated)', borderRadius: 'var(--radius-sm)' }}>
-                <span>{bm.note}</span>
-                <span className="font-mono">{formatDuration(bm.positionMs)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+      <form onSubmit={(e) => void handleAddBookmark(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', maxWidth: 680 }}>
+        <div style={{ flex: 1 }}>
+          <Input
+            label={`Bookmark at ${formatDuration(positionMs)}`}
+            placeholder="Chapter note or quote..."
+            value={bookmarkNote}
+            onChange={(e) => setBookmarkNote(e.target.value)}
+          />
+        </div>
+        <Button type="submit" variant="secondary" size="md" leftIcon={<Bookmark size={14} />}>
+          Save bookmark
+        </Button>
+      </form>
+
+      {bookmarks.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 680 }}>
+          {bookmarks.map((bm) => (
+            <div key={bm.id} className="sn-lib-row" style={{ padding: '8px 10px', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 13.5 }}>{bm.note}</span>
+              <span className="font-mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                {formatDuration(bm.positionMs)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {audiobooks.length === 0 ? (
         <EmptyState
-          icon={<BookOpen size={22} />}
-          title="No Audiobooks Added Yet"
-          description="Drop local M4B or MP3 audiobook folders into Local Files to browse chapters, save bookmarks, and track reading progress."
+          icon={<BookOpen size={30} />}
+          title="No audiobooks yet"
+          description="Add local M4B or MP3 audiobook folders via Local Files to track chapters, progress, and bookmarks."
         />
       ) : (
-        <div className="sn-card-grid">
+        <div className="sn-shelf__grid">
           {audiobooks.map((b) => (
-            <Card key={b.id} elevated style={{ padding: 14 }}>
-              <div style={{ fontWeight: 700 }}>{b.title}</div>
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{b.author}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginTop: 4 }}>
-                {formatDuration(b.positionMs)} / {formatDuration(b.totalDurationMs)}
-              </div>
-            </Card>
+            <MediaCard
+              key={b.id}
+              title={b.title}
+              subtitle={`${b.author} · ${formatDuration(b.positionMs)} / ${formatDuration(b.totalDurationMs)}`}
+              artworkSrc={b.artworkPath}
+              fallbackIcon={<BookOpen size={32} />}
+              onClick={() => {}}
+            />
           ))}
         </div>
       )}

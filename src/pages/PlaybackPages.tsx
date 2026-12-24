@@ -6,10 +6,10 @@ import {
   RotateCcw,
   Save,
   Search,
-  Sliders,
   Trash2,
 } from 'lucide-react';
-import { Badge, Button, Card, EmptyState, Input, Slider, Switch } from '@/components/ui';
+import { Artwork } from '@/components/media/MediaPrimitives';
+import { Button, EmptyState, Input, Slider, Switch } from '@/components/ui';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -54,7 +54,7 @@ export const QueuePage: React.FC = () => {
     if (queue.length === 0) return;
     const pl = await createPlaylist({
       name: `Queue Session (${new Date().toLocaleDateString()})`,
-      description: `Saved from active playback queue (${queue.length} tracks)`,
+      description: `Saved from playback queue (${queue.length} tracks)`,
     });
     if (pl) {
       for (const t of queue) {
@@ -67,19 +67,14 @@ export const QueuePage: React.FC = () => {
   return (
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Playback Queue</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Drag tracks to reorder upcoming playback, remove entries, or save your queue as a playlist.
-          </p>
-        </div>
+        <h1 style={{ fontSize: 28, fontWeight: 700 }}>Queue</h1>
         {queue.length > 0 && (
           <div style={{ display: 'flex', gap: 8 }}>
             <Button variant="secondary" size="sm" leftIcon={<Save size={14} />} onClick={() => void handleSaveAsPlaylist()}>
               Save as Playlist
             </Button>
-            <Button variant="danger" size="sm" leftIcon={<Trash2 size={14} />} onClick={clearQueue}>
-              Clear Queue
+            <Button variant="ghost" size="sm" onClick={clearQueue}>
+              Clear queue
             </Button>
           </div>
         )}
@@ -87,59 +82,97 @@ export const QueuePage: React.FC = () => {
 
       {queue.length === 0 ? (
         <EmptyState
-          icon={<ListOrdered size={22} />}
-          title="No Tracks in Queue"
-          description="Play any album, playlist, or local track to populate your playback queue."
+          icon={<ListOrdered size={30} />}
+          title="No tracks in queue"
+          description="Play any album, playlist, or song to start your queue."
         />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {queue.map((track, idx) => (
-            <Card
-              key={`${track.id}-${idx}`}
-              elevated={idx === queueIndex}
-              draggable
-              onDragStart={() => setDragIdx(idx)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragIdx !== null && dragIdx !== idx) {
-                  reorderQueue(dragIdx, idx);
-                }
-                setDragIdx(null);
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                padding: '10px 14px',
-                borderColor: idx === queueIndex ? 'var(--accent-primary)' : undefined,
-              }}
-            >
-              <GripVertical size={15} style={{ color: 'var(--text-tertiary)', cursor: 'grab' }} />
-              <button
-                type="button"
-                className="sn-link-btn"
-                style={{ flex: 1, minWidth: 0 }}
-                onClick={() => setQueue(queue, idx, true)}
-              >
-                <div style={{ fontWeight: 600 }}>
-                  {idx + 1}. {track.title}{' '}
-                  {currentTrack?.id === track.id && idx === queueIndex && (
-                    <Badge tone="accent" style={{ marginLeft: 8 }}>Now Playing</Badge>
-                  )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {currentTrack && queueIndex >= 0 && (
+            <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-secondary)' }}>Now playing</h2>
+              <div className="sn-track-row">
+                <span className="sn-track-row__num sn-track-row__num--active" style={{ textAlign: 'center' }}>
+                  1
+                </span>
+                <div className="sn-track-row__title-cell">
+                  <Artwork src={currentTrack.artworkPath} alt={currentTrack.title} size={40} sharp />
+                  <div className="sn-track-row__titles">
+                    <span className="sn-track-row__name sn-track-row__name--active">{currentTrack.title}</span>
+                    <span className="sn-track-row__artist">{currentTrack.artistName}</span>
+                  </div>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  {track.artistName} · {track.albumTitle}
+                <span className="sn-track-row__album">{currentTrack.albumTitle}</span>
+                <div className="sn-track-row__actions">
+                  <span className="sn-track-row__duration">{formatDuration(currentTrack.durationMs)}</span>
                 </div>
-              </button>
-              <span className="font-mono tabular-nums" style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                {formatDuration(track.durationMs)}
-              </span>
-              <Button variant="ghost" size="icon" aria-label={`Remove ${track.title}`} onClick={() => removeFromQueue(idx)}>
-                <Trash2 size={14} />
-              </Button>
-            </Card>
-          ))}
+              </div>
+            </section>
+          )}
+
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 4 }}>
+              Next in queue
+            </h2>
+            {queue.map((track, idx) => {
+              const isCurrent = idx === queueIndex;
+              return (
+                <div
+                  key={`${track.id}-${idx}`}
+                  draggable
+                  className="sn-track-row"
+                  onDragStart={() => setDragIdx(idx)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (dragIdx !== null && dragIdx !== idx) {
+                      reorderQueue(dragIdx, idx);
+                    }
+                    setDragIdx(null);
+                  }}
+                >
+                  <div className="sn-track-row__index-cell">
+                    <GripVertical size={15} style={{ color: 'var(--text-tertiary)', cursor: 'grab' }} />
+                  </div>
+                  <button
+                    type="button"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      minWidth: 0,
+                      border: 'none',
+                      background: 'transparent',
+                      textAlign: 'left',
+                      padding: 0,
+                    }}
+                    onClick={() => setQueue(queue, idx, true)}
+                  >
+                    <Artwork src={track.artworkPath} alt={track.title} size={40} sharp />
+                    <div className="sn-track-row__titles">
+                      <span className={`sn-track-row__name ${isCurrent ? 'sn-track-row__name--active' : ''}`.trim()}>
+                        {track.title}
+                      </span>
+                      <span className="sn-track-row__artist">{track.artistName}</span>
+                    </div>
+                  </button>
+                  <span className="sn-track-row__album">{track.albumTitle}</span>
+                  <div className="sn-track-row__actions">
+                    <span className="sn-track-row__duration">{formatDuration(track.durationMs)}</span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Remove ${track.title}`}
+                      className="sn-track-row__hover-action"
+                      style={{ width: 28, height: 28 }}
+                      onClick={() => removeFromQueue(idx)}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
         </div>
       )}
     </div>
@@ -204,7 +237,7 @@ export const LyricsPage: React.FC = () => {
       }
       pushToast({ tone: 'success', title: 'Lyrics loaded from LRCLIB' });
     } else if (res.ok) {
-      pushToast({ tone: 'info', title: 'No authorized lyrics found on LRCLIB for this track' });
+      pushToast({ tone: 'info', title: 'No authorized lyrics found on LRCLIB' });
     } else {
       pushToast({ tone: 'warning', title: 'Lyrics lookup unavailable', description: res.error.message });
     }
@@ -214,10 +247,12 @@ export const LyricsPage: React.FC = () => {
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Lyrics</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Embedded tags, sidecar `.lrc` synced lines with click-to-seek, and opt-in LRCLIB lookup.
-          </p>
+          <h1 style={{ fontSize: 28, fontWeight: 700 }}>Lyrics</h1>
+          {currentTrack && (
+            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
+              {currentTrack.title} · {currentTrack.artistName}
+            </p>
+          )}
         </div>
         {currentTrack && (
           <Button variant="secondary" size="sm" leftIcon={<Search size={14} />} loading={fetching} onClick={() => void handleFetchLrclib()}>
@@ -228,21 +263,21 @@ export const LyricsPage: React.FC = () => {
 
       {!currentTrack ? (
         <EmptyState
-          icon={<MicVocal size={22} />}
-          title="No Track Active"
-          description="Start playing a track to view embedded, sidecar .lrc, or LRCLIB synchronized lyrics."
+          icon={<MicVocal size={30} />}
+          title="No track active"
+          description="Start playing a song to view embedded, sidecar .lrc, or LRCLIB synchronized lyrics."
         />
       ) : record?.isInstrumental ? (
         <EmptyState
-          icon={<MicVocal size={22} />}
-          title="Instrumental Track"
+          icon={<MicVocal size={30} />}
+          title="Instrumental track"
           description={`"${currentTrack.title}" is marked as an instrumental recording.`}
         />
       ) : syncedLines.length > 0 ? (
-        <Card elevated style={{ maxHeight: 540, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <Badge tone="accent" style={{ alignSelf: 'flex-start' }}>Synchronized · {record?.source}</Badge>
+        <div style={{ maxWidth: 780, display: 'flex', flexDirection: 'column', gap: 14, padding: '12px 0' }}>
           {syncedLines.map((line, idx) => {
             const isActive = idx === activeLineIdx;
+            const isPast = idx < activeLineIdx;
             return (
               <button
                 key={`${line.timeMs}-${idx}`}
@@ -253,32 +288,31 @@ export const LyricsPage: React.FC = () => {
                   background: 'none',
                   border: 'none',
                   textAlign: 'left',
-                  cursor: 'pointer',
-                  padding: '6px 8px',
-                  borderRadius: 'var(--radius-sm)',
-                  fontSize: isActive ? 22 : 17,
-                  fontWeight: isActive ? 800 : 500,
-                  color: isActive ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                  transition: 'all 180ms ease',
+                  padding: '2px 0',
+                  fontSize: 'clamp(22px, 2.4vw, 30px)',
+                  fontWeight: 700,
+                  lineHeight: 1.35,
+                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  opacity: isActive ? 1 : isPast ? 0.55 : 0.72,
+                  transition: 'color 150ms ease, opacity 150ms ease',
                 }}
               >
                 {line.text || '♪'}
               </button>
             );
           })}
-        </Card>
+        </div>
       ) : record?.plainLyrics ? (
-        <Card elevated>
-          <Badge tone="neutral" style={{ marginBottom: 12 }}>Plain Lyrics · {record.source}</Badge>
-          <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font-sans)', fontSize: 15, lineHeight: 1.8 }}>
+        <div style={{ maxWidth: 740 }}>
+          <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font-sans)', fontSize: 18, fontWeight: 500, lineHeight: 1.75, color: 'var(--text-primary)' }}>
             {record.plainLyrics}
           </pre>
-        </Card>
+        </div>
       ) : (
         <EmptyState
-          icon={<MicVocal size={22} />}
-          title={`No Local Lyrics for "${currentTrack.title}"`}
-          description="Place a matching .lrc file alongside your audio file or click 'Lookup via LRCLIB' to fetch authorized synchronized lyrics."
+          icon={<MicVocal size={30} />}
+          title={`No lyrics for "${currentTrack.title}"`}
+          description="Place a matching .lrc file alongside your track or look up authorized lyrics via LRCLIB."
           action={
             <Button variant="primary" size="sm" loading={fetching} onClick={() => void handleFetchLrclib()}>
               Lookup via LRCLIB
@@ -338,7 +372,7 @@ export const EqualizerPage: React.FC = () => {
     if (res.ok) {
       setCustomName('');
       await hydrateAll();
-      pushToast({ tone: 'success', title: `Saved custom EQ preset "${res.data.name}"` });
+      pushToast({ tone: 'success', title: `Saved EQ preset "${res.data.name}"` });
     } else {
       pushToast({ tone: 'warning', title: 'Preset saved for session', description: res.error.message });
     }
@@ -346,17 +380,11 @@ export const EqualizerPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>10-Band Equalizer &amp; Live DSP</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            Real-time stereo biquad filter bank applied directly inside the native Rust audio output pipeline.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Badge tone={eqEnabled ? 'accent' : 'neutral'}>{eqEnabled ? eqPresetName : 'Bypassed'}</Badge>
+      <div className="sn-settings-col">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <h1 style={{ fontSize: 28, fontWeight: 700 }}>Equalizer</h1>
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             leftIcon={<RotateCcw size={14} />}
             onClick={() =>
@@ -369,100 +397,107 @@ export const EqualizerPage: React.FC = () => {
               })
             }
           >
-            Reset Flat
+            Reset flat
           </Button>
         </div>
-      </div>
 
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Sliders size={17} style={{ color: 'var(--accent-primary)' }} />
-            <h2 style={{ fontSize: 16, fontWeight: 700 }}>Presets (14 Built-in + Custom)</h2>
-          </div>
-          <Switch label="EQ Active" checked={eqEnabled} onChange={(v) => setEqState({ eqEnabled: v })} />
-        </div>
+        <section className="sn-settings-section">
+          <Switch
+            label="Equalizer"
+            description="Apply 10-band stereo biquad filtering directly in the audio pipeline."
+            checked={eqEnabled}
+            onChange={(v) => setEqState({ eqEnabled: v })}
+          />
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>
-          {Object.keys(EQ_PRESETS).map((name) => (
-            <Button key={name} variant={eqPresetName === name ? 'primary' : 'secondary'} size="sm" onClick={() => applyPreset(name)}>
-              {name}
-            </Button>
-          ))}
-          {eqPresets
-            .filter((p) => !p.isBuiltin && !EQ_PRESETS[p.name])
-            .map((p) => (
-              <Button key={p.id} variant={eqPresetName === p.name ? 'primary' : 'secondary'} size="sm" onClick={() => applyPreset(p.name, p.bandsDb)}>
-                {p.name}
-              </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {Object.keys(EQ_PRESETS).map((name) => (
+              <button
+                key={name}
+                type="button"
+                className={`sn-chip ${eqPresetName === name ? 'sn-chip--active' : ''}`.trim()}
+                onClick={() => applyPreset(name)}
+              >
+                {name}
+              </button>
             ))}
-        </div>
+            {eqPresets
+              .filter((p) => !p.isBuiltin && !EQ_PRESETS[p.name])
+              .map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`sn-chip ${eqPresetName === p.name ? 'sn-chip--active' : ''}`.trim()}
+                  onClick={() => applyPreset(p.name, p.bandsDb)}
+                >
+                  {p.name}
+                </button>
+              ))}
+          </div>
 
-        <div className="sn-grid-2">
-          {EQ_BAND_LABELS.map((label, idx) => (
+          <div className="sn-grid-2" style={{ marginTop: 8 }}>
+            {EQ_BAND_LABELS.map((label, idx) => (
+              <Slider
+                key={label}
+                label={label}
+                min={-12}
+                max={12}
+                step={0.5}
+                value={eqBandsDb[idx] ?? 0}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`}
+                onChange={(v) => updateBand(idx, v)}
+              />
+            ))}
+          </div>
+
+          <div className="sn-grid-3" style={{ marginTop: 8 }}>
             <Slider
-              key={label}
-              label={label}
+              label="Preamp"
               min={-12}
               max={12}
               step={0.5}
-              value={eqBandsDb[idx] ?? 0}
+              value={eqPreampDb}
               formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`}
-              onChange={(v) => updateBand(idx, v)}
+              onChange={(v) => setEqState({ eqPreampDb: v })}
             />
-          ))}
-        </div>
-
-        <div className="sn-grid-3" style={{ marginTop: 18 }}>
-          <Slider
-            label="Preamp Gain"
-            min={-12}
-            max={12}
-            step={0.5}
-            value={eqPreampDb}
-            formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`}
-            onChange={(v) => setEqState({ eqPreampDb: v })}
-          />
-          <Slider
-            label="Bass Boost Shelf"
-            min={-12}
-            max={12}
-            step={0.5}
-            value={bassBoostDb}
-            formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`}
-            onChange={(v) => setEqState({ bassBoostDb: v, eqEnabled: true })}
-          />
-          <Slider
-            label="Treble Shelf"
-            min={-12}
-            max={12}
-            step={0.5}
-            value={trebleBoostDb}
-            formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`}
-            onChange={(v) => setEqState({ trebleBoostDb: v, eqEnabled: true })}
-          />
-        </div>
-
-        <form onSubmit={(e) => void handleSaveCustom(e)} style={{ display: 'flex', gap: 10, marginTop: 18, alignItems: 'flex-end' }}>
-          <div style={{ flex: 1 }}>
-            <Input
-              label="Save Custom EQ Profile"
-              placeholder="e.g. Studio Headphones Reference"
-              value={customName}
-              onChange={(e) => setCustomName(e.target.value)}
+            <Slider
+              label="Bass Boost"
+              min={-12}
+              max={12}
+              step={0.5}
+              value={bassBoostDb}
+              formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`}
+              onChange={(v) => setEqState({ bassBoostDb: v, eqEnabled: true })}
+            />
+            <Slider
+              label="Treble"
+              min={-12}
+              max={12}
+              step={0.5}
+              value={trebleBoostDb}
+              formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`}
+              onChange={(v) => setEqState({ trebleBoostDb: v, eqEnabled: true })}
             />
           </div>
-          <Button type="submit" variant="primary" size="md" leftIcon={<Save size={14} />}>
-            Save Profile
-          </Button>
-        </form>
-      </Card>
 
-      <Card>
-        <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>Output, Normalization &amp; Transitions</h2>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form onSubmit={(e) => void handleSaveCustom(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', marginTop: 8 }}>
+            <div style={{ flex: 1 }}>
+              <Input
+                label="Save custom preset"
+                placeholder="e.g. Studio Headphones"
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+              />
+            </div>
+            <Button type="submit" variant="secondary" size="md" leftIcon={<Save size={14} />}>
+              Save
+            </Button>
+          </form>
+        </section>
+
+        <section className="sn-settings-section">
+          <h2 className="sn-settings-section__title">Playback &amp; Output DSP</h2>
           <Slider
-            label="Crossfade Duration"
+            label="Crossfade"
             min={0}
             max={12}
             step={1}
@@ -471,7 +506,7 @@ export const EqualizerPage: React.FC = () => {
             onChange={(v) => setCrossfadeMs(v * 1000)}
           />
           <Slider
-            label="Stereo Balance"
+            label="Balance"
             min={-1}
             max={1}
             step={0.05}
@@ -482,8 +517,8 @@ export const EqualizerPage: React.FC = () => {
           <Switch label="Gapless Playback" checked={gaplessEnabled} onChange={setGaplessEnabled} />
           <Switch label="ReplayGain / Volume Normalization" checked={normalizationEnabled} onChange={setNormalizationEnabled} />
           <Switch label="Mono Audio Downmix" checked={monoAudio} onChange={setMonoAudio} />
-        </div>
-      </Card>
+        </section>
+      </div>
     </div>
   );
 };

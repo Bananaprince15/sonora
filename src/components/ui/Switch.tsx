@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'framer-motion';
 
 export interface SwitchProps {
   checked: boolean;
@@ -26,12 +25,12 @@ export const Switch: React.FC<SwitchProps> = ({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <label
           htmlFor={switchId}
-          style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)', cursor: 'pointer' }}
+          style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)', cursor: 'pointer' }}
         >
           {label}
         </label>
         {description && (
-          <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{description}</span>
+          <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{description}</span>
         )}
       </div>
       <button
@@ -43,11 +42,7 @@ export const Switch: React.FC<SwitchProps> = ({
         className="sn-switch"
         onClick={() => onChange(!checked)}
       >
-        <motion.span
-          className="sn-switch__thumb"
-          animate={{ x: checked ? 20 : 0 }}
-          transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-        />
+        <span className="sn-switch__thumb" />
       </button>
     </div>
   );

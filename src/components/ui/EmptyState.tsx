@@ -15,25 +15,10 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
 }) => {
   return (
     <div className="sn-empty">
-      <div
-        style={{
-          width: 44,
-          height: 44,
-          borderRadius: 'var(--radius-full)',
-          background: 'var(--accent-soft)',
-          color: 'var(--accent-primary)',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        {icon}
-      </div>
-      <h3 style={{ fontSize: 15, fontWeight: 700 }}>{title}</h3>
-      <p style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 420 }}>
-        {description}
-      </p>
-      {action && <div style={{ marginTop: 6 }}>{action}</div>}
+      <div className="sn-empty__icon">{icon}</div>
+      <h3 className="sn-empty__title">{title}</h3>
+      <p className="sn-empty__desc">{description}</p>
+      {action && <div style={{ marginTop: 8 }}>{action}</div>}
     </div>
   );
 };

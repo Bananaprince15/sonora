@@ -24,6 +24,10 @@ export const Slider: React.FC<SliderProps> = ({
   const generatedId = React.useId();
   const sliderId = id ?? generatedId;
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
+  const isBipolar = min < 0 && max > 0;
+  const zeroPct = isBipolar ? ((0 - min) / (max - min)) * 100 : 0;
+  const startPct = isBipolar ? Math.min(zeroPct, pct) : 0;
+  const endPct = isBipolar ? Math.max(zeroPct, pct) : pct;
 
   return (
     <div className="sn-slider-wrap">
@@ -38,14 +42,18 @@ export const Slider: React.FC<SliderProps> = ({
       <input
         id={sliderId}
         type="range"
-        className="sn-slider"
+        className="sn-slider sn-slider--always-thumb"
         min={min}
         max={max}
         step={step}
         value={value}
-        style={{
-          background: `linear-gradient(to right, var(--accent-primary) ${pct}%, var(--bg-surface-active) ${pct}%)`,
-        }}
+        style={
+          {
+            '--slider-pct': `${pct}%`,
+            '--slider-start': `${startPct}%`,
+            '--slider-end': `${endPct}%`,
+          } as React.CSSProperties
+        }
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </div>

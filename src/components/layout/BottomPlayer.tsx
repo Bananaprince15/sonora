@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Heart,
   ListOrdered,
   Maximize2,
   MicVocal,
-  Minimize2,
-  Music2,
   Pause,
+  PictureInPicture2,
   Play,
+  PlaySquare,
   Repeat,
   Repeat1,
   Shuffle,
@@ -15,10 +16,12 @@ import {
   SkipForward,
   Sliders,
   Speaker,
+  Volume1,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Artwork } from '@/components/media/MediaPrimitives';
+import { Tooltip } from '@/components/ui';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -52,30 +55,47 @@ export const BottomPlayer: React.FC = () => {
     toggleCurrentTrackLike,
   } = usePlayerStore();
 
-  const { toggleRightSidebar, setPlayerViewMode } = useLayoutStore();
+  const { rightSidebarOpen, rightSidebarTab, toggleRightSidebar, setPlayerViewMode } = useLayoutStore();
   const navigate = useNavigationStore((s) => s.navigate);
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!devicesOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setDevicesOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDevicesOpen(false);
+    };
+    window.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [devicesOpen]);
 
   const isPlaying = status === 'playing';
   const effectiveVolume = muted ? 0 : Math.round(volume * 100);
-  const progressPct = durationMs > 0 ? (positionMs / durationMs) * 100 : 0;
+  const progressPct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
-  const cycleSpeed = () => {
-    const idx = SPEED_STEPS.indexOf(playbackSpeed);
-    const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length] ?? 1.0;
-    setPlaybackSpeed(next);
-  };
+  const VolumeIcon =
+    muted || effectiveVolume === 0 ? VolumeX : effectiveVolume < 50 ? Volume1 : Volume2;
 
   return (
     <footer className="sn-player-bar" aria-label="Music playback controls">
-      {/* Left: Track identity */}
+      {/* Left: Track Artwork, Title, Artist & Like */}
       <div className="sn-player-bar__track">
         <div className="sn-artwork-thumb">
-          {currentTrack?.artworkPath ? (
-            <img src={currentTrack.artworkPath} alt={currentTrack.albumTitle} />
-          ) : (
-            <Music2 size={20} />
-          )}
+          <Artwork
+            src={currentTrack?.artworkPath}
+            alt={currentTrack?.albumTitle ?? 'No track'}
+            size={56}
+            sharp
+          />
         </div>
 
         <div className="sn-player-bar__meta">
@@ -84,7 +104,7 @@ export const BottomPlayer: React.FC = () => {
               <button
                 type="button"
                 className="sn-link-btn"
-                style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}
+                style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)' }}
                 onClick={() => navigate('track-detail', { entityId: currentTrack.id })}
               >
                 {currentTrack.title}
@@ -104,93 +124,93 @@ export const BottomPlayer: React.FC = () => {
             </>
           ) : (
             <>
-              <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                No track loaded
+              <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-secondary)' }}>
+                Nothing playing
               </span>
               <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                Ready for playback
+                Select a track to play
               </span>
             </>
           )}
         </div>
 
-        <Button
-          variant="ghost"
-          size="icon"
+        <button
+          type="button"
+          className="sn-transport-icon"
           aria-label={currentTrack?.liked ? 'Unlike current track' : 'Like current track'}
           disabled={!currentTrack}
           onClick={toggleCurrentTrackLike}
-          style={{ width: 32, height: 32 }}
+          style={{
+            color: currentTrack?.liked ? 'var(--accent-primary)' : undefined,
+          }}
         >
           <Heart
             size={16}
             fill={currentTrack?.liked ? 'var(--accent-primary)' : 'none'}
-            style={{ color: currentTrack?.liked ? 'var(--accent-primary)' : undefined }}
           />
-        </Button>
+        </button>
       </div>
 
-      {/* Center: Transport + Progress */}
+      {/* Center: Transport Controls + Scrubber */}
       <div className="sn-player-bar__controls">
         <div className="sn-transport-row">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Toggle shuffle"
-            aria-pressed={shuffle}
-            onClick={toggleShuffle}
-            style={{
-              width: 32,
-              height: 32,
-              color: shuffle ? 'var(--accent-primary)' : undefined,
-            }}
-          >
-            <Shuffle size={15} />
-          </Button>
+          <Tooltip content={shuffle ? 'Disable shuffle' : 'Enable shuffle'}>
+            <button
+              type="button"
+              className={`sn-transport-icon ${shuffle ? 'sn-transport-icon--active' : ''}`.trim()}
+              aria-label="Toggle shuffle"
+              aria-pressed={shuffle}
+              onClick={toggleShuffle}
+            >
+              <Shuffle size={16} />
+            </button>
+          </Tooltip>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Previous track"
-            onClick={previousTrack}
-            style={{ width: 34, height: 34 }}
-          >
-            <SkipBack size={17} />
-          </Button>
+          <Tooltip content="Previous">
+            <button
+              type="button"
+              className="sn-transport-icon"
+              aria-label="Previous track"
+              onClick={previousTrack}
+            >
+              <SkipBack size={18} fill="currentColor" strokeWidth={0} />
+            </button>
+          </Tooltip>
 
-          <Button
-            variant="primary"
-            size="icon"
+          <button
+            type="button"
+            className="sn-transport-play"
             aria-label={isPlaying ? 'Pause' : 'Play'}
             onClick={togglePlayPause}
-            style={{ width: 40, height: 40 }}
           >
-            {isPlaying ? <Pause size={18} /> : <Play size={18} style={{ marginLeft: 2 }} />}
-          </Button>
+            {isPlaying ? (
+              <Pause size={16} fill="currentColor" strokeWidth={0} />
+            ) : (
+              <Play size={16} fill="currentColor" strokeWidth={0} style={{ marginLeft: 2 }} />
+            )}
+          </button>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Next track"
-            onClick={nextTrack}
-            style={{ width: 34, height: 34 }}
-          >
-            <SkipForward size={17} />
-          </Button>
+          <Tooltip content="Next">
+            <button
+              type="button"
+              className="sn-transport-icon"
+              aria-label="Next track"
+              onClick={nextTrack}
+            >
+              <SkipForward size={18} fill="currentColor" strokeWidth={0} />
+            </button>
+          </Tooltip>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Repeat mode: ${repeatMode}`}
-            onClick={cycleRepeat}
-            style={{
-              width: 32,
-              height: 32,
-              color: repeatMode !== 'off' ? 'var(--accent-primary)' : undefined,
-            }}
-          >
-            {repeatMode === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
-          </Button>
+          <Tooltip content={`Repeat: ${repeatMode}`}>
+            <button
+              type="button"
+              className={`sn-transport-icon ${repeatMode !== 'off' ? 'sn-transport-icon--active' : ''}`.trim()}
+              aria-label={`Repeat mode: ${repeatMode}`}
+              onClick={cycleRepeat}
+            >
+              {repeatMode === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+            </button>
+          </Tooltip>
         </div>
 
         <div className="sn-progress-row">
@@ -205,108 +225,137 @@ export const BottomPlayer: React.FC = () => {
             max={Math.max(1, durationMs)}
             value={Math.min(positionMs, Math.max(1, durationMs))}
             disabled={!currentTrack}
-            style={{
-              background: `linear-gradient(to right, var(--accent-primary) ${progressPct}%, var(--bg-surface-active) ${progressPct}%)`,
-            }}
+            style={{ '--slider-pct': `${progressPct}%` } as React.CSSProperties}
             onChange={(e) => seek(Number(e.target.value))}
           />
           <span className="sn-time-label">{formatDuration(durationMs)}</span>
         </div>
       </div>
 
-      {/* Right: Speed, Lyrics, Queue, Output Device, Volume, Mini & Fullscreen */}
-      <div className="sn-player-bar__right">
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label="Cycle playback speed"
-          onClick={cycleSpeed}
-          style={{ padding: '0 8px', height: 28, fontSize: 11.5 }}
-          className="font-mono"
-        >
-          {playbackSpeed.toFixed(2).replace(/\.00$/, '')}x
-        </Button>
+      {/* Right: Now Playing, Lyrics, Queue, Devices/Speed, Volume, Mini & Fullscreen */}
+      <div className="sn-player-bar__right" ref={popoverRef}>
+        <Tooltip content="Now Playing view">
+          <button
+            type="button"
+            className={`sn-transport-icon ${
+              rightSidebarOpen && rightSidebarTab === 'now-playing' ? 'sn-transport-icon--active' : ''
+            }`.trim()}
+            aria-label="Toggle Now Playing view"
+            onClick={() => toggleRightSidebar('now-playing')}
+          >
+            <PlaySquare size={16} />
+          </button>
+        </Tooltip>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Toggle lyrics panel"
-          onClick={() => toggleRightSidebar('lyrics')}
-          style={{ width: 32, height: 32 }}
-        >
-          <MicVocal size={15} />
-        </Button>
+        <Tooltip content="Lyrics">
+          <button
+            type="button"
+            className={`sn-transport-icon ${
+              rightSidebarOpen && rightSidebarTab === 'lyrics' ? 'sn-transport-icon--active' : ''
+            }`.trim()}
+            aria-label="Toggle lyrics panel"
+            onClick={() => toggleRightSidebar('lyrics')}
+          >
+            <MicVocal size={16} />
+          </button>
+        </Tooltip>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Toggle queue panel"
-          onClick={() => toggleRightSidebar('queue')}
-          style={{ width: 32, height: 32 }}
-        >
-          <ListOrdered size={15} />
-        </Button>
+        <Tooltip content="Queue">
+          <button
+            type="button"
+            className={`sn-transport-icon ${
+              rightSidebarOpen && rightSidebarTab === 'queue' ? 'sn-transport-icon--active' : ''
+            }`.trim()}
+            aria-label="Toggle queue panel"
+            onClick={() => toggleRightSidebar('queue')}
+          >
+            <ListOrdered size={16} />
+          </button>
+        </Tooltip>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Open equalizer"
-          onClick={() => navigate('equalizer')}
-          style={{ width: 32, height: 32 }}
-        >
-          <Sliders size={15} />
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Select audio output device"
-          onClick={() => setDevicesOpen((v) => !v)}
-          style={{ width: 32, height: 32 }}
-        >
-          <Speaker size={15} />
-        </Button>
+        <Tooltip content="Output device & speed">
+          <button
+            type="button"
+            className={`sn-transport-icon ${devicesOpen ? 'sn-transport-icon--active' : ''}`.trim()}
+            aria-label="Select audio output device"
+            onClick={() => setDevicesOpen((v) => !v)}
+          >
+            <Speaker size={16} />
+          </button>
+        </Tooltip>
 
         {devicesOpen && (
           <div className="sn-popover" role="menu" aria-label="Audio output devices">
-            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-tertiary)', padding: '4px 8px 6px' }}>
-              AUDIO OUTPUT DEVICE
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', padding: '6px 10px 4px' }}>
+              Audio Output
             </div>
-            {outputDevices.map((dev) => (
-              <button
-                key={dev.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selectedDeviceId === dev.id}
-                className="sn-context-menu__item"
-                style={{
-                  color: selectedDeviceId === dev.id ? 'var(--accent-primary)' : undefined,
-                  fontWeight: selectedDeviceId === dev.id ? 600 : 400,
-                }}
-                onClick={() => {
-                  setSelectedDeviceId(dev.id);
-                  setDevicesOpen(false);
-                }}
-              >
-                <span>{dev.name}</span>
-                {dev.isDefault && (
-                  <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>Default</span>
-                )}
-              </button>
-            ))}
+            {outputDevices.map((dev) => {
+              const selected = selectedDeviceId === dev.id;
+              return (
+                <button
+                  key={dev.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  className="sn-context-menu__item"
+                  style={{ color: selected ? 'var(--accent-primary)' : undefined }}
+                  onClick={() => {
+                    setSelectedDeviceId(dev.id);
+                    setDevicesOpen(false);
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {dev.name}
+                  </span>
+                  {selected && <Check size={14} />}
+                </button>
+              );
+            })}
+
+            <div className="sn-context-menu__sep" />
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', padding: '4px 10px 6px' }}>
+              Playback Speed
+            </div>
+            <div style={{ display: 'flex', gap: 4, padding: '0 8px 6px' }}>
+              {SPEED_STEPS.map((step) => (
+                <button
+                  key={step}
+                  type="button"
+                  className={`sn-chip ${playbackSpeed === step ? 'sn-chip--active' : ''}`.trim()}
+                  style={{ height: 26, padding: '0 8px', fontSize: 11.5 }}
+                  onClick={() => setPlaybackSpeed(step)}
+                >
+                  {step}x
+                </button>
+              ))}
+            </div>
+
+            <div className="sn-context-menu__sep" />
+            <button
+              type="button"
+              role="menuitem"
+              className="sn-context-menu__item"
+              onClick={() => {
+                navigate('equalizer');
+                setDevicesOpen(false);
+              }}
+            >
+              <span>Open Equalizer</span>
+              <Sliders size={14} style={{ color: 'var(--text-secondary)' }} />
+            </button>
           </div>
         )}
 
         <div className="sn-volume-cluster">
-          <Button
-            variant="ghost"
-            size="icon"
+          <button
+            type="button"
+            className="sn-transport-icon"
             aria-label={muted ? 'Unmute' : 'Mute'}
             onClick={toggleMute}
-            style={{ width: 30, height: 30 }}
+            style={{ width: 28, height: 28 }}
           >
-            {muted || effectiveVolume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
-          </Button>
+            <VolumeIcon size={16} />
+          </button>
           <input
             type="range"
             aria-label="Volume"
@@ -314,32 +363,34 @@ export const BottomPlayer: React.FC = () => {
             min={0}
             max={100}
             value={effectiveVolume}
-            style={{
-              background: `linear-gradient(to right, var(--accent-primary) ${effectiveVolume}%, var(--bg-surface-active) ${effectiveVolume}%)`,
-            }}
+            style={{ '--slider-pct': `${effectiveVolume}%` } as React.CSSProperties}
             onChange={(e) => setVolume(Number(e.target.value) / 100)}
           />
         </div>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Switch to mini-player"
-          onClick={() => setPlayerViewMode('mini')}
-          style={{ width: 30, height: 30 }}
-        >
-          <Minimize2 size={14} />
-        </Button>
+        <Tooltip content="Mini-player">
+          <button
+            type="button"
+            className="sn-transport-icon"
+            aria-label="Switch to mini-player"
+            onClick={() => setPlayerViewMode('mini')}
+            style={{ width: 28, height: 28 }}
+          >
+            <PictureInPicture2 size={15} />
+          </button>
+        </Tooltip>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Switch to full-screen player"
-          onClick={() => setPlayerViewMode('fullscreen')}
-          style={{ width: 30, height: 30 }}
-        >
-          <Maximize2 size={14} />
-        </Button>
+        <Tooltip content="Full screen">
+          <button
+            type="button"
+            className="sn-transport-icon"
+            aria-label="Switch to full-screen player"
+            onClick={() => setPlayerViewMode('fullscreen')}
+            style={{ width: 28, height: 28 }}
+          >
+            <Maximize2 size={15} />
+          </button>
+        </Tooltip>
       </div>
     </footer>
   );

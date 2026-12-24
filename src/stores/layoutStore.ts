@@ -15,7 +15,7 @@ interface PersistedLayout {
 }
 
 const DEFAULT_LAYOUT: PersistedLayout = {
-  leftSidebarWidth: 248,
+  leftSidebarWidth: 280,
   leftSidebarCollapsed: false,
   rightSidebarWidth: 332,
   rightSidebarOpen: true,
@@ -30,7 +30,7 @@ function loadLayout(): PersistedLayout {
     if (!raw) return DEFAULT_LAYOUT;
     const parsed = JSON.parse(raw) as Partial<PersistedLayout>;
     return {
-      leftSidebarWidth: clamp(parsed.leftSidebarWidth ?? DEFAULT_LAYOUT.leftSidebarWidth, 200, 340),
+      leftSidebarWidth: clamp(parsed.leftSidebarWidth ?? DEFAULT_LAYOUT.leftSidebarWidth, 220, 380),
       leftSidebarCollapsed: Boolean(parsed.leftSidebarCollapsed),
       rightSidebarWidth: clamp(parsed.rightSidebarWidth ?? DEFAULT_LAYOUT.rightSidebarWidth, 280, 440),
       rightSidebarOpen: parsed.rightSidebarOpen ?? DEFAULT_LAYOUT.rightSidebarOpen,
@@ -88,7 +88,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   playerViewMode: 'normal',
   createPlaylistModalOpen: false,
   setLeftSidebarWidth: (width) => {
-    set({ leftSidebarWidth: clamp(Math.round(width), 200, 340) });
+    set({ leftSidebarWidth: clamp(Math.round(width), 220, 380) });
     persistSnapshot(get);
   },
   toggleLeftSidebarCollapsed: () => {

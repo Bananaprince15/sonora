@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'framer-motion';
 
 export interface TabOption<T extends string> {
   id: T;
@@ -19,7 +18,6 @@ export function Tabs<T extends string>({
   options,
   value,
   onChange,
-  layoutId = 'sonora-tab-pill',
   ariaLabel = 'View sections',
 }: TabsProps<T>): React.ReactElement {
   return (
@@ -35,13 +33,6 @@ export function Tabs<T extends string>({
             className={`sn-tab ${active ? 'sn-tab--active' : ''}`.trim()}
             onClick={() => onChange(opt.id)}
           >
-            {active && (
-              <motion.span
-                layoutId={layoutId}
-                className="sn-tab__pill"
-                transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-              />
-            )}
             <span className="sn-tab__label">
               {opt.icon}
               {opt.label}

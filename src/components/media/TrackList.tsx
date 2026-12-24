@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { GripVertical, Heart, MoreHorizontal, Play } from 'lucide-react';
-import { Badge, Button } from '@/components/ui';
+import { Clock3, GripVertical, Heart, MoreHorizontal, Pause, Play } from 'lucide-react';
+import { Artwork } from '@/components/media/MediaPrimitives';
+import { Button } from '@/components/ui';
 import { ContextMenu } from '@/components/ui/ContextMenu';
 import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
@@ -13,6 +14,9 @@ import { formatDuration } from '@/utils/format';
 interface TrackListProps {
   tracks: TrackRecordIpc[];
   draggable?: boolean;
+  showHeader?: boolean;
+  showAlbum?: boolean;
+  showArtwork?: boolean;
   onReorder?: (fromIndex: number, toIndex: number) => void;
   onRemoveAt?: (index: number) => void;
   emptyFallback?: React.ReactNode;
@@ -22,12 +26,15 @@ const ROW_HEIGHT = 54;
 const OVERSCAN = 8;
 
 /**
- * High-performance virtualized TrackList supporting tens of thousands of tracks,
- * drag-and-drop reordering, keyboard play, and right-click context menus.
+ * Virtualized Spotify-style TrackList supporting tens of thousands of tracks,
+ * drag-and-drop reordering, double-click/button playback, and right-click context menus.
  */
 export const TrackList: React.FC<TrackListProps> = ({
   tracks,
   draggable = false,
+  showHeader = true,
+  showAlbum = true,
+  showArtwork = true,
   onReorder,
   onRemoveAt,
   emptyFallback,
@@ -38,6 +45,8 @@ export const TrackList: React.FC<TrackListProps> = ({
   const [menuState, setMenuState] = useState<{ x: number; y: number; index: number } | null>(null);
 
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
+  const status = usePlayerStore((s) => s.status);
+  const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
   const setQueue = usePlayerStore((s) => s.setQueue);
   const addToQueue = usePlayerStore((s) => s.addToQueue);
   const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
@@ -46,7 +55,7 @@ export const TrackList: React.FC<TrackListProps> = ({
   const pushToast = useUiStore((s) => s.pushToast);
 
   const shouldVirtualize = tracks.length > 80;
-  const viewportHeight = 520;
+  const viewportHeight = 540;
 
   const { startIdx, endIdx, offsetY } = useMemo(() => {
     if (!shouldVirtualize) {
@@ -63,9 +72,13 @@ export const TrackList: React.FC<TrackListProps> = ({
   }
 
   const playAt = (index: number) => {
+    const chosen = tracks[index];
+    if (chosen && chosen.id === currentTrackId) {
+      togglePlayPause();
+      return;
+    }
     const domainTracks = tracks.map(toDomainTrack);
     setQueue(domainTracks, index, true);
-    const chosen = tracks[index];
     if (chosen && tauriClient.isDesktop()) {
       void tauriClient.playbackRecordEvent({
         trackId: chosen.id,
@@ -81,10 +94,10 @@ export const TrackList: React.FC<TrackListProps> = ({
     if (!track) return [];
     const domain = toDomainTrack(track);
     const items: ContextMenuEntry[] = [
-      { id: 'play', label: 'Play Now', onSelect: () => playAt(index) },
+      { id: 'play', label: 'Play', onSelect: () => playAt(index) },
       {
         id: 'next',
-        label: 'Play Next',
+        label: 'Play next',
         onSelect: () => {
           playNextInQueue(domain);
           pushToast({ tone: 'info', title: 'Queued to play next', description: track.title });
@@ -92,7 +105,7 @@ export const TrackList: React.FC<TrackListProps> = ({
       },
       {
         id: 'queue',
-        label: 'Add to Queue',
+        label: 'Add to queue',
         onSelect: () => {
           addToQueue(domain);
           pushToast({ tone: 'info', title: 'Added to queue', description: track.title });
@@ -100,17 +113,27 @@ export const TrackList: React.FC<TrackListProps> = ({
       },
       {
         id: 'like',
-        label: track.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs',
+        label: track.liked ? 'Remove from your Liked Songs' : 'Save to your Liked Songs',
         onSelect: () => void toggleLikeTrack(track.id),
       },
       {
+        id: 'artist',
+        label: 'Go to artist',
+        onSelect: () => navigate('artist-detail', { entityId: track.artistId ?? track.artistName }),
+      },
+      {
+        id: 'album',
+        label: 'Go to album',
+        onSelect: () => navigate('album-detail', { entityId: track.albumId ?? track.albumTitle }),
+      },
+      {
         id: 'details',
-        label: 'Track Info & Edit Tags',
+        label: 'Track info & edit tags',
         onSelect: () => navigate('track-detail', { entityId: track.id }),
       },
       {
         id: 'copy',
-        label: 'Copy Track Info',
+        label: 'Copy track info',
         onSelect: () => {
           void navigator.clipboard?.writeText(`${track.artistName} — ${track.title} (${track.albumTitle})`);
           pushToast({ tone: 'success', title: 'Copied track info to clipboard' });
@@ -118,7 +141,7 @@ export const TrackList: React.FC<TrackListProps> = ({
       },
     ];
 
-    const manualPlaylists = playlists.filter((p) => !p.isSmart).slice(0, 3);
+    const manualPlaylists = playlists.filter((p) => !p.isSmart).slice(0, 4);
     for (const pl of manualPlaylists) {
       items.push({
         id: `pl-${pl.id}`,
@@ -133,7 +156,7 @@ export const TrackList: React.FC<TrackListProps> = ({
     if (onRemoveAt) {
       items.push({
         id: 'remove',
-        label: 'Remove from list',
+        label: 'Remove from this playlist',
         danger: true,
         onSelect: () => onRemoveAt(index),
       });
@@ -144,147 +167,159 @@ export const TrackList: React.FC<TrackListProps> = ({
   const slice = tracks.slice(startIdx, endIdx);
 
   return (
-    <div
-      ref={containerRef}
-      onScroll={(e) => {
-        if (shouldVirtualize) setScrollTop(e.currentTarget.scrollTop);
-      }}
-      style={{
-        maxHeight: shouldVirtualize ? viewportHeight : undefined,
-        overflowY: shouldVirtualize ? 'auto' : undefined,
-        borderRadius: 'var(--radius-md)',
-        border: '1px solid var(--border-subtle)',
-        background: 'var(--bg-surface)',
-      }}
-    >
-      <div style={{ height: shouldVirtualize ? tracks.length * ROW_HEIGHT : undefined, position: 'relative' }}>
-        <div style={{ transform: shouldVirtualize ? `translateY(${offsetY}px)` : undefined }}>
-          {slice.map((track, relIdx) => {
-            const idx = startIdx + relIdx;
-            const active = currentTrackId === track.id;
-            return (
-              <div
-                key={`${track.id}-${idx}`}
-                draggable={draggable}
-                onDragStart={() => setDragIndex(idx)}
-                onDragOver={(e) => {
-                  if (draggable) e.preventDefault();
-                }}
-                onDrop={() => {
-                  if (draggable && dragIndex !== null && dragIndex !== idx) {
-                    onReorder?.(dragIndex, idx);
-                  }
-                  setDragIndex(null);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setMenuState({ x: e.clientX, y: e.clientY, index: idx });
-                }}
-                style={{
-                  height: ROW_HEIGHT,
-                  display: 'grid',
-                  gridTemplateColumns: '38px minmax(180px, 2fr) minmax(120px, 1.2fr) 92px 76px 76px',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '0 14px',
-                  borderBottom: '1px solid var(--border-subtle)',
-                  background: active ? 'var(--accent-soft)' : 'transparent',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {draggable && <GripVertical size={14} style={{ color: 'var(--text-tertiary)', cursor: 'grab' }} />}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Play ${track.title}`}
-                    onClick={() => playAt(idx)}
-                    style={{ width: 28, height: 28, color: active ? 'var(--accent-primary)' : undefined }}
-                  >
-                    <Play size={13} />
-                  </Button>
-                </div>
+    <div className="sn-track-table">
+      {showHeader && (
+        <div
+          className={`sn-track-table__head ${!showAlbum ? 'sn-track-table__head--compact' : ''}`.trim()}
+          aria-hidden="true"
+        >
+          <span style={{ textAlign: 'center' }}>#</span>
+          <span>Title</span>
+          {showAlbum && <span>Album</span>}
+          <span style={{ display: 'flex', justifyContent: 'flex-end', paddingRight: 32 }}>
+            <Clock3 size={15} />
+          </span>
+        </div>
+      )}
 
-                <div style={{ minWidth: 0 }}>
-                  <button
-                    type="button"
-                    className="sn-link-btn"
-                    style={{
-                      fontWeight: 600,
-                      fontSize: 13.5,
-                      color: active ? 'var(--accent-primary)' : 'var(--text-primary)',
-                      width: '100%',
-                    }}
-                    onClick={() => navigate('track-detail', { entityId: track.id })}
-                  >
-                    {track.title}
-                  </button>
-                  <button
-                    type="button"
-                    className="sn-link-btn"
-                    style={{ fontSize: 12, color: 'var(--text-secondary)', width: '100%' }}
-                    onClick={() =>
-                      navigate('artist-detail', { entityId: track.artistId ?? track.artistName })
+      <div
+        ref={containerRef}
+        onScroll={(e) => {
+          if (shouldVirtualize) setScrollTop(e.currentTarget.scrollTop);
+        }}
+        style={{
+          maxHeight: shouldVirtualize ? viewportHeight : undefined,
+          overflowY: shouldVirtualize ? 'auto' : undefined,
+        }}
+      >
+        <div style={{ height: shouldVirtualize ? tracks.length * ROW_HEIGHT : undefined, position: 'relative' }}>
+          <div style={{ transform: shouldVirtualize ? `translateY(${offsetY}px)` : undefined }}>
+            {slice.map((track, relIdx) => {
+              const idx = startIdx + relIdx;
+              const active = currentTrackId === track.id;
+              const isPlaying = active && status === 'playing';
+              return (
+                <div
+                  key={`${track.id}-${idx}`}
+                  draggable={draggable}
+                  className={`sn-track-row ${!showAlbum ? 'sn-track-row--compact' : ''}`.trim()}
+                  onDoubleClick={() => playAt(idx)}
+                  onDragStart={() => setDragIndex(idx)}
+                  onDragOver={(e) => {
+                    if (draggable) e.preventDefault();
+                  }}
+                  onDrop={() => {
+                    if (draggable && dragIndex !== null && dragIndex !== idx) {
+                      onReorder?.(dragIndex, idx);
                     }
-                  >
-                    {track.artistName}
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  className="sn-link-btn"
-                  style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}
-                  onClick={() =>
-                    navigate('album-detail', { entityId: track.albumId ?? track.albumTitle })
-                  }
+                    setDragIndex(null);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMenuState({ x: e.clientX, y: e.clientY, index: idx });
+                  }}
                 >
-                  {track.albumTitle}
-                </button>
+                  <div className="sn-track-row__index-cell">
+                    {draggable ? (
+                      <GripVertical size={14} style={{ color: 'var(--text-tertiary)', cursor: 'grab' }} />
+                    ) : (
+                      <span className={`sn-track-row__num ${active ? 'sn-track-row__num--active' : ''}`.trim()}>
+                        {idx + 1}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="sn-track-row__play-btn"
+                      aria-label={`Play ${track.title}`}
+                      onClick={() => playAt(idx)}
+                    >
+                      {isPlaying ? (
+                        <Pause size={14} fill="currentColor" strokeWidth={0} />
+                      ) : (
+                        <Play size={14} fill="currentColor" strokeWidth={0} style={{ marginLeft: 1 }} />
+                      )}
+                    </button>
+                  </div>
 
-                <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
-                  {track.isMissing && <Badge tone="danger">Missing</Badge>}
-                  {!track.isMissing && track.codec && (
-                    <Badge tone="neutral">{track.codec.toUpperCase()}</Badge>
+                  <div className="sn-track-row__title-cell">
+                    {showArtwork && (
+                      <div className="sn-track-row__thumb">
+                        <Artwork src={track.artworkPath} alt={track.albumTitle} size={40} sharp />
+                      </div>
+                    )}
+                    <div className="sn-track-row__titles">
+                      <button
+                        type="button"
+                        className={`sn-link-btn sn-track-row__name ${active ? 'sn-track-row__name--active' : ''}`.trim()}
+                        onClick={() => navigate('track-detail', { entityId: track.id })}
+                      >
+                        {track.title}
+                        {track.isMissing && (
+                          <span style={{ color: 'var(--status-danger)', fontSize: 11, marginLeft: 8 }}>
+                            (Missing)
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-link-btn sn-track-row__artist"
+                        onClick={() =>
+                          navigate('artist-detail', { entityId: track.artistId ?? track.artistName })
+                        }
+                      >
+                        {track.artistName}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showAlbum && (
+                    <button
+                      type="button"
+                      className="sn-link-btn sn-track-row__album"
+                      onClick={() =>
+                        navigate('album-detail', { entityId: track.albumId ?? track.albumTitle })
+                      }
+                    >
+                      {track.albumTitle}
+                    </button>
                   )}
-                </div>
 
-                <span
-                  className="font-mono tabular-nums"
-                  style={{ fontSize: 12, color: 'var(--text-tertiary)', textAlign: 'right' }}
-                >
-                  {formatDuration(track.durationMs)}
-                </span>
+                  <div className="sn-track-row__actions">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={track.liked ? `Unlike ${track.title}` : `Like ${track.title}`}
+                      className={`sn-track-row__hover-action ${track.liked ? 'sn-track-row__hover-action--visible' : ''}`.trim()}
+                      style={{ width: 28, height: 28 }}
+                      onClick={() => void toggleLikeTrack(track.id)}
+                    >
+                      <Heart
+                        size={15}
+                        fill={track.liked ? 'var(--accent-primary)' : 'none'}
+                        style={{ color: track.liked ? 'var(--accent-primary)' : undefined }}
+                      />
+                    </Button>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={track.liked ? `Unlike ${track.title}` : `Like ${track.title}`}
-                    style={{ width: 28, height: 28 }}
-                    onClick={() => void toggleLikeTrack(track.id)}
-                  >
-                    <Heart
-                      size={14}
-                      fill={track.liked ? 'var(--accent-primary)' : 'none'}
-                      style={{ color: track.liked ? 'var(--accent-primary)' : undefined }}
-                    />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Actions for ${track.title}`}
-                    style={{ width: 28, height: 28 }}
-                    onClick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setMenuState({ x: rect.left, y: rect.bottom + 4, index: idx });
-                    }}
-                  >
-                    <MoreHorizontal size={14} />
-                  </Button>
+                    <span className="sn-track-row__duration">{formatDuration(track.durationMs)}</span>
+
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Actions for ${track.title}`}
+                      className="sn-track-row__hover-action"
+                      style={{ width: 28, height: 28 }}
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setMenuState({ x: rect.left - 170, y: rect.bottom + 4, index: idx });
+                      }}
+                    >
+                      <MoreHorizontal size={16} />
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </div>
 

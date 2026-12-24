@@ -1,19 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Copy,
   Disc3,
   Download,
+  Edit3,
+  Heart,
   ListMusic,
   Music2,
-  Play,
   Plus,
   Save,
+  Share2,
   Shuffle,
-  Sparkles,
   Trash2,
   User,
 } from 'lucide-react';
+import {
+  EntityHeader,
+  MediaCard,
+  PlayFab,
+  ShelfSection,
+} from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
-import { Badge, Button, Card, EmptyState, Input, Switch } from '@/components/ui';
+import { Button, EmptyState, Input, Modal, Switch } from '@/components/ui';
 import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -25,13 +33,14 @@ import { formatDuration } from '@/utils/format';
 export const PlaylistDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
   const navigate = useNavigationStore((s) => s.navigate);
-  const { playlists, refreshPlaylists } = useLibraryStore();
-  const setQueue = usePlayerStore((s) => s.setQueue);
+  const { playlists, currentUser, refreshPlaylists, duplicatePlaylist, deletePlaylist } = useLibraryStore();
+  const { setQueue, toggleShuffle } = usePlayerStore();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const playlist = playlists.find((p) => p.id === entityId) ?? null;
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
   const [rules, setRules] = useState<SmartRuleIpc[]>([]);
+  const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [editPublic, setEditPublic] = useState(false);
@@ -57,14 +66,16 @@ export const PlaylistDetailPage: React.FC = () => {
     return (
       <div className="sn-page-container">
         <EmptyState
-          icon={<ListMusic size={22} />}
-          title="Playlist Not Found"
+          icon={<ListMusic size={30} />}
+          title="Playlist not found"
           description="Select an existing playlist or create a new one."
           action={<Button variant="secondary" size="sm" onClick={() => navigate('playlists')}>Back to Playlists</Button>}
         />
       </div>
     );
   }
+
+  const totalDuration = tracks.reduce((a, t) => a + t.durationMs, 0);
 
   const handleSaveMeta = async () => {
     const res = await tauriClient.playlistUpdate({
@@ -76,6 +87,7 @@ export const PlaylistDetailPage: React.FC = () => {
     });
     if (res.ok) {
       await refreshPlaylists();
+      setEditOpen(false);
       pushToast({ tone: 'success', title: 'Playlist updated' });
     }
   };
@@ -84,7 +96,7 @@ export const PlaylistDetailPage: React.FC = () => {
     const res = await tauriClient.playlistExportM3u(playlist.id);
     if (res.ok) {
       await navigator.clipboard?.writeText(res.data);
-      pushToast({ tone: 'success', title: 'Exported M3U copied to clipboard', description: `${tracks.length} track entries` });
+      pushToast({ tone: 'success', title: 'Exported M3U copied to clipboard', description: `${tracks.length} tracks` });
     }
   };
 
@@ -100,52 +112,82 @@ export const PlaylistDetailPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: 14 }}>
-        <div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-            <Badge tone="accent">{playlist.isSmart ? 'Smart Playlist' : 'Playlist'}</Badge>
-            <Badge tone="neutral">{tracks.length} tracks</Badge>
-            <Badge tone="neutral">{formatDuration(tracks.reduce((a, t) => a + t.durationMs, 0))}</Badge>
-          </div>
-          <h1 style={{ fontSize: 28, fontWeight: 800 }}>{playlist.name}</h1>
-          {playlist.description && <p style={{ color: 'var(--text-secondary)' }}>{playlist.description}</p>}
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button
-            variant="primary"
-            size="sm"
-            leftIcon={<Play size={14} />}
-            disabled={tracks.length === 0}
-            onClick={() => setQueue(tracks.map(toDomainTrack), 0, true)}
-          >
-            Play All
-          </Button>
-          <Button variant="secondary" size="sm" leftIcon={<Download size={14} />} onClick={() => void handleExportM3u()}>
-            Export M3U
-          </Button>
-        </div>
+      <EntityHeader
+        typeLabel={playlist.isSmart ? 'Smart Playlist' : playlist.isPublic ? 'Public Playlist' : 'Playlist'}
+        title={playlist.name}
+        description={playlist.description || undefined}
+        artworkSrc={playlist.artworkPath ?? tracks[0]?.artworkPath}
+        fallbackKind="playlist"
+        meta={
+          <>
+            <strong>{currentUser.displayName}</strong>
+            <span>·</span>
+            <span>{tracks.length} songs</span>
+            {totalDuration > 0 && (
+              <>
+                <span>·</span>
+                <span>{formatDuration(totalDuration)}</span>
+              </>
+            )}
+          </>
+        }
+      />
+
+      <div className="sn-action-bar">
+        <PlayFab
+          size="lg"
+          aria-label={`Play ${playlist.name}`}
+          disabled={tracks.length === 0}
+          onClick={() => setQueue(tracks.map(toDomainTrack), 0, true)}
+        />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Shuffle playlist"
+          disabled={tracks.length === 0}
+          style={{ width: 40, height: 40 }}
+          onClick={() => {
+            toggleShuffle();
+            setQueue(tracks.map(toDomainTrack), 0, true);
+          }}
+        >
+          <Shuffle size={20} />
+        </Button>
+        <Button variant="secondary" size="sm" leftIcon={<Edit3 size={14} />} onClick={() => setEditOpen(true)}>
+          Edit details
+        </Button>
+        <Button variant="ghost" size="sm" leftIcon={<Download size={14} />} onClick={() => void handleExportM3u()}>
+          Export M3U
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={<Copy size={14} />}
+          onClick={() => {
+            void duplicatePlaylist(playlist.id);
+            pushToast({ tone: 'info', title: `Duplicated "${playlist.name}"` });
+          }}
+        >
+          Duplicate
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={<Trash2 size={14} />}
+          onClick={() => {
+            void deletePlaylist(playlist.id);
+            navigate('playlists');
+            pushToast({ tone: 'warning', title: `Deleted "${playlist.name}"` });
+          }}
+        >
+          Delete
+        </Button>
       </div>
 
-      <Card>
-        <div className="sn-grid-2">
-          <Input label="Name" value={editName} onChange={(e) => setEditName(e.target.value)} />
-          <Input label="Description" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
-          <Switch label="Public Playlist" checked={editPublic} onChange={setEditPublic} />
-          <Button variant="secondary" size="sm" leftIcon={<Save size={14} />} onClick={() => void handleSaveMeta()}>
-            Save Changes
-          </Button>
-        </div>
-      </Card>
-
       {playlist.isSmart && (
-        <Card elevated>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={16} style={{ color: 'var(--accent-primary)' }} />
-              <h2 style={{ fontSize: 15, fontWeight: 700 }}>Smart Playlist Rules</h2>
-            </div>
+        <section className="sn-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={{ fontSize: 15, fontWeight: 700 }}>Smart Playlist Rules</h2>
             <Button
               variant="secondary"
               size="sm"
@@ -157,19 +199,19 @@ export const PlaylistDetailPage: React.FC = () => {
                 ])
               }
             >
-              Add Rule
+              Add rule
             </Button>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {rules.map((rule, idx) => (
               <div key={rule.id} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.5fr 36px', gap: 8 }}>
                 <select
+                  className="sn-select"
                   value={rule.field}
                   onChange={(e) => {
                     const next = rules.map((r, i) => (i === idx ? { ...r, field: e.target.value } : r));
                     void handleSaveSmartRules(next);
                   }}
-                  style={{ padding: 8, borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--border-default)' }}
                 >
                   <option value="genre">Genre</option>
                   <option value="artist">Artist</option>
@@ -181,12 +223,12 @@ export const PlaylistDetailPage: React.FC = () => {
                   <option value="liked">Liked</option>
                 </select>
                 <select
+                  className="sn-select"
                   value={rule.operator}
                   onChange={(e) => {
                     const next = rules.map((r, i) => (i === idx ? { ...r, operator: e.target.value } : r));
                     void handleSaveSmartRules(next);
                   }}
-                  style={{ padding: 8, borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--border-default)' }}
                 >
                   <option value="contains">contains</option>
                   <option value="eq">equals</option>
@@ -214,7 +256,7 @@ export const PlaylistDetailPage: React.FC = () => {
               </div>
             ))}
           </div>
-        </Card>
+        </section>
       )}
 
       <TrackList
@@ -238,12 +280,32 @@ export const PlaylistDetailPage: React.FC = () => {
         }
         emptyFallback={
           <EmptyState
-            icon={<ListMusic size={20} />}
-            title="No Tracks in This Playlist"
-            description="Right-click any track in your Library or Search results to add it here."
+            icon={<ListMusic size={28} />}
+            title="This playlist is empty"
+            description="Right-click any song in your library or search results to add it here."
           />
         }
       />
+
+      <Modal
+        open={editOpen}
+        title="Edit details"
+        onClose={() => setEditOpen(false)}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setEditOpen(false)}>Cancel</Button>
+            <Button variant="primary" size="sm" leftIcon={<Save size={14} />} onClick={() => void handleSaveMeta()}>
+              Save
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Input label="Name" value={editName} onChange={(e) => setEditName(e.target.value)} />
+          <Input label="Description" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+          <Switch label="Public Playlist" checked={editPublic} onChange={setEditPublic} />
+        </div>
+      </Modal>
     </div>
   );
 };
@@ -252,10 +314,21 @@ export const ArtistDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
   const navigate = useNavigationStore((s) => s.navigate);
   const { artists, albums, toggleFollowArtist } = useLibraryStore();
+  const { setQueue } = usePlayerStore();
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
+  const [discFilter, setDiscFilter] = useState<'all' | 'album' | 'single'>('all');
 
   const artist = artists.find((a) => a.id === entityId || a.name === entityId) ?? null;
-  const artistAlbums = artist ? albums.filter((al) => al.artistId === artist.id) : [];
+  const artistAlbums = useMemo(
+    () => (artist ? albums.filter((al) => al.artistId === artist.id || al.artistName === artist.name) : []),
+    [artist, albums]
+  );
+
+  const filteredAlbums = useMemo(() => {
+    if (discFilter === 'all') return artistAlbums;
+    if (discFilter === 'album') return artistAlbums.filter((a) => a.albumType === 'album');
+    return artistAlbums.filter((a) => a.albumType === 'single' || a.albumType === 'ep');
+  }, [artistAlbums, discFilter]);
 
   useEffect(() => {
     if (artist && tauriClient.isDesktop()) {
@@ -269,8 +342,8 @@ export const ArtistDetailPage: React.FC = () => {
     return (
       <div className="sn-page-container">
         <EmptyState
-          icon={<User size={22} />}
-          title={entityId ?? 'Artist Not Found'}
+          icon={<User size={30} />}
+          title={entityId ?? 'Artist not found'}
           description="Select an artist from your library to explore their tracks and discography."
           action={<Button variant="secondary" size="sm" onClick={() => navigate('artists')}>All Artists</Button>}
         />
@@ -280,40 +353,91 @@ export const ArtistDetailPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <Badge tone="accent">Artist</Badge>
-          <h1 style={{ fontSize: 30, fontWeight: 800, marginTop: 4 }}>{artist.name}</h1>
-          <p style={{ color: 'var(--text-secondary)' }}>
-            {artist.albumCount} releases · {artist.trackCount} tracks in catalog
-          </p>
-        </div>
-        <Button variant={artist.followed ? 'primary' : 'secondary'} size="sm" onClick={() => void toggleFollowArtist(artist.id)}>
-          {artist.followed ? 'Following' : 'Follow Artist'}
+      <EntityHeader
+        typeLabel="Artist"
+        title={artist.name}
+        artworkSrc={artist.artworkPath}
+        circle
+        fallbackKind="artist"
+        meta={
+          <>
+            <span>{artist.albumCount} releases</span>
+            <span>·</span>
+            <span>{artist.trackCount} songs in library</span>
+            {artist.monthlyListeners ? (
+              <>
+                <span>·</span>
+                <span>{artist.monthlyListeners.toLocaleString()} monthly listeners</span>
+              </>
+            ) : null}
+          </>
+        }
+      />
+
+      <div className="sn-action-bar">
+        <PlayFab
+          size="lg"
+          aria-label={`Play ${artist.name}`}
+          disabled={tracks.length === 0}
+          onClick={() => setQueue(tracks.map(toDomainTrack), 0, true)}
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void toggleFollowArtist(artist.id)}
+        >
+          {artist.followed ? 'Following' : 'Follow'}
         </Button>
       </div>
 
-      {artist.biography && <Card elevated><p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>{artist.biography}</p></Card>}
-
-      <section>
-        <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 10 }}>Popular Tracks</h2>
-        <TrackList tracks={tracks} />
-      </section>
+      {tracks.length > 0 && (
+        <ShelfSection title="Popular">
+          <TrackList tracks={tracks.slice(0, 10)} showHeader={false} showAlbum={false} />
+        </ShelfSection>
+      )}
 
       {artistAlbums.length > 0 && (
-        <section>
-          <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 10 }}>Discography</h2>
-          <div className="sn-card-grid">
-            {artistAlbums.map((al) => (
-              <Card key={al.id} interactive onClick={() => navigate('album-detail', { entityId: al.id })} style={{ cursor: 'pointer', padding: 14 }}>
-                <div style={{ fontWeight: 700 }}>{al.title}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  {al.albumType.toUpperCase()} {al.releaseYear ? `· ${al.releaseYear}` : ''}
-                </div>
-              </Card>
+        <ShelfSection title="Discography">
+          <div style={{ display: 'flex', gap: 8 }}>
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'album', label: 'Albums' },
+                { id: 'single', label: 'Singles and EPs' },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                className={`sn-chip ${discFilter === chip.id ? 'sn-chip--active' : ''}`.trim()}
+                onClick={() => setDiscFilter(chip.id)}
+              >
+                {chip.label}
+              </button>
             ))}
           </div>
-        </section>
+
+          <div className="sn-shelf__grid">
+            {filteredAlbums.map((al) => (
+              <MediaCard
+                key={al.id}
+                title={al.title}
+                subtitle={`${al.releaseYear ?? ''} · ${al.albumType}`.replace(/^ · /, '')}
+                artworkSrc={al.artworkPath}
+                fallbackKind="album"
+                onClick={() => navigate('album-detail', { entityId: al.id })}
+              />
+            ))}
+          </div>
+        </ShelfSection>
+      )}
+
+      {artist.biography && (
+        <ShelfSection title="About">
+          <div className="sn-card" style={{ maxWidth: 680 }}>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.6 }}>{artist.biography}</p>
+          </div>
+        </ShelfSection>
       )}
     </div>
   );
@@ -324,6 +448,7 @@ export const AlbumDetailPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { albums, toggleSaveAlbum } = useLibraryStore();
   const { setQueue, toggleShuffle } = usePlayerStore();
+  const pushToast = useUiStore((s) => s.pushToast);
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
 
   const album = albums.find((a) => a.id === entityId || a.title === entityId) ?? null;
@@ -340,8 +465,8 @@ export const AlbumDetailPage: React.FC = () => {
     return (
       <div className="sn-page-container">
         <EmptyState
-          icon={<Disc3 size={22} />}
-          title={entityId ?? 'Album Not Found'}
+          icon={<Disc3 size={30} />}
+          title={entityId ?? 'Album not found'}
           description="Select an album from your library to view its tracklist and release info."
           action={<Button variant="secondary" size="sm" onClick={() => navigate('albums')}>All Albums</Button>}
         />
@@ -351,41 +476,77 @@ export const AlbumDetailPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 14 }}>
-        <div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Badge tone="accent">{album.albumType.toUpperCase()}</Badge>
-            {album.genre && <Badge tone="neutral">{album.genre}</Badge>}
-            {album.releaseYear && <Badge tone="neutral">{album.releaseYear}</Badge>}
-          </div>
-          <h1 style={{ fontSize: 30, fontWeight: 800, marginTop: 6 }}>{album.title}</h1>
-          <p style={{ color: 'var(--text-secondary)' }}>
-            {album.artistName} · {album.totalTracks} tracks · {formatDuration(album.totalDurationMs)}
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Button variant="primary" size="sm" leftIcon={<Play size={14} />} disabled={tracks.length === 0} onClick={() => setQueue(tracks.map(toDomainTrack), 0, true)}>
-            Play
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            leftIcon={<Shuffle size={14} />}
-            disabled={tracks.length === 0}
-            onClick={() => {
-              toggleShuffle();
-              setQueue(tracks.map(toDomainTrack), 0, true);
-            }}
-          >
-            Shuffle
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => void toggleSaveAlbum(album.id)}>
-            {album.saved ? 'Saved' : 'Save Album'}
-          </Button>
-        </div>
+      <EntityHeader
+        typeLabel={album.albumType.charAt(0).toUpperCase() + album.albumType.slice(1)}
+        title={album.title}
+        artworkSrc={album.artworkPath}
+        fallbackKind="album"
+        meta={
+          <>
+            <button
+              type="button"
+              className="sn-link-btn"
+              style={{ fontWeight: 700, color: 'var(--text-primary)' }}
+              onClick={() => navigate('artist-detail', { entityId: album.artistId ?? album.artistName })}
+            >
+              {album.artistName}
+            </button>
+            {album.releaseYear && (
+              <>
+                <span>·</span>
+                <span>{album.releaseYear}</span>
+              </>
+            )}
+            <span>·</span>
+            <span>{album.totalTracks} songs, {formatDuration(album.totalDurationMs)}</span>
+          </>
+        }
+      />
+
+      <div className="sn-action-bar">
+        <PlayFab
+          size="lg"
+          aria-label={`Play ${album.title}`}
+          disabled={tracks.length === 0}
+          onClick={() => setQueue(tracks.map(toDomainTrack), 0, true)}
+        />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Shuffle album"
+          disabled={tracks.length === 0}
+          style={{ width: 40, height: 40 }}
+          onClick={() => {
+            toggleShuffle();
+            setQueue(tracks.map(toDomainTrack), 0, true);
+          }}
+        >
+          <Shuffle size={20} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={album.saved ? 'Remove from saved albums' : 'Save album'}
+          style={{ width: 40, height: 40, color: album.saved ? 'var(--accent-primary)' : undefined }}
+          onClick={() => void toggleSaveAlbum(album.id)}
+        >
+          <Heart size={22} fill={album.saved ? 'var(--accent-primary)' : 'none'} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Share album info"
+          style={{ width: 40, height: 40 }}
+          onClick={() => {
+            void navigator.clipboard?.writeText(`${album.artistName} — ${album.title}`);
+            pushToast({ tone: 'success', title: 'Copied album info' });
+          }}
+        >
+          <Share2 size={18} />
+        </Button>
       </div>
 
-      <TrackList tracks={tracks} />
+      <TrackList tracks={tracks} showAlbum={false} showArtwork={false} />
     </div>
   );
 };
@@ -394,6 +555,7 @@ export const TrackDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
   const navigate = useNavigationStore((s) => s.navigate);
   const { tracks, refreshTracks } = useLibraryStore();
+  const { setQueue } = usePlayerStore();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const track = tracks.find((t) => t.id === entityId) ?? null;
@@ -416,9 +578,9 @@ export const TrackDetailPage: React.FC = () => {
     return (
       <div className="sn-page-container">
         <EmptyState
-          icon={<Music2 size={22} />}
-          title="No Track Selected"
-          description="Select any track to inspect signal specifications and edit embedded tags."
+          icon={<Music2 size={30} />}
+          title="No track selected"
+          description="Select any track to inspect audio specifications and edit metadata tags."
           action={<Button variant="secondary" size="sm" onClick={() => navigate('library')}>Open Library</Button>}
         />
       </div>
@@ -438,7 +600,7 @@ export const TrackDetailPage: React.FC = () => {
     });
     if (res.ok) {
       await refreshTracks();
-      pushToast({ tone: 'success', title: 'Track tags saved to disk & SQLite' });
+      pushToast({ tone: 'success', title: 'Track tags saved' });
     } else {
       pushToast({ tone: 'error', title: 'Tag update failed', description: res.error.message });
     }
@@ -446,36 +608,95 @@ export const TrackDetailPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <h1 style={{ fontSize: 26, fontWeight: 800 }}>{track.title}</h1>
-      <div className="sn-grid-2">
-        <Card>
-          <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Edit Metadata Tags</h2>
+      <EntityHeader
+        typeLabel="Song"
+        title={track.title}
+        artworkSrc={track.artworkPath}
+        fallbackKind="track"
+        meta={
+          <>
+            <button
+              type="button"
+              className="sn-link-btn"
+              style={{ fontWeight: 700, color: 'var(--text-primary)' }}
+              onClick={() => navigate('artist-detail', { entityId: track.artistId ?? track.artistName })}
+            >
+              {track.artistName}
+            </button>
+            <span>·</span>
+            <button
+              type="button"
+              className="sn-link-btn"
+              onClick={() => navigate('album-detail', { entityId: track.albumId ?? track.albumTitle })}
+            >
+              {track.albumTitle}
+            </button>
+            <span>·</span>
+            <span>{formatDuration(track.durationMs)}</span>
+          </>
+        }
+      />
+
+      <div className="sn-action-bar">
+        <PlayFab
+          size="lg"
+          aria-label={`Play ${track.title}`}
+          onClick={() => setQueue([toDomainTrack(track)], 0, true)}
+        />
+      </div>
+
+      <div className="sn-settings-col">
+        <section className="sn-settings-section">
+          <h2 className="sn-settings-section__title">Edit Metadata Tags</h2>
           <form onSubmit={(e) => void handleSaveTags(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <Input label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-            <Input label="Artist" value={artistName} onChange={(e) => setArtistName(e.target.value)} />
-            <Input label="Album" value={albumTitle} onChange={(e) => setAlbumTitle(e.target.value)} />
+            <div className="sn-grid-2">
+              <Input label="Artist" value={artistName} onChange={(e) => setArtistName(e.target.value)} />
+              <Input label="Album" value={albumTitle} onChange={(e) => setAlbumTitle(e.target.value)} />
+            </div>
             <div className="sn-grid-2">
               <Input label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)} />
               <Input label="Release Year" value={year} onChange={(e) => setYear(e.target.value)} />
             </div>
-            <Button type="submit" variant="primary" size="sm" leftIcon={<Save size={14} />}>
-              Save Metadata
-            </Button>
+            <div>
+              <Button type="submit" variant="primary" size="sm" leftIcon={<Save size={14} />}>
+                Save metadata
+              </Button>
+            </div>
           </form>
-        </Card>
+        </section>
 
-        <Card elevated>
-          <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Technical Audio Specs</h2>
-          <div className="font-mono" style={{ fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6, color: 'var(--text-secondary)' }}>
-            <div>codec: {track.codec ?? 'unknown'}</div>
-            <div>sample_rate: {track.sampleRate ? `${track.sampleRate} Hz` : 'unknown'}</div>
-            <div>bit_depth: {track.bitDepth ? `${track.bitDepth}-bit` : 'n/a'}</div>
-            <div>bitrate: {track.bitrateKbps ? `${track.bitrateKbps} kbps` : 'n/a'}</div>
-            <div>duration: {formatDuration(track.durationMs)}</div>
-            <div>play_count: {track.playCount} · skips: {track.skipCount}</div>
-            <div style={{ wordBreak: 'break-all' }}>location: {track.sourceUri}</div>
+        <section className="sn-settings-section">
+          <h2 className="sn-settings-section__title">Audio Information</h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13.5, color: 'var(--text-secondary)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Codec</span>
+              <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{track.codec ?? 'unknown'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Sample rate</span>
+              <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{track.sampleRate ? `${track.sampleRate} Hz` : 'unknown'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Bit depth</span>
+              <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{track.bitDepth ? `${track.bitDepth}-bit` : 'n/a'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Bitrate</span>
+              <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{track.bitrateKbps ? `${track.bitrateKbps} kbps` : 'n/a'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Plays / Skips</span>
+              <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{track.playCount} / {track.skipCount}</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
+              <span>File location</span>
+              <span className="font-mono" style={{ fontSize: 12, color: 'var(--text-tertiary)', wordBreak: 'break-all' }}>
+                {track.sourceUri}
+              </span>
+            </div>
           </div>
-        </Card>
+        </section>
       </div>
     </div>
   );
