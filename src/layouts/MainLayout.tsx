@@ -1,25 +1,40 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BottomPlayer } from '@/components/layout/BottomPlayer';
 import { CreatePlaylistModal } from '@/components/layout/CreatePlaylistModal';
 import { LeftSidebar } from '@/components/layout/LeftSidebar';
 import { RightSidebar } from '@/components/layout/RightSidebar';
 import { TopBar } from '@/components/layout/TopBar';
+import { MobileLayout } from '@/components/mobile/MobileLayout';
+import { SonoraSplashScreen } from '@/components/mobile/SonoraSplashScreen';
 import { ToastViewport } from '@/components/ui';
 import { useAudioSync } from '@/hooks/useAudioSync';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { FullscreenPlayerLayout } from '@/layouts/FullscreenPlayerLayout';
 import { MiniPlayerLayout } from '@/layouts/MiniPlayerLayout';
 import { PageRouter } from '@/pages/PageRouter';
+import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
+
+function detectMobileMode(): boolean {
+  if (androidBridge.isAndroid()) return true;
+  return typeof window !== 'undefined' && window.innerWidth <= 820;
+}
 
 export const MainLayout: React.FC = () => {
   const playerViewMode = useLayoutStore((s) => s.playerViewMode);
   const hydrateAll = useLibraryStore((s) => s.hydrateAll);
   const createPlaylist = useLibraryStore((s) => s.createPlaylist);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [isMobile, setIsMobile] = useState<boolean>(detectMobileMode);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(detectMobileMode());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const focusSearch = useCallback(() => {
     window.setTimeout(() => {
@@ -80,6 +95,21 @@ export const MainLayout: React.FC = () => {
       window.clearInterval(periodic);
     };
   }, [hydrateAll]);
+
+  if (isMobile) {
+    return (
+      <>
+        <SonoraSplashScreen />
+        <MobileLayout />
+        <CreatePlaylistModal
+          onCreate={async (payload) => {
+            await createPlaylist(payload);
+          }}
+        />
+        <ToastViewport />
+      </>
+    );
+  }
 
   if (playerViewMode === 'mini') {
     return (

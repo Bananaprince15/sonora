@@ -27,10 +27,10 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://lrclib.net https://musicbrainz.org https://coverartarchive.org https://de1.api.radio-browser.info https://librivox.org https://itunes.apple.com; media-src 'self' asset: http://asset.localhost https://asset.localhost blob:",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost https: http: data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https: http:; media-src 'self' asset: http://asset.localhost https://asset.localhost https: http: blob: data:",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPLOCALDATA/sonora/**"]
+        "scope": ["$APPLOCALDATA/sonora/**", "**"]
       }
     }
   },

@@ -3,9 +3,11 @@ use tauri::State;
 use crate::audio::EqualizerPresetModel;
 use crate::database::{LyricsRecord, TrackRecord};
 use crate::providers::{
-    add_bookmark, fetch_lyrics_lrclib, list_audiobooks, list_bookmarks, list_podcast_episodes,
-    list_podcasts, parse_lrc_lines, subscribe_podcast_rss, update_episode_progress,
-    AudiobookRecord, BookmarkRecord, LyricLine, PodcastEpisodeRecord, PodcastSubscriptionRecord,
+    add_bookmark, fetch_global_trending_tracks, fetch_lyrics_lrclib, fetch_radio_stations,
+    list_audiobooks, list_bookmarks, list_podcast_episodes, list_podcasts, parse_lrc_lines,
+    search_global_music, search_opensubsonic_tracks, subscribe_podcast_rss,
+    update_episode_progress, AudiobookRecord, BookmarkRecord, LyricLine, OnlineTrackRecord,
+    PodcastEpisodeRecord, PodcastSubscriptionRecord, RadioStationRecord, SubsonicTrackRecord,
 };
 use crate::services::downloads::{DownloadRecord, StorageUsageReport};
 use crate::services::recommendations::{
@@ -190,3 +192,39 @@ pub fn recommendations_exclude(
 ) -> SonoraResult<()> {
     add_recommendation_exclusion(&state.db, &state.current_user_id(), &entity_type, &entity_id)
 }
+
+#[tauri::command]
+pub async fn radio_search_stations(
+    query: Option<String>,
+    tag: Option<String>,
+    limit: Option<usize>,
+) -> SonoraResult<Vec<RadioStationRecord>> {
+    fetch_radio_stations(query.as_deref(), tag.as_deref(), limit.unwrap_or(30)).await
+}
+
+#[tauri::command]
+pub async fn opensubsonic_search(
+    server_url: String,
+    username: String,
+    password: String,
+    query: String,
+) -> SonoraResult<Vec<SubsonicTrackRecord>> {
+    search_opensubsonic_tracks(&server_url, &username, &password, &query).await
+}
+
+#[tauri::command]
+pub async fn global_trending_tracks(
+    genre: Option<String>,
+    limit: Option<usize>,
+) -> SonoraResult<Vec<OnlineTrackRecord>> {
+    fetch_global_trending_tracks(genre.as_deref(), limit.unwrap_or(24)).await
+}
+
+#[tauri::command]
+pub async fn global_search_music(
+    query: String,
+    limit: Option<usize>,
+) -> SonoraResult<Vec<OnlineTrackRecord>> {
+    search_global_music(&query, limit.unwrap_or(18)).await
+}
+

@@ -11,10 +11,12 @@ import type {
   DownloadRecordIpc,
   DspSettingsIpc,
   EqualizerPresetIpc,
+  ExternalTrackInputIpc,
   HomeRecommendationsIpc,
   LocalFolderRecordIpc,
   LyricLineIpc,
   LyricsRecordIpc,
+  OnlineTrackIpc,
   PathValidationReport,
   PersistedPlaybackStateIpc,
   PlaybackSnapshot,
@@ -22,12 +24,14 @@ import type {
   PodcastEpisodeIpc,
   PodcastSubscriptionIpc,
   ProviderDescriptor,
+  RadioStationIpc,
   ScanReportIpc,
   SearchResultsIpc,
   SmartRuleIpc,
   SonoraIpcError,
   SonoraResult,
   StorageUsageReportIpc,
+  SubsonicTrackIpc,
   SystemHealth,
   TrackRecordIpc,
   UpdaterCheckReport,
@@ -256,6 +260,23 @@ export const tauriClient = {
   recommendationsHome: () => invokeSafe<HomeRecommendationsIpc>('recommendations_home'),
   recommendationsExclude: (entityType: string, entityId: string) =>
     invokeSafe<void>('recommendations_exclude', { entityType, entityId }),
+  libraryImportExternalTracks: (args: {
+    folderLabel: string;
+    tracks: ExternalTrackInputIpc[];
+    authoritativeUriPrefix?: string | null;
+  }) => invokeSafe<[LocalFolderRecordIpc, ScanReportIpc]>('library_import_external_tracks', args),
+  radioSearchStations: (args: { query?: string; tag?: string; limit?: number }) =>
+    invokeSafe<RadioStationIpc[]>('radio_search_stations', args),
+  opensubsonicSearch: (args: {
+    serverUrl: string;
+    username: string;
+    password: string;
+    query: string;
+  }) => invokeSafe<SubsonicTrackIpc[]>('opensubsonic_search', args),
+  globalTrendingTracks: (args: { genre?: string; limit?: number }) =>
+    invokeSafe<OnlineTrackIpc[]>('global_trending_tracks', args),
+  globalSearchMusic: (args: { query: string; limit?: number }) =>
+    invokeSafe<OnlineTrackIpc[]>('global_search_music', args),
 
   // Accounts & Export
   authCurrentUser: () => invokeSafe<UserProfileIpc>('auth_current_user'),

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Disc3, ListMusic, Music2, Pause, Play, User } from 'lucide-react';
 import { resolveArtworkSrc } from '@/utils/artwork';
 
@@ -28,6 +28,9 @@ export const Artwork: React.FC<ArtworkProps> = ({
   style,
 }) => {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
   const resolved = resolveArtworkSrc(src);
   const iconSize = typeof size === 'number' ? Math.max(16, Math.round(size * 0.4)) : 32;
 

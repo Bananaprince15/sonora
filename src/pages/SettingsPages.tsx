@@ -13,6 +13,7 @@ import { SonoraLogo } from '@/components/brand/SonoraLogo';
 import { Badge, Button, Input, Slider, Switch } from '@/components/ui';
 import { DEFAULT_SHORTCUTS } from '@/hooks/useKeyboardShortcuts';
 import { useSystemDiagnostics } from '@/hooks/useSystemDiagnostics';
+import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -52,6 +53,7 @@ export const GeneralSettingsPage: React.FC = () => {
   const [minimizeToTray, setMinimizeToTray] = useState(false);
   const [closeToTray, setCloseToTray] = useState(false);
   const [desktopNotifs, setDesktopNotifs] = useState(true);
+  const [language, setLanguage] = useState('English');
 
   const persistSetting = (key: string, value: unknown) => {
     if (tauriClient.isDesktop()) void tauriClient.settingsSet(key, value);
@@ -70,6 +72,7 @@ export const GeneralSettingsPage: React.FC = () => {
               void tauriClient.settingsReset();
               setTheme('dark');
               setAnimationsEnabled(true);
+              setLanguage('English');
               pushToast({ tone: 'info', title: 'Settings reset to defaults' });
             }}
           >
@@ -80,7 +83,7 @@ export const GeneralSettingsPage: React.FC = () => {
         <SettingsNavBar active="settings-general" />
 
         <section className="sn-settings-section">
-          <h2 className="sn-settings-section__title">Display</h2>
+          <h2 className="sn-settings-section__title">Display &amp; Language</h2>
           <div className="sn-switch-row">
             <div>
               <div style={{ fontSize: 14, fontWeight: 500 }}>Theme</div>
@@ -112,15 +115,67 @@ export const GeneralSettingsPage: React.FC = () => {
             </div>
           </div>
 
+          <div className="sn-switch-row">
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 500 }}>Language</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                Preferred interface display language.
+              </div>
+            </div>
+            <select
+              aria-label="Language"
+              className="sn-input"
+              style={{ width: 150, height: 34 }}
+              value={language}
+              onChange={(e) => {
+                setLanguage(e.target.value);
+                persistSetting('language', e.target.value);
+              }}
+            >
+              <option value="English">English</option>
+              <option value="Spanish">Español</option>
+              <option value="French">Français</option>
+              <option value="German">Deutsch</option>
+              <option value="Japanese">日本語</option>
+            </select>
+          </div>
+
           <Switch
             label="Interface animations"
-            description="Subtle transitions across pages and controls."
+            description="Subtle transitions across pages and controls (disable for reduced motion)."
             checked={animationsEnabled}
             onChange={(v) => {
               setAnimationsEnabled(v);
               persistSetting('animationsEnabled', v);
             }}
           />
+        </section>
+
+        <section className="sn-settings-section">
+          <h2 className="sn-settings-section__title">Storage &amp; Cache</h2>
+          <div className="sn-switch-row">
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 500 }}>Clear temporary cache</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                Clears cached artwork palettes and online catalog caches without deleting downloads.
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Trash2 size={13} />}
+              onClick={() => {
+                try {
+                  window.sessionStorage.clear();
+                } catch {
+                  // ignore
+                }
+                pushToast({ tone: 'success', title: 'Temporary cache cleared' });
+              }}
+            >
+              Clear cache
+            </Button>
+          </div>
         </section>
 
         <section className="sn-settings-section">
@@ -144,8 +199,8 @@ export const GeneralSettingsPage: React.FC = () => {
             }}
           />
           <Switch
-            label="Now-playing desktop notifications"
-            description="Display native OS notifications on track change."
+            label="Now-playing notifications"
+            description="Display native media notifications on track change."
             checked={desktopNotifs}
             onChange={(v) => {
               setDesktopNotifs(v);
@@ -473,26 +528,45 @@ export const AccountSettingsPage: React.FC = () => {
 
 export const AboutPage: React.FC = () => {
   const diagnostics = useSystemDiagnostics();
+  const isAndroid = androidBridge.isAndroid();
+  const deviceInfo = isAndroid ? androidBridge.getDeviceInfo() : null;
+
   return (
     <div className="sn-page-container">
       <div className="sn-settings-col">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <SonoraLogo size={34} />
-          <Badge tone={diagnostics.isDesktop ? 'success' : 'neutral'}>
-            {diagnostics.isDesktop ? 'Tauri 2 Desktop' : 'Web Preview'}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <SonoraLogo size={34} />
+            <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', fontWeight: 500 }}>
+              Created by Banana Prince
+            </div>
+          </div>
+          <Badge tone={diagnostics.isDesktop || isAndroid ? 'success' : 'neutral'}>
+            {isAndroid ? 'Android Native (Media3)' : diagnostics.isDesktop ? 'Tauri 2 Desktop' : 'Web Preview'}
           </Badge>
         </div>
 
         <section className="sn-settings-section">
           <h2 className="sn-settings-section__title">About SONORA</h2>
+          <p style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 600 }}>
+            SONORA
+          </p>
           <p style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.55 }}>
-            Desktop music player and local library built with Tauri 2, Rust, React, TypeScript, SQLite (WAL + FTS5), Symphonia, CPAL, Lofty, and Argon2id.
+            Created by Banana Prince. Built with Tauri 2, Rust, React, TypeScript, SQLite (WAL + FTS5), Media3 ExoPlayer &amp; DynamicsProcessing on Android, Symphonia &amp; CPAL on Desktop, Lofty, and Argon2id.
           </p>
           <div className="font-mono" style={{ fontSize: 12.5, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div>version: {diagnostics.appInfo?.version ?? '0.1.0'}</div>
+            <div>creator: Banana Prince</div>
             <div>schema: {diagnostics.appInfo?.schemaVersion ?? '0001_initial_schema'}</div>
             <div>data_dir: {diagnostics.appInfo?.dataDir ?? 'local-preview'}</div>
-            <div>platform: {diagnostics.appInfo ? `${diagnostics.appInfo.platform} (${diagnostics.appInfo.arch})` : 'browser-preview'}</div>
+            <div>
+              platform:{' '}
+              {deviceInfo
+                ? `Android ${deviceInfo.release} (API ${deviceInfo.sdkInt}, ${deviceInfo.model})`
+                : diagnostics.appInfo
+                  ? `${diagnostics.appInfo.platform} (${diagnostics.appInfo.arch})`
+                  : 'browser-preview'}
+            </div>
           </div>
         </section>
 
@@ -509,7 +583,7 @@ export const AboutPage: React.FC = () => {
             </div>
           ) : (
             <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-              Launch the native desktop build to inspect live Rust subsystem diagnostics.
+              Launch the native Android or desktop build to inspect live Rust subsystem diagnostics.
             </p>
           )}
         </section>

@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
+  Compass,
   Disc3,
   FolderOpen,
   Heart,
@@ -15,9 +16,11 @@ import {
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState } from '@/components/ui';
+import { fetchGlobalTrending, onlineTrackToDomain } from '@/services/globalMusic';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import type { OnlineTrackIpc } from '@/types/ipc';
 import { getTimeGreeting } from '@/utils/format';
 
 type HomeFilter = 'all' | 'music' | 'podcasts';
@@ -37,7 +40,18 @@ export const HomePage: React.FC = () => {
   } = useLibraryStore();
 
   const [homeFilter, setHomeFilter] = useState<HomeFilter>('all');
+  const [globalTrending, setGlobalTrending] = useState<OnlineTrackIpc[]>([]);
   const greeting = getTimeGreeting();
+
+  useEffect(() => {
+    let active = true;
+    void fetchGlobalTrending('', 12).then((items) => {
+      if (active) setGlobalTrending(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const likedTracks = useMemo(() => tracks.filter((t) => t.liked), [tracks]);
   const showMusic = homeFilter === 'all' || homeFilter === 'music';
@@ -67,6 +81,17 @@ export const HomePage: React.FC = () => {
         onPlay:
           likedTracks.length > 0
             ? () => setQueue(likedTracks.map(toDomainTrack), 0, true)
+            : undefined,
+      },
+      {
+        key: 'discover',
+        title: 'Global Trending',
+        artworkSrc: globalTrending[0]?.artworkUrl ?? null,
+        icon: <Compass size={20} />,
+        onClick: () => navigate('discover'),
+        onPlay:
+          globalTrending.length > 0
+            ? () => setQueue(globalTrending.map(onlineTrackToDomain), 0, true)
             : undefined,
       },
       {
@@ -106,7 +131,7 @@ export const HomePage: React.FC = () => {
       });
     }
 
-    if (items.length < 4) {
+    if (items.length < 6) {
       items.push({
         key: 'local',
         title: 'Local Files',
@@ -126,7 +151,7 @@ export const HomePage: React.FC = () => {
     }
 
     return items.slice(0, 8);
-  }, [likedTracks, recentlyPlayed, playlists, albums, tracks, navigate, setQueue]);
+  }, [likedTracks, globalTrending, recentlyPlayed, playlists, albums, tracks, navigate, setQueue]);
 
   return (
     <div className="sn-page-container">
@@ -181,6 +206,29 @@ export const HomePage: React.FC = () => {
           ))}
         </section>
       </div>
+
+      {/* Trending Worldwide — Instant Full-Track Global Streaming */}
+      {showMusic && globalTrending.length > 0 && (
+        <ShelfSection
+          title="Trending worldwide"
+          actionLabel="Show all"
+          onAction={() => navigate('discover')}
+        >
+          <div className="sn-shelf__grid">
+            {globalTrending.slice(0, 8).map((item, idx) => (
+              <MediaCard
+                key={item.id}
+                title={item.title}
+                subtitle={`${item.artistName}${item.genre ? ` · ${item.genre}` : ''}`}
+                artworkSrc={item.artworkUrl}
+                fallbackKind="track"
+                onClick={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
+                onPlay={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
+              />
+            ))}
+          </div>
+        </ShelfSection>
+      )}
 
       {/* Made For You & Mood Mixes */}
       {showMusic && madeForYouMixes.length > 0 && (
@@ -343,24 +391,46 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Clean Empty State when library is empty */}
-      {tracks.length === 0 && podcasts.length === 0 && (
+      {/* Clean Empty State or Compact Local Import Strip */}
+      {tracks.length === 0 && podcasts.length === 0 && globalTrending.length === 0 ? (
         <EmptyState
           icon={<Disc3 size={32} />}
           title="Your library is empty"
-          description="Add a local music folder (FLAC, MP3, WAV, OGG, M4A) or subscribe to RSS podcasts to populate your home shelves and mixes."
+          description="Stream trending global music and live radio in Discover, scan local audio files (FLAC, MP3, WAV, OGG, M4A), or subscribe to podcasts."
           action={
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <Button variant="primary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => navigate('local-files')}>
-                Add music folder
+              <Button variant="primary" size="md" leftIcon={<Compass size={15} />} onClick={() => navigate('discover')}>
+                Discover global music
               </Button>
-              <Button variant="secondary" size="md" leftIcon={<Mic2 size={15} />} onClick={() => navigate('podcasts')}>
-                Browse podcasts
+              <Button variant="secondary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => navigate('local-files')}>
+                Add local music
               </Button>
             </div>
           }
         />
-      )}
+      ) : tracks.length === 0 ? (
+        <section
+          className="sn-card"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '14px 18px',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>Have music on your device?</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
+              Scan local MP3, FLAC, WAV, OGG, or M4A tracks to mix them with global streaming and offline playlists.
+            </div>
+          </div>
+          <Button variant="secondary" size="sm" leftIcon={<FolderOpen size={14} />} onClick={() => navigate('local-files')}>
+            Scan local music
+          </Button>
+        </section>
+      ) : null}
     </div>
   );
 };

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import type { PlaybackStatus, RepeatMode, Track } from '@/types/domain';
 import type { DspSettingsIpc } from '@/types/ipc';
@@ -64,7 +65,14 @@ export interface PlayerState {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   setPlaybackSpeed: (speed: number) => void;
-  setEqState: (patch: Partial<Pick<PlayerState, 'eqEnabled' | 'eqPresetName' | 'eqBandsDb' | 'eqPreampDb' | 'bassBoostDb' | 'trebleBoostDb'>>) => void;
+  setEqState: (
+    patch: Partial<
+      Pick<
+        PlayerState,
+        'eqEnabled' | 'eqPresetName' | 'eqBandsDb' | 'eqPreampDb' | 'bassBoostDb' | 'trebleBoostDb'
+      >
+    >
+  ) => void;
   setCrossfadeMs: (ms: number) => void;
   setGaplessEnabled: (enabled: boolean) => void;
   setNormalizationEnabled: (enabled: boolean) => void;
@@ -74,11 +82,30 @@ export interface PlayerState {
   setSelectedDeviceId: (deviceId: string | null) => void;
   toggleCurrentTrackLike: () => void;
   setSleepTimerMinutes: (minutes: number | null) => void;
-  syncFromBackend: (patch: Partial<Pick<PlayerState, 'status' | 'positionMs' | 'durationMs' | 'volume' | 'muted' | 'playbackSpeed'>>) => void;
+  syncFromBackend: (
+    patch: Partial<
+      Pick<
+        PlayerState,
+        | 'status'
+        | 'positionMs'
+        | 'durationMs'
+        | 'volume'
+        | 'muted'
+        | 'playbackSpeed'
+        | 'shuffle'
+        | 'repeatMode'
+      >
+    > & { trackId?: string | null; queueIndex?: number }
+  ) => void;
 }
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
+}
+
+function isNetworkStreamUri(uri?: string | null): boolean {
+  if (!uri) return false;
+  return uri.startsWith('http://') || uri.startsWith('https://');
 }
 
 function buildDspPayload(s: PlayerState): DspSettingsIpc {
@@ -99,13 +126,33 @@ function buildDspPayload(s: PlayerState): DspSettingsIpc {
 }
 
 function pushDspToBackend(get: () => PlayerState): void {
-  if (!tauriClient.isDesktop()) return;
-  void tauriClient.audioSetDsp(buildDspPayload(get()));
+  const payload = buildDspPayload(get());
+  if (androidBridge.isAndroid()) {
+    androidBridge.setDsp(payload);
+    return;
+  }
+  if (tauriClient.isDesktop()) {
+    void tauriClient.audioSetDsp(payload);
+  }
 }
 
-function dispatchPlayTrack(track: Track, autoPlay: boolean): void {
+function dispatchDesktopTrack(track: Track, autoPlay: boolean, get: () => PlayerState): void {
+  if (androidBridge.isAndroid()) return;
+
+  if (isNetworkStreamUri(track.sourceUri)) {
+    if (tauriClient.isDesktop()) {
+      void tauriClient.audioStop();
+    }
+    const s = get();
+    androidBridge.playDesktopStreamUrl(track.sourceUri, s.volume, s.muted, s.playbackSpeed, autoPlay);
+    return;
+  }
+
+  // Stop any desktop network stream immediately so only ONE engine plays at a time
+  androidBridge.stopDesktopStream();
+
   if (!tauriClient.isDesktop()) return;
-  if (track.sourceUri && !track.sourceUri.startsWith('http://') && !track.sourceUri.startsWith('https://')) {
+  if (track.sourceUri) {
     void tauriClient.audioPlayFile(track.sourceUri).then((res) => {
       if (res.ok && !autoPlay) {
         void tauriClient.audioPause();
@@ -115,9 +162,9 @@ function dispatchPlayTrack(track: Track, autoPlay: boolean): void {
 }
 
 function preloadUpcoming(queue: Track[], currentIdx: number): void {
-  if (!tauriClient.isDesktop()) return;
+  if (androidBridge.isAndroid() || !tauriClient.isDesktop()) return;
   const next = queue[currentIdx + 1];
-  if (next?.sourceUri && !next.sourceUri.startsWith('http')) {
+  if (next?.sourceUri && !isNetworkStreamUri(next.sourceUri) && !next.sourceUri.startsWith('content://')) {
     void tauriClient.audioPreloadNext(next.sourceUri);
   }
 }
@@ -153,18 +200,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setTrack: (track, autoPlay = true) => {
     const prev = get().currentTrack;
     set((s) => ({
+      queue: [track],
+      queueIndex: 0,
       currentTrack: track,
       durationMs: track.durationMs,
       positionMs: 0,
       status: autoPlay ? 'playing' : 'paused',
       history: prev ? [prev, ...s.history.filter((t) => t.id !== prev.id)].slice(0, 100) : s.history,
     }));
-    dispatchPlayTrack(track, autoPlay);
+    if (androidBridge.isAndroid()) {
+      androidBridge.loadQueue([track], 0, autoPlay);
+      pushDspToBackend(get);
+    } else {
+      dispatchDesktopTrack(track, autoPlay, get);
+    }
   },
 
   setQueue: (tracks, startIndex = 0, autoPlay = true) => {
     if (tracks.length === 0) {
       set({ queue: [], queueIndex: -1 });
+      if (androidBridge.isAndroid()) androidBridge.stop();
       return;
     }
     const idx = clamp(startIndex, 0, tracks.length - 1);
@@ -177,30 +232,43 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       positionMs: 0,
       status: chosen ? (autoPlay ? 'playing' : 'paused') : 'stopped',
     });
-    if (chosen) {
-      dispatchPlayTrack(chosen, autoPlay);
+    if (androidBridge.isAndroid()) {
+      androidBridge.loadQueue(tracks, idx, autoPlay);
+      pushDspToBackend(get);
+    } else if (chosen) {
+      dispatchDesktopTrack(chosen, autoPlay, get);
       preloadUpcoming(tracks, idx);
     }
   },
 
-  addToQueue: (track) =>
+  addToQueue: (track) => {
     set((s) => {
       const nextQueue = [...s.queue, track];
       const nextIdx = s.queueIndex === -1 ? 0 : s.queueIndex;
       preloadUpcoming(nextQueue, nextIdx);
       return { queue: nextQueue, queueIndex: nextIdx };
-    }),
+    });
+    if (androidBridge.isAndroid()) {
+      const s = get();
+      androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+    }
+  },
 
-  playNextInQueue: (track) =>
+  playNextInQueue: (track) => {
     set((s) => {
       const insertAt = s.queueIndex >= 0 ? s.queueIndex + 1 : 0;
       const next = [...s.queue];
       next.splice(insertAt, 0, track);
       preloadUpcoming(next, s.queueIndex);
       return { queue: next };
-    }),
+    });
+    if (androidBridge.isAndroid()) {
+      const s = get();
+      androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+    }
+  },
 
-  removeFromQueue: (index) =>
+  removeFromQueue: (index) => {
     set((s) => {
       if (index < 0 || index >= s.queue.length) return s;
       const next = s.queue.filter((_, i) => i !== index);
@@ -208,9 +276,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (index < s.queueIndex) nextIdx -= 1;
       else if (index === s.queueIndex) nextIdx = Math.min(nextIdx, next.length - 1);
       return { queue: next, queueIndex: next.length === 0 ? -1 : nextIdx };
-    }),
+    });
+    if (androidBridge.isAndroid()) {
+      const s = get();
+      if (s.queue.length === 0) androidBridge.stop();
+      else androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+    }
+  },
 
-  reorderQueue: (fromIndex, toIndex) =>
+  reorderQueue: (fromIndex, toIndex) => {
     set((s) => {
       if (
         fromIndex === toIndex ||
@@ -233,19 +307,41 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
       preloadUpcoming(next, nextIdx);
       return { queue: next, queueIndex: nextIdx };
-    }),
+    });
+    if (androidBridge.isAndroid()) {
+      const s = get();
+      androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+    }
+  },
 
-  clearQueue: () => set({ queue: [], queueIndex: -1 }),
+  clearQueue: () => {
+    set({ queue: [], queueIndex: -1 });
+    if (androidBridge.isAndroid()) androidBridge.stop();
+  },
 
   togglePlayPause: () => {
     const s = get();
     if (!s.currentTrack) return;
     if (s.status === 'playing') {
       set({ status: 'paused' });
-      if (tauriClient.isDesktop()) void tauriClient.audioPause();
+      if (androidBridge.isAndroid()) {
+        androidBridge.setPlaying(false);
+      } else if (isNetworkStreamUri(s.currentTrack.sourceUri)) {
+        androidBridge.pauseDesktopStream();
+      } else if (tauriClient.isDesktop()) {
+        void tauriClient.audioPause();
+      }
     } else {
       set({ status: 'playing' });
-      if (tauriClient.isDesktop()) void tauriClient.audioResume();
+      if (androidBridge.isAndroid()) {
+        androidBridge.setPlaying(true);
+      } else if (isNetworkStreamUri(s.currentTrack.sourceUri)) {
+        if (!androidBridge.resumeDesktopStream()) {
+          androidBridge.playDesktopStreamUrl(s.currentTrack.sourceUri, s.volume, s.muted, s.playbackSpeed, true);
+        }
+      } else if (tauriClient.isDesktop()) {
+        void tauriClient.audioResume();
+      }
     }
   },
 
@@ -253,16 +349,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   stop: () => {
     set({ status: 'stopped', positionMs: 0 });
-    if (tauriClient.isDesktop()) void tauriClient.audioStop();
+    if (androidBridge.isAndroid()) {
+      androidBridge.stop();
+    } else {
+      androidBridge.stopDesktopStream();
+      if (tauriClient.isDesktop()) void tauriClient.audioStop();
+    }
   },
 
   nextTrack: () => {
     const s = get();
     if (s.queue.length === 0) return;
 
+    if (androidBridge.isAndroid()) {
+      androidBridge.next();
+      return;
+    }
+
     if (s.repeatMode === 'one' && s.currentTrack) {
       set({ positionMs: 0, status: 'playing' });
-      dispatchPlayTrack(s.currentTrack, true);
+      dispatchDesktopTrack(s.currentTrack, true, get);
       return;
     }
 
@@ -277,6 +383,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       nextIndex = 0;
     } else {
       set({ status: 'stopped', positionMs: 0 });
+      androidBridge.stopDesktopStream();
       if (tauriClient.isDesktop()) void tauriClient.audioStop();
       return;
     }
@@ -293,15 +400,24 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ? [s.currentTrack, ...s.history.filter((t) => t.id !== s.currentTrack?.id)].slice(0, 100)
         : s.history,
     });
-    dispatchPlayTrack(next, true);
+    dispatchDesktopTrack(next, true, get);
     preloadUpcoming(s.queue, nextIndex);
   },
 
   previousTrack: () => {
     const s = get();
+    if (androidBridge.isAndroid()) {
+      androidBridge.previous();
+      return;
+    }
+
     if (s.positionMs > 3000) {
       set({ positionMs: 0 });
-      if (tauriClient.isDesktop()) void tauriClient.audioSeek(0);
+      if (isNetworkStreamUri(s.currentTrack?.sourceUri)) {
+        androidBridge.seekDesktopStream(0);
+      } else if (tauriClient.isDesktop()) {
+        void tauriClient.audioSeek(0);
+      }
       return;
     }
     if (s.queue.length === 0) return;
@@ -316,21 +432,33 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       positionMs: 0,
       status: 'playing',
     });
-    dispatchPlayTrack(prev, true);
+    dispatchDesktopTrack(prev, true, get);
   },
 
   seek: (positionMs) => {
     const clamped = clamp(Math.round(positionMs), 0, Math.max(0, get().durationMs));
     set({ positionMs: clamped });
-    if (tauriClient.isDesktop()) void tauriClient.audioSeek(clamped);
+    if (androidBridge.isAndroid()) {
+      androidBridge.seekTo(clamped);
+    } else if (isNetworkStreamUri(get().currentTrack?.sourceUri)) {
+      androidBridge.seekDesktopStream(clamped);
+    } else if (tauriClient.isDesktop()) {
+      void tauriClient.audioSeek(clamped);
+    }
   },
 
   setVolume: (volume) => {
     const clamped = clamp(volume, 0, 1);
-    set({ volume: clamped, muted: clamped <= 0 });
-    if (tauriClient.isDesktop()) {
-      void tauriClient.audioSetVolume(clamped);
-      void tauriClient.audioSetMuted(clamped <= 0);
+    const muted = clamped <= 0;
+    set({ volume: clamped, muted });
+    if (androidBridge.isAndroid()) {
+      androidBridge.setVolume(clamped, muted);
+    } else {
+      androidBridge.updateDesktopStreamParams(clamped, muted, get().playbackSpeed);
+      if (tauriClient.isDesktop()) {
+        void tauriClient.audioSetVolume(clamped);
+        void tauriClient.audioSetMuted(muted);
+      }
     }
   },
 
@@ -342,22 +470,43 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   toggleMute: () => {
     const nextMuted = !get().muted;
     set({ muted: nextMuted });
-    if (tauriClient.isDesktop()) void tauriClient.audioSetMuted(nextMuted);
+    if (androidBridge.isAndroid()) {
+      androidBridge.setVolume(get().volume, nextMuted);
+    } else {
+      androidBridge.updateDesktopStreamParams(get().volume, nextMuted, get().playbackSpeed);
+      if (tauriClient.isDesktop()) void tauriClient.audioSetMuted(nextMuted);
+    }
   },
 
-  toggleShuffle: () => set((s) => ({ shuffle: !s.shuffle })),
+  toggleShuffle: () => {
+    set((s) => ({ shuffle: !s.shuffle }));
+    if (androidBridge.isAndroid()) {
+      const s = get();
+      androidBridge.setShuffleRepeat(s.shuffle, s.repeatMode);
+    }
+  },
 
-  cycleRepeat: () =>
+  cycleRepeat: () => {
     set((s) => {
       const order: RepeatMode[] = ['off', 'all', 'one'];
       const next = order[(order.indexOf(s.repeatMode) + 1) % order.length] ?? 'off';
       return { repeatMode: next };
-    }),
+    });
+    if (androidBridge.isAndroid()) {
+      const s = get();
+      androidBridge.setShuffleRepeat(s.shuffle, s.repeatMode);
+    }
+  },
 
   setPlaybackSpeed: (speed) => {
     const clamped = clamp(Number(speed.toFixed(2)), 0.5, 2.0);
     set({ playbackSpeed: clamped });
-    if (tauriClient.isDesktop()) void tauriClient.audioSetSpeed(clamped);
+    if (androidBridge.isAndroid()) {
+      androidBridge.setSpeed(clamped);
+    } else {
+      androidBridge.updateDesktopStreamParams(get().volume, get().muted, clamped);
+      if (tauriClient.isDesktop()) void tauriClient.audioSetSpeed(clamped);
+    }
   },
 
   setEqState: (patch) => {
@@ -394,25 +543,52 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setSelectedDeviceId: (deviceId) => {
     set({ selectedDeviceId: deviceId });
-    if (deviceId && tauriClient.isDesktop()) {
+    if (deviceId && !androidBridge.isAndroid() && tauriClient.isDesktop()) {
       void tauriClient.audioSetDevice(deviceId);
     }
   },
 
-  toggleCurrentTrackLike: () =>
-    set((s) => {
-      if (!s.currentTrack) return s;
-      const updated = { ...s.currentTrack, liked: !s.currentTrack.liked };
-      return {
-        currentTrack: updated,
-        queue: s.queue.map((t) => (t.id === updated.id ? updated : t)),
-      };
-    }),
+  toggleCurrentTrackLike: () => {
+    const cur = get().currentTrack;
+    if (!cur) return;
+    const nextLiked = !cur.liked;
+    const updated = { ...cur, liked: nextLiked };
+    set((s) => ({
+      currentTrack: updated,
+      queue: s.queue.map((t) => (t.id === updated.id ? updated : t)),
+    }));
+    androidBridge.haptic();
+    if (tauriClient.isDesktop() && !cur.id.startsWith('radio:') && !cur.id.startsWith('subsonic:')) {
+      void tauriClient.libraryToggleLikeTrack(cur.id);
+    }
+  },
 
   setSleepTimerMinutes: (minutes) =>
     set({
       sleepTimerEndAt: minutes && minutes > 0 ? Date.now() + minutes * 60_000 : null,
     }),
 
-  syncFromBackend: (patch) => set((s) => ({ ...s, ...patch })),
+  syncFromBackend: (patch) =>
+    set((s) => {
+      let nextCurrent = s.currentTrack;
+      let nextQueueIdx = s.queueIndex;
+      if (typeof patch.queueIndex === 'number' && patch.queueIndex >= 0 && patch.queueIndex < s.queue.length) {
+        nextQueueIdx = patch.queueIndex;
+        const matched = s.queue[patch.queueIndex];
+        if (matched) nextCurrent = matched;
+      } else if (patch.trackId) {
+        const idx = s.queue.findIndex((t) => t.id === patch.trackId);
+        if (idx >= 0) {
+          nextQueueIdx = idx;
+          nextCurrent = s.queue[idx] ?? nextCurrent;
+        }
+      }
+      const { trackId: _tid, queueIndex: _qIdx, ...rest } = patch;
+      return {
+        ...s,
+        ...rest,
+        queueIndex: nextQueueIdx,
+        currentTrack: nextCurrent,
+      };
+    }),
 }));

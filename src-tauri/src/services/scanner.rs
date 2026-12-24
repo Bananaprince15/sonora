@@ -10,6 +10,7 @@ use lofty::picture::MimeType;
 use lofty::prelude::Accessor;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, TagExt};
+#[cfg(not(target_os = "android"))]
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -260,7 +261,7 @@ pub fn scan_music_folder(
     })
 }
 
-/// Writes edited metadata tags back to supported audio files on disk via Lofty and updates SQLite.
+/// Writes edited metadata tags back to supported audio files on disk via Lofty (when filesystem-backed) and updates SQLite.
 pub fn edit_local_track_tags(
     db: &Database,
     track_id: &str,
@@ -271,26 +272,28 @@ pub fn edit_local_track_tags(
     genre: Option<&str>,
     year: Option<i64>,
 ) -> SonoraResult<()> {
-    let safe_path = validate_safe_path(file_path)?;
-    if safe_path.is_file() {
-        if let Ok(mut tagged) = Probe::open(&safe_path).and_then(|p| p.read()) {
-            let has_primary = tagged.primary_tag().is_some();
-            let tag_opt = if has_primary {
-                tagged.primary_tag_mut()
-            } else {
-                tagged.first_tag_mut()
-            };
-            if let Some(tag) = tag_opt {
-                tag.set_title(title.to_string());
-                tag.set_artist(artist.to_string());
-                tag.set_album(album.to_string());
-                if let Some(g) = genre {
-                    tag.set_genre(g.to_string());
+    if !file_path.starts_with("content://") && !file_path.starts_with("http://") && !file_path.starts_with("https://") {
+        let safe_path = validate_safe_path(file_path)?;
+        if safe_path.is_file() {
+            if let Ok(mut tagged) = Probe::open(&safe_path).and_then(|p| p.read()) {
+                let has_primary = tagged.primary_tag().is_some();
+                let tag_opt = if has_primary {
+                    tagged.primary_tag_mut()
+                } else {
+                    tagged.first_tag_mut()
+                };
+                if let Some(tag) = tag_opt {
+                    tag.set_title(title.to_string());
+                    tag.set_artist(artist.to_string());
+                    tag.set_album(album.to_string());
+                    if let Some(g) = genre {
+                        tag.set_genre(g.to_string());
+                    }
+                    if let Some(y) = year.and_then(|v| u32::try_from(v).ok()) {
+                        tag.set_year(y);
+                    }
+                    let _ = tag.save_to_path(&safe_path, WriteOptions::default());
                 }
-                if let Some(y) = year.and_then(|v| u32::try_from(v).ok()) {
-                    tag.set_year(y);
-                }
-                let _ = tag.save_to_path(&safe_path, WriteOptions::default());
             }
         }
     }
@@ -298,11 +301,13 @@ pub fn edit_local_track_tags(
 }
 
 /// Background filesystem watcher automatically indexing newly dropped audio files in watched folders.
+#[cfg(not(target_os = "android"))]
 pub struct FolderWatcherService {
     watcher: Mutex<Option<RecommendedWatcher>>,
     watched_paths: Mutex<Vec<PathBuf>>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl FolderWatcherService {
     pub fn start(db: Database, artwork_dir: PathBuf) -> Self {
         let watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
@@ -337,6 +342,24 @@ impl FolderWatcherService {
                 list.push(pb);
             }
         }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "android")]
+pub struct FolderWatcherService {
+    _watched_paths: Mutex<Vec<PathBuf>>,
+}
+
+#[cfg(target_os = "android")]
+impl FolderWatcherService {
+    pub fn start(_db: Database, _artwork_dir: PathBuf) -> Self {
+        Self {
+            _watched_paths: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn watch_folder(&self, _path: &Path) -> SonoraResult<()> {
         Ok(())
     }
 }

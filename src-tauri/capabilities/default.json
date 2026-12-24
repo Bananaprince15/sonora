@@ -1,28 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Strict default capability profile for the SONORA main desktop window (Windows 11 / Linux / macOS)",
+  "description": "Shared cross-platform capability profile for SONORA (Desktop & Android)",
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "core:window:allow-set-title",
-    "core:window:allow-set-fullscreen",
-    "core:window:allow-is-fullscreen",
-    "core:window:allow-minimize",
-    "core:window:allow-maximize",
-    "core:window:allow-unmaximize",
-    "core:window:allow-close",
-    "core:window:allow-show",
-    "core:window:allow-hide",
-    "core:window:allow-set-focus",
     "core:event:default",
     "dialog:allow-open",
     "notification:default",
     "notification:allow-notify",
     "notification:allow-is-permission-granted",
-    "notification:allow-request-permission",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister",
-    "global-shortcut:allow-is-registered"
+    "notification:allow-request-permission"
   ]
 }

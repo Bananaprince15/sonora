@@ -155,17 +155,20 @@ pub struct LyricsRecord {
     pub language: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpsertLocalTrackInput {
     pub folder_id: Option<String>,
     pub file_path: String,
     pub file_size_bytes: i64,
+    #[serde(default)]
     pub file_hash: String,
     pub modified_at: Option<String>,
     pub title: String,
     pub artist_name: String,
     pub album_title: String,
     pub track_number: Option<i64>,
+    #[serde(default = "default_disc_number")]
     pub disc_number: i64,
     pub duration_ms: i64,
     pub release_year: Option<i64>,
@@ -178,6 +181,10 @@ pub struct UpsertLocalTrackInput {
     pub artwork_path: Option<String>,
     pub embedded_lyrics: Option<String>,
     pub synced_lrc: Option<String>,
+}
+
+fn default_disc_number() -> i64 {
+    1
 }
 
 fn map_track_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackRecord> {
@@ -556,6 +563,13 @@ impl Database {
         let mut present = 0;
         let mut missing = 0;
         for (id, path) in pairs {
+            if path.starts_with("content://")
+                || path.starts_with("http://")
+                || path.starts_with("https://")
+            {
+                present += 1;
+                continue;
+            }
             let exists = std::path::Path::new(&path).is_file();
             if exists {
                 present += 1;
@@ -569,6 +583,73 @@ impl Database {
             .map_err(|e| SonoraError::Database(e.to_string()))?;
         }
         Ok((present, missing))
+    }
+
+    /// Batch-imports external/Android MediaStore or Storage Access Framework tracks into SQLite,
+    /// computing deterministic duplicate fingerprints and reconciling removed MediaStore URIs.
+    pub fn import_external_tracks(
+        &self,
+        folder_label: &str,
+        tracks: &[UpsertLocalTrackInput],
+        authoritative_uri_prefix: Option<&str>,
+    ) -> SonoraResult<(LocalFolderRecord, usize, usize)> {
+        let folder = self.add_local_folder(folder_label, true)?;
+        let mut indexed = 0usize;
+        let mut active_uris = std::collections::HashSet::with_capacity(tracks.len());
+
+        for raw in tracks {
+            let mut item = raw.clone();
+            item.folder_id = Some(folder.id.clone());
+            if item.file_hash.trim().is_empty() {
+                item.file_hash = format!(
+                    "meta:{}:{}:{}:{}",
+                    item.title.trim().to_lowercase(),
+                    item.artist_name.trim().to_lowercase(),
+                    item.duration_ms / 1000,
+                    item.file_size_bytes
+                );
+            }
+            active_uris.insert(item.file_path.clone());
+            if self.upsert_local_track(&item).is_ok() {
+                indexed += 1;
+            }
+        }
+
+        let _ = self.update_folder_scan_stats(&folder.id, indexed as i64);
+
+        let mut missing_count = 0usize;
+        if let Some(prefix) = authoritative_uri_prefix {
+            let conn = self.conn()?;
+            let mut stmt = conn
+                .prepare("SELECT id, file_path FROM local_files WHERE file_path LIKE ?1")
+                .map_err(|e| SonoraError::Database(e.to_string()))?;
+            let pattern = format!("{prefix}%");
+            let existing: Vec<(String, String)> = stmt
+                .query_map(params![pattern], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| SonoraError::Database(e.to_string()))?
+                .filter_map(Result::ok)
+                .collect();
+            drop(stmt);
+
+            for (lf_id, uri) in existing {
+                let is_missing = !active_uris.contains(&uri);
+                if is_missing {
+                    missing_count += 1;
+                }
+                let _ = conn.execute(
+                    "UPDATE local_files SET is_missing = ?1 WHERE id = ?2",
+                    params![if is_missing { 1 } else { 0 }, lf_id],
+                );
+            }
+        }
+
+        let updated_folder = self
+            .list_local_folders()?
+            .into_iter()
+            .find(|f| f.id == folder.id)
+            .unwrap_or(folder);
+
+        Ok((updated_folder, indexed, missing_count))
     }
 
     // =========================================================================

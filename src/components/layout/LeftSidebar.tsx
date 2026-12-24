@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronRight,
   Clock,
+  Compass,
   Disc3,
   Download,
   FolderOpen,
@@ -301,6 +302,7 @@ export const LeftSidebar: React.FC = () => {
           {[
             { route: 'home' as AppRoute, label: 'Home', icon: <Home size={20} /> },
             { route: 'search' as AppRoute, label: 'Search', icon: <Search size={20} /> },
+            { route: 'discover' as AppRoute, label: 'Discover', icon: <Compass size={20} /> },
           ].map((item) => {
             const active = current.route === item.route;
             const btn = (

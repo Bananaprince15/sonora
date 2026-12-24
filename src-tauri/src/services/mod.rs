@@ -39,6 +39,11 @@ pub struct AppState {
 impl AppState {
     pub fn initialize() -> Self {
         let data_dir = resolve_data_dir().unwrap_or_else(|_| PathBuf::from("./.sonora"));
+        Self::initialize_with_data_dir(data_dir)
+    }
+
+    pub fn initialize_with_data_dir(data_dir: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&data_dir);
         let artwork_dir = data_dir.join("artwork");
         let download_dir = data_dir.join("downloads");
         let db_config = DatabaseConfig::from_data_dir(&data_dir);

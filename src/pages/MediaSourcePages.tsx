@@ -4,6 +4,7 @@ import {
   Bookmark,
   BookOpen,
   Download,
+  FileAudio,
   FolderOpen,
   FolderPlus,
   Mic2,
@@ -13,11 +14,13 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 import { MediaCard, ShelfSection } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
 import { Badge, Button, EmptyState, Input, Tabs } from '@/components/ui';
+import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -32,6 +35,7 @@ export const LocalFilesPage: React.FC = () => {
   const [folderPath, setFolderPath] = useState('');
   const [scanning, setScanning] = useState(false);
   const [filter, setFilter] = useState<'all' | 'duplicates' | 'missing'>('all');
+  const isAndroid = androidBridge.isAndroid();
 
   const localTracks = tracks.filter((t) => {
     if (t.providerId !== 'local') return false;
@@ -41,6 +45,11 @@ export const LocalFilesPage: React.FC = () => {
   });
 
   const handleBrowseFolder = async () => {
+    if (isAndroid) {
+      androidBridge.pickSafMusicFolder();
+      pushToast({ tone: 'info', title: 'Select a music folder', description: 'Grant access using Android Storage Access Framework.' });
+      return;
+    }
     if (!tauriClient.isDesktop()) {
       pushToast({
         tone: 'warning',
@@ -85,6 +94,11 @@ export const LocalFilesPage: React.FC = () => {
   };
 
   const handleRescanAll = async () => {
+    if (isAndroid) {
+      androidBridge.scanDeviceMusic();
+      pushToast({ tone: 'info', title: 'Scanning device audio…', description: 'Reading tracks from Android MediaStore.' });
+      return;
+    }
     setScanning(true);
     const msg = await rescanAllFolders();
     setScanning(false);
@@ -97,31 +111,67 @@ export const LocalFilesPage: React.FC = () => {
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 700 }}>Local Files</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
-            Play FLAC, MP3, WAV, OGG, and M4A directly from your folders. Local files are never uploaded.
+            Play FLAC, MP3, WAV, OGG, and M4A directly from your device. Local files are never uploaded.
           </p>
         </div>
         <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} loading={scanning} onClick={() => void handleRescanAll()}>
-          Rescan all
+          {isAndroid ? 'Rescan phone' : 'Rescan all'}
         </Button>
       </div>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <form onSubmit={(e) => void handleAddFolder(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 240 }}>
-            <Input
-              label="Music folder path"
-              placeholder="C:\Users\YourName\Music or /home/user/Music"
-              value={folderPath}
-              onChange={(e) => setFolderPath(e.target.value)}
-            />
+        {isAndroid ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <Button
+              variant="primary"
+              size="md"
+              leftIcon={<Smartphone size={15} />}
+              onClick={() => {
+                androidBridge.scanDeviceMusic();
+                pushToast({ tone: 'info', title: 'Scanning phone music…', description: 'Reading Android MediaStore audio library.' });
+              }}
+            >
+              Scan Phone Music
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              leftIcon={<FolderOpen size={15} />}
+              onClick={() => {
+                androidBridge.pickSafMusicFolder();
+              }}
+            >
+              Pick Music Folder
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              leftIcon={<FileAudio size={15} />}
+              onClick={() => {
+                androidBridge.pickSafAudioFiles();
+              }}
+            >
+              Import Audio Files
+            </Button>
           </div>
-          <Button type="button" variant="secondary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => void handleBrowseFolder()}>
-            Browse folder…
-          </Button>
-          <Button type="submit" variant="primary" size="md" leftIcon={<FolderPlus size={15} />} loading={scanning}>
-            Add &amp; scan
-          </Button>
-        </form>
+        ) : (
+          <form onSubmit={(e) => void handleAddFolder(e)} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 240 }}>
+              <Input
+                label="Music folder path"
+                placeholder="C:\Users\YourName\Music or /home/user/Music"
+                value={folderPath}
+                onChange={(e) => setFolderPath(e.target.value)}
+              />
+            </div>
+            <Button type="button" variant="secondary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => void handleBrowseFolder()}>
+              Browse folder…
+            </Button>
+            <Button type="submit" variant="primary" size="md" leftIcon={<FolderPlus size={15} />} loading={scanning}>
+              Add &amp; scan
+            </Button>
+          </form>
+        )}
 
         {folders.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

@@ -345,6 +345,63 @@ export interface UpdaterCheckReport {
   message: string;
 }
 
+export interface RadioStationIpc {
+  id: string;
+  name: string;
+  streamUrl: string;
+  homepage: string;
+  favicon?: string | null;
+  country: string;
+  tags: string;
+  codec: string;
+  bitrate: number;
+  votes: number;
+}
+
+export interface SubsonicTrackIpc {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  streamUrl: string;
+  coverArtUrl?: string | null;
+  suffix?: string | null;
+  bitRate?: number | null;
+}
+
+export interface ExternalTrackInputIpc {
+  filePath: string;
+  fileSizeBytes: number;
+  fileHash?: string;
+  title: string;
+  artistName: string;
+  albumTitle: string;
+  trackNumber?: number | null;
+  discNumber?: number;
+  durationMs: number;
+  releaseYear?: number | null;
+  genre?: string | null;
+  bitrateKbps?: number | null;
+  codec?: string | null;
+  artworkPath?: string | null;
+}
+
+export interface OnlineTrackIpc {
+  id: string;
+  providerId: string;
+  providerName: string;
+  title: string;
+  artistName: string;
+  albumTitle: string;
+  durationMs: number;
+  artworkUrl?: string | null;
+  streamUrl: string;
+  genre?: string | null;
+  isPreview: boolean;
+  downloadable: boolean;
+}
+
 export interface SonoraIpcError {
   code: string;
   message: string;

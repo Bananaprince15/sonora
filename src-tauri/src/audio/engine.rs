@@ -4,8 +4,18 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
+
+#[cfg(not(target_os = "android"))]
+type NativeOutputStream = cpal::Stream;
+
+#[cfg(target_os = "android")]
+struct AndroidManagedOutput;
+
+#[cfg(target_os = "android")]
+type NativeOutputStream = AndroidManagedOutput;
 
 use crate::audio::decoder::SymphoniaDecoder;
 use crate::audio::dsp::{DspProcessor, DspSettings};
@@ -185,7 +195,8 @@ fn headless_audio_enabled() -> bool {
         .unwrap_or(false)
 }
 
-/// Enumerates real OS audio output devices via CPAL, always including a System Default entry.
+/// Enumerates real OS audio output devices via CPAL on desktop or Media3 output on Android.
+#[cfg(not(target_os = "android"))]
 pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
     let mut devices = vec![AudioDeviceInfo {
         id: "default".into(),
@@ -218,10 +229,29 @@ pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
     devices
 }
 
+#[cfg(target_os = "android")]
+pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
+    vec![AudioDeviceInfo {
+        id: "default".into(),
+        name: "Android Media3 Audio Output (Speaker / Bluetooth)".into(),
+        is_default: true,
+    }]
+}
+
+#[cfg(target_os = "android")]
+fn try_build_cpal_stream(
+    _device_id: &str,
+    _ring: Arc<Mutex<SharedRing>>,
+) -> Result<(NativeOutputStream, u32, String), String> {
+    let _ = headless_audio_enabled();
+    Err("Delegated to Android Media3 Foreground Service".into())
+}
+
+#[cfg(not(target_os = "android"))]
 fn try_build_cpal_stream(
     device_id: &str,
     ring: Arc<Mutex<SharedRing>>,
-) -> Result<(cpal::Stream, u32, String), String> {
+) -> Result<(NativeOutputStream, u32, String), String> {
     if headless_audio_enabled() {
         return Err("Headless audio mode enabled".into());
     }
@@ -484,7 +514,7 @@ impl AudioEngine {
 
 fn run_engine_loop(rx: mpsc::Receiver<EngineCommand>, snapshot: Arc<Mutex<PlaybackSnapshot>>) {
     let ring = Arc::new(Mutex::new(SharedRing::new(44_100, DspSettings::default())));
-    let mut cpal_stream: Option<cpal::Stream> = None;
+    let mut cpal_stream: Option<NativeOutputStream> = None;
     let mut selected_device = String::from("default");
     let mut active_decoder: Option<SymphoniaDecoder> = None;
     let mut next_decoder: Option<(PathBuf, SymphoniaDecoder)> = None;
@@ -494,7 +524,7 @@ fn run_engine_loop(rx: mpsc::Receiver<EngineCommand>, snapshot: Arc<Mutex<Playba
     let mut eof_reached = false;
 
     let ensure_output = |dev_id: &str,
-                         stream_slot: &mut Option<cpal::Stream>,
+                         stream_slot: &mut Option<NativeOutputStream>,
                          ring_ref: &Arc<Mutex<SharedRing>>,
                          snap_ref: &Arc<Mutex<PlaybackSnapshot>>| {
         if stream_slot.is_some() {

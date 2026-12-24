@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::models::{AppInfo, PathValidationReport, SystemHealth};
@@ -34,6 +36,13 @@ pub fn get_provider_registry(state: State<'_, AppState>) -> SonoraResult<Vec<Pro
 
 #[tauri::command]
 pub fn validate_audio_path(path: String) -> SonoraResult<PathValidationReport> {
+    if path.starts_with("content://") || path.starts_with("http://") || path.starts_with("https://") {
+        return Ok(PathValidationReport {
+            normalized_path: path,
+            is_supported_audio: true,
+            exists_on_disk: true,
+        });
+    }
     let validated = validate_safe_path(&path)?;
     let is_supported_audio = is_supported_audio_file(&validated);
     let exists_on_disk = validated.is_file();
@@ -65,6 +74,7 @@ pub fn os_media_update_metadata(
     Ok(())
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tauri::command]
 pub async fn updater_check(app: AppHandle) -> SonoraResult<UpdaterCheckReport> {
     let current = env!("CARGO_PKG_VERSION").to_string();
@@ -100,4 +110,16 @@ pub async fn updater_check(app: AppHandle) -> SonoraResult<UpdaterCheckReport> {
             message: format!("Update check unavailable: {err}"),
         }),
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+pub async fn updater_check(_app: AppHandle) -> SonoraResult<UpdaterCheckReport> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    Ok(UpdaterCheckReport {
+        status: "up_to_date".into(),
+        current_version: current,
+        available_version: None,
+        message: "SONORA Android updates are delivered via signed APK releases.".into(),
+    })
 }

@@ -126,4 +126,5 @@ export type AppRoute =
   | 'settings-privacy'
   | 'settings-account'
   | 'about'
-  | 'update-center';
+  | 'update-center'
+  | 'discover';

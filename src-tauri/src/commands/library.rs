@@ -4,12 +4,36 @@ use tauri::State;
 
 use crate::database::{
     AlbumRecord, ArtistRecord, LocalFolderRecord, PersistedPlaybackState, PlaylistRecord,
-    SearchResults, SmartRuleRecord, TrackRecord,
+    SearchResults, SmartRuleRecord, TrackRecord, UpsertLocalTrackInput,
 };
 use crate::security::validate_safe_path;
 use crate::services::scanner::{edit_local_track_tags, scan_music_folder, ScanReport};
 use crate::services::AppState;
 use crate::utils::SonoraResult;
+
+#[tauri::command]
+pub fn library_import_external_tracks(
+    state: State<'_, AppState>,
+    folder_label: String,
+    tracks: Vec<UpsertLocalTrackInput>,
+    authoritative_uri_prefix: Option<String>,
+) -> SonoraResult<(LocalFolderRecord, ScanReport)> {
+    let total = tracks.len();
+    let (folder, indexed, missing) = state.db.import_external_tracks(
+        &folder_label,
+        &tracks,
+        authoritative_uri_prefix.as_deref(),
+    )?;
+    let report = ScanReport {
+        folder_id: Some(folder.id.clone()),
+        folder_path: folder.path.clone(),
+        scanned_files: total,
+        indexed_tracks: indexed,
+        skipped_files: total.saturating_sub(indexed),
+        missing_files: missing,
+    };
+    Ok((folder, report))
+}
 
 #[tauri::command]
 pub fn library_add_folder(
