@@ -1,0 +1,99 @@
+name: Windows 11 Release Build (NSIS + MSI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed_updater:
+        description: 'Build signed Tauri updater artifacts (requires TAURI_SIGNING_PRIVATE_KEY secret)'
+        required: false
+        default: 'false'
+        type: boolean
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    name: Build SONORA Windows 11 x64 (.exe & .msi)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout SONORA repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Setup Rust stable (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust Cargo Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript strict check
+        run: npm run typecheck
+
+      - name: Run frontend test suite (Vitest)
+        run: npm test
+
+      - name: Run native Rust backend tests (MSVC)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build SONORA Windows 11 x64 Installers (NSIS .exe + WiX .msi)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ("${{ inputs.signed_updater }}" -eq "true" -and $env:TAURI_SIGNING_PRIVATE_KEY) {
+            npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi --config src-tauri/tauri.windows.release.conf.json
+          } else {
+            npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
+          }
+
+      - name: Verify generated installers exist
+        shell: pwsh
+        run: |
+          $nsis = Get-ChildItem -Path src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter *.exe -ErrorAction SilentlyContinue
+          $msi  = Get-ChildItem -Path src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi  -Filter *.msi -ErrorAction SilentlyContinue
+          if (-not $nsis) { throw "NSIS .exe installer was not generated." }
+          if (-not $msi)  { throw "WiX .msi installer was not generated." }
+          Write-Host "Generated NSIS installer(s):"
+          $nsis | ForEach-Object { Write-Host "  $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
+          Write-Host "Generated MSI installer(s):"
+          $msi | ForEach-Object { Write-Host "  $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
+
+      - name: Upload Windows 11 Installers Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonora-windows-11-x64-installers
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.sig
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.sig
+          if-no-files-found: error
+
+      - name: Attach Installers to Draft GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi

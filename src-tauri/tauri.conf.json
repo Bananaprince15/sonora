@@ -1,0 +1,78 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SONORA",
+  "version": "0.1.0",
+  "identifier": "app.sonora.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "SONORA",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://lrclib.net https://musicbrainz.org https://coverartarchive.org https://de1.api.radio-browser.info https://librivox.org https://itunes.apple.com; media-src 'self' asset: http://asset.localhost https://asset.localhost blob:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "SONORA Audio",
+    "category": "Music",
+    "copyright": "Copyright © 2026 SONORA Audio",
+    "shortDescription": "SONORA Hi-Fi Desktop Music Streaming & Local Library",
+    "longDescription": "SONORA is a native high-fidelity desktop music streaming and audiophile local library application with a 10-band biquad EQ, SQLite persistence, podcasts, audiobooks, and offline management.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["mp3", "flac", "wav", "ogg", "m4a", "m4b", "m3u"],
+        "name": "SONORA Audio & Playlist",
+        "description": "Open audio files and playlists in SONORA",
+        "role": "Viewer"
+      }
+    ],
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "",
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "displayLanguageSelector": false,
+        "languages": ["English"],
+        "installMode": "both",
+        "compression": "lzma",
+        "startMenuFolder": "SONORA"
+      },
+      "wix": {
+        "language": "en-US"
+      }
+    }
+  }
+}
