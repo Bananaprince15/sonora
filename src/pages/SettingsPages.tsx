@@ -49,8 +49,8 @@ const SettingsNavBar: React.FC<{ active: AppRoute }> = ({ active }) => {
 export const GeneralSettingsPage: React.FC = () => {
   const { theme, setTheme } = useThemeStore();
   const { animationsEnabled, setAnimationsEnabled, pushToast } = useUiStore();
-  const [minimizeToTray, setMinimizeToTray] = useState(true);
-  const [closeToTray, setCloseToTray] = useState(true);
+  const [minimizeToTray, setMinimizeToTray] = useState(false);
+  const [closeToTray, setCloseToTray] = useState(false);
   const [desktopNotifs, setDesktopNotifs] = useState(true);
 
   const persistSetting = (key: string, value: unknown) => {

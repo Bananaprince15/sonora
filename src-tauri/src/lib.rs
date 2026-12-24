@@ -49,6 +49,21 @@ fn extract_native_hwnd(_window: &tauri::WebviewWindow) -> Option<*mut std::ffi::
     None
 }
 
+fn write_crash_log(data_dir: &std::path::Path, message: &str) {
+    let _ = std::fs::create_dir_all(data_dir);
+    let log_path = data_dir.join("crash.log");
+    let entry = format!("[{}] {}\n", chrono::Utc::now().to_rfc3339(), message);
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, entry.as_bytes()));
+}
+
+fn is_valid_window_pos(x: i32, y: i32) -> bool {
+    x > -4000 && y > -4000 && x < 12000 && y < 12000
+}
+
 fn close_to_tray_enabled(state: &AppState) -> bool {
     let uid = state.current_user_id();
     state
@@ -56,16 +71,22 @@ fn close_to_tray_enabled(state: &AppState) -> bool {
         .get_all_settings(&uid)
         .ok()
         .and_then(|map| map.get("closeToTray").and_then(|v| v.as_bool()))
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     utils::init_logging();
     let app_state = AppState::initialize();
+    let data_dir_for_panic = app_state.data_dir.clone();
+    let data_dir_for_error = app_state.data_dir.clone();
     let data_dir_for_window = app_state.data_dir.clone();
 
-    tauri::Builder::default()
+    std::panic::set_hook(Box::new(move |info| {
+        write_crash_log(&data_dir_for_panic, &format!("PANIC: {info}"));
+    }));
+
+    let run_result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -118,14 +139,19 @@ pub fn run() {
             // Restore remembered window dimensions/position & wire Windows SMTC / Close-to-Tray
             if let Some(window) = app.get_webview_window("main") {
                 let hwnd = extract_native_hwnd(&window);
-                app.state::<AppState>().os_media.attach(app.handle(), hwnd);
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    app.state::<AppState>().os_media.attach(app.handle(), hwnd);
+                }));
 
                 if let Some(ws) = load_window_state(&data_dir_for_window) {
-                    if ws.width >= 900 && ws.height >= 600 {
+                    if ws.width >= 900 && ws.height >= 600 && is_valid_window_pos(ws.x, ws.y) {
                         let _ = window.set_size(PhysicalSize::new(ws.width, ws.height));
                         let _ = window.set_position(PhysicalPosition::new(ws.x, ws.y));
                     }
                 }
+
+                let _ = window.show();
+                let _ = window.set_focus();
 
                 let win_ref = window.clone();
                 let dir_clone = data_dir_for_window.clone();
@@ -134,7 +160,7 @@ pub fn run() {
                     match event {
                         WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                             if let (Ok(size), Ok(pos)) = (win_ref.outer_size(), win_ref.outer_position()) {
-                                if size.width >= 900 && size.height >= 600 {
+                                if size.width >= 900 && size.height >= 600 && is_valid_window_pos(pos.x, pos.y) {
                                     save_window_state(
                                         &dir_clone,
                                         &PersistedWindowState {
@@ -149,7 +175,7 @@ pub fn run() {
                         }
                         WindowEvent::CloseRequested { api, .. } => {
                             if let (Ok(size), Ok(pos)) = (win_ref.outer_size(), win_ref.outer_position()) {
-                                if size.width >= 900 && size.height >= 600 {
+                                if size.width >= 900 && size.height >= 600 && is_valid_window_pos(pos.x, pos.y) {
                                     save_window_state(
                                         &dir_clone,
                                         &PersistedWindowState {
@@ -336,8 +362,12 @@ pub fn run() {
             commands::account::auth_delete_account,
             commands::account::library_export_json,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running SONORA desktop application");
+        .run(tauri::generate_context!());
+
+    if let Err(err) = run_result {
+        write_crash_log(&data_dir_for_error, &format!("TAURI RUN ERROR: {err}"));
+        tracing::error!("Error while running SONORA desktop application: {err}");
+    }
 }
 
 #[cfg(test)]
@@ -356,7 +386,21 @@ mod tests {
         assert!(health.subsystems.len() >= 5);
         assert_eq!(state.audio_engine.snapshot().status, audio::PlaybackStatus::Stopped);
         assert_eq!(state.current_user_id(), database::GUEST_USER_ID);
-        assert!(close_to_tray_enabled(&state));
+        assert!(!close_to_tray_enabled(&state));
+    }
+
+    #[test]
+    fn tauri_conf_updater_plugin_config_deserializes_cleanly() {
+        let raw = include_str!("../tauri.conf.json");
+        let parsed: serde_json::Value = serde_json::from_str(raw).expect("valid tauri.conf.json");
+        let updater_cfg = parsed
+            .get("plugins")
+            .and_then(|p| p.get("updater"))
+            .cloned()
+            .expect("plugins.updater must be defined in tauri.conf.json");
+        let cfg: tauri_plugin_updater::Config =
+            serde_json::from_value(updater_cfg).expect("plugins.updater must deserialize cleanly");
+        assert!(cfg.endpoints.is_empty());
     }
 
     #[test]
@@ -374,5 +418,7 @@ mod tests {
         assert_eq!(loaded.height, 980);
         assert_eq!(loaded.x, 120);
         assert_eq!(loaded.y, 80);
+        assert!(is_valid_window_pos(loaded.x, loaded.y));
+        assert!(!is_valid_window_pos(-32000, -32000));
     }
 }
