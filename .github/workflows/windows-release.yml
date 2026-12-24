@@ -51,7 +51,9 @@ jobs:
         run: npm test
 
       - name: Run native Rust backend tests (MSVC)
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        env:
+          SONORA_HEADLESS_AUDIO: '1'
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1 --nocapture
 
       - name: Build SONORA Windows 11 x64 Installers (NSIS .exe + WiX .msi)
         shell: pwsh

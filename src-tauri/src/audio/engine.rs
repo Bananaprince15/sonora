@@ -83,6 +83,7 @@ enum EngineCommand {
     SetSpeed(f32, mpsc::Sender<PlaybackSnapshot>),
     SetDsp(DspSettings, mpsc::Sender<PlaybackSnapshot>),
     SetDevice(String, mpsc::Sender<PlaybackSnapshot>),
+    Shutdown(mpsc::Sender<()>),
 }
 
 struct SharedRing {
@@ -178,6 +179,12 @@ impl SharedRing {
     }
 }
 
+fn headless_audio_enabled() -> bool {
+    std::env::var("SONORA_HEADLESS_AUDIO")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
 /// Enumerates real OS audio output devices via CPAL, always including a System Default entry.
 pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
     let mut devices = vec![AudioDeviceInfo {
@@ -185,6 +192,10 @@ pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
         name: "System Default Output".into(),
         is_default: true,
     }];
+
+    if headless_audio_enabled() {
+        return devices;
+    }
 
     let host = cpal::default_host();
     let default_name = host
@@ -211,6 +222,10 @@ fn try_build_cpal_stream(
     device_id: &str,
     ring: Arc<Mutex<SharedRing>>,
 ) -> Result<(cpal::Stream, u32, String), String> {
+    if headless_audio_enabled() {
+        return Err("Headless audio mode enabled".into());
+    }
+
     let host = cpal::default_host();
     let device = if device_id == "default" {
         host.default_output_device()
@@ -346,6 +361,21 @@ fn try_build_cpal_stream(
 pub struct AudioEngine {
     tx: mpsc::Sender<EngineCommand>,
     snapshot: Arc<Mutex<PlaybackSnapshot>>,
+    worker: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl Drop for AudioEngine {
+    fn drop(&mut self) {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self.tx.send(EngineCommand::Shutdown(reply_tx)).is_ok() {
+            let _ = reply_rx.recv_timeout(Duration::from_secs(2));
+        }
+        if let Ok(mut slot) = self.worker.lock() {
+            if let Some(handle) = slot.take() {
+                let _ = handle.join();
+            }
+        }
+    }
 }
 
 impl AudioEngine {
@@ -354,12 +384,16 @@ impl AudioEngine {
         let snapshot = Arc::new(Mutex::new(PlaybackSnapshot::default()));
         let snap_worker = Arc::clone(&snapshot);
 
-        thread::Builder::new()
+        let handle = thread::Builder::new()
             .name("sonora-audio-engine".into())
             .spawn(move || run_engine_loop(rx, snap_worker))
             .expect("failed to spawn SONORA audio engine thread");
 
-        Self { tx, snapshot }
+        Self {
+            tx,
+            snapshot,
+            worker: Mutex::new(Some(handle)),
+        }
     }
 
     pub fn snapshot(&self) -> PlaybackSnapshot {
@@ -483,8 +517,13 @@ fn run_engine_loop(rx: mpsc::Receiver<EngineCommand>, snapshot: Arc<Mutex<Playba
         }
     };
 
-    loop {
-        while let Ok(cmd) = rx.try_recv() {
+    'engine: loop {
+        loop {
+            let cmd = match rx.try_recv() {
+                Ok(cmd) => cmd,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => break 'engine,
+            };
             match cmd {
                 EngineCommand::PlayFile {
                     path,
@@ -688,6 +727,17 @@ fn run_engine_loop(rx: mpsc::Receiver<EngineCommand>, snapshot: Arc<Mutex<Playba
                         PlaybackSnapshot::default()
                     };
                     let _ = reply.send(snap);
+                }
+                EngineCommand::Shutdown(reply) => {
+                    if let Ok(mut r) = ring.lock() {
+                        r.playing = false;
+                        r.clear_buffer();
+                    }
+                    drop(cpal_stream.take());
+                    drop(active_decoder.take());
+                    drop(next_decoder.take());
+                    let _ = reply.send(());
+                    break 'engine;
                 }
             }
         }

@@ -9,7 +9,7 @@
       "active": true,
       "pubkey": "REPLACE_WITH_TAURI_SIGNER_PUBLIC_KEY",
       "endpoints": [
-        "https://github.com/YOUR_ORG/sonora/releases/latest/download/latest.json"
+        "https://github.com/Bananaprince15/sonora/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
