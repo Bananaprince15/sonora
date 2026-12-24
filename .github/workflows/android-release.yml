@@ -100,10 +100,11 @@ jobs:
             # so the release APK is directly installable on Android phones while awaiting user keystore secrets.
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
               -alias sonora-ci-release \
               -keyalg RSA -keysize 2048 -validity 3650 \
-              -storepass "sonora-ci-ephemeral-store" \
-              -keypass "sonora-ci-ephemeral-key" \
+              -storepass "sonora-ci-ephemeral-pass" \
+              -keypass "sonora-ci-ephemeral-pass" \
               -dname "CN=SONORA, OU=Banana Prince, O=SONORA, L=Global, C=US"
             echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
             echo "signing_mode=ephemeral-ci" >> "$GITHUB_OUTPUT"
@@ -128,9 +129,9 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
           CARGO_PROFILE_RELEASE_LTO: 'thin'
           SONORA_KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
-          SONORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'sonora-ci-ephemeral-store' }}
+          SONORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'sonora-ci-ephemeral-pass' }}
           SONORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'sonora-ci-release' }}
-          SONORA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'sonora-ci-ephemeral-key' }}
+          SONORA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'sonora-ci-ephemeral-pass' }}
         run: |
           npx tauri android build --apk --target aarch64
           cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -n 1)" dist-apk/SONORA-android-arm64-release.apk
