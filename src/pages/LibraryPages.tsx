@@ -491,7 +491,7 @@ export const LikedSongsPage: React.FC = () => {
       <EntityHeader
         typeLabel="Playlist"
         title="Liked Songs"
-        artworkBg="#1ED760"
+        artworkBg="var(--accent-coral)"
         fallbackIcon={<Heart size={64} fill="currentColor" />}
         meta={
           <>

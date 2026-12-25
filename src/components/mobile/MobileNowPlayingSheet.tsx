@@ -1,13 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
-  Heart,
   ListOrdered,
   MicVocal,
   Moon,
-  Pause,
-  Play,
   Repeat,
   Repeat1,
   Share2,
@@ -17,16 +14,19 @@ import {
   Sliders,
   Trash2,
 } from 'lucide-react';
+import { AudioVisualizer } from '@/components/media/AudioVisualizer';
+import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
-import { Button } from '@/components/ui';
+import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
+import { Badge, Button } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
-import { tauriClient } from '@/services/tauriClient';
+import { useLyricsStore } from '@/stores/lyricsStore';
 import { useNavigationStore } from '@/stores/navigationStore';
-import { usePlayerStore } from '@/stores/playerStore';
+import { describeTrackSource, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
-import type { LyricLineIpc, LyricsRecordIpc } from '@/types/ipc';
 import type { AmbientPalette } from '@/utils/colorExtract';
 import { formatDuration } from '@/utils/format';
+import { SONORA_SPRING, SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motion';
 
 interface MobileNowPlayingSheetProps {
   open: boolean;
@@ -66,40 +66,18 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   } = usePlayerStore();
 
   const navigate = useNavigationStore((s) => s.navigate);
-  const animationsEnabled = useUiStore((s) => s.animationsEnabled);
   const pushToast = useUiStore((s) => s.pushToast);
+  const motionSafe = useMotionSafe();
 
   const [subView, setSubView] = useState<'player' | 'queue' | 'lyrics'>('player');
-  const [lyricsRecord, setLyricsRecord] = useState<LyricsRecordIpc | null>(null);
-  const [syncedLines, setSyncedLines] = useState<LyricLineIpc[]>([]);
-  const [fetchingLyrics, setFetchingLyrics] = useState(false);
-  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+  const { status: lyricsStatus, record: lyricsRecord, syncedLines } = useLyricsStore();
 
   useEffect(() => {
+    androidBridge.setSystemBars('#0A0B0E', '#0A0B0E');
     if (!open) {
       setSubView('player');
-      androidBridge.setSystemBars('#000000', '#000000');
-      return;
     }
-    androidBridge.setSystemBars(palette.primaryHex, '#0b0b0b');
-  }, [open, palette.primaryHex]);
-
-  useEffect(() => {
-    setLyricsRecord(null);
-    setSyncedLines([]);
-    if (!open || !currentTrack || !tauriClient.isDesktop()) return;
-    if (currentTrack.id.startsWith('radio:')) return;
-
-    void tauriClient.lyricsGet(currentTrack.id).then(async (res) => {
-      if (res.ok && res.data) {
-        setLyricsRecord(res.data);
-        if (res.data.syncedLrc) {
-          const parsed = await tauriClient.lyricsParseLrc(res.data.syncedLrc);
-          if (parsed.ok) setSyncedLines(parsed.data);
-        }
-      }
-    });
-  }, [open, currentTrack]);
+  }, [open]);
 
   const activeLineIdx = useMemo(() => {
     if (syncedLines.length === 0) return -1;
@@ -110,34 +88,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     }
     return active;
   }, [syncedLines, positionMs]);
-
-  useEffect(() => {
-    if (subView === 'lyrics') {
-      activeLyricRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [activeLineIdx, subView]);
-
-  const handleLookupLyrics = async () => {
-    if (!currentTrack) return;
-    setFetchingLyrics(true);
-    const res = await tauriClient.lyricsFetchOnline({
-      trackId: currentTrack.id,
-      title: currentTrack.title,
-      artist: currentTrack.artistName,
-      album: currentTrack.albumTitle,
-      durationSecs: Math.max(1, Math.round(currentTrack.durationMs / 1000)),
-    });
-    setFetchingLyrics(false);
-    if (res.ok && res.data) {
-      setLyricsRecord(res.data);
-      if (res.data.syncedLrc) {
-        const parsed = await tauriClient.lyricsParseLrc(res.data.syncedLrc);
-        if (parsed.ok) setSyncedLines(parsed.data);
-      }
-    } else {
-      pushToast({ tone: 'info', title: 'No synced lyrics found for this track' });
-    }
-  };
 
   const handleShare = async () => {
     if (!currentTrack) return;
@@ -165,6 +115,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const isLiveStream = Boolean(currentTrack && durationMs === 0 && currentTrack.sourceUri.startsWith('http'));
   const pct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
   const upNext = queueIndex >= 0 ? queue.slice(queueIndex + 1) : queue;
+  const sourceBadge = describeTrackSource(currentTrack);
 
   return (
     <AnimatePresence>
@@ -177,13 +128,14 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             {
               '--np-primary': palette.primaryHex,
               '--np-deep': palette.deepHex,
+              '--np-glow': palette.glowRgba,
             } as React.CSSProperties
           }
-          initial={animationsEnabled ? { y: '100%' } : { opacity: 1 }}
-          animate={animationsEnabled ? { y: 0 } : { opacity: 1 }}
-          exit={animationsEnabled ? { y: '100%' } : { opacity: 0 }}
-          transition={{ type: 'spring', stiffness: 360, damping: 36 }}
-          drag={animationsEnabled && subView === 'player' ? 'y' : false}
+          initial={motionSafe ? { opacity: 0, y: 40 } : { opacity: 1 }}
+          animate={motionSafe ? { opacity: 1, y: 0 } : { opacity: 1 }}
+          exit={motionSafe ? { opacity: 0, y: 50 } : { opacity: 0 }}
+          transition={SONORA_SPRING_SHEET}
+          drag={motionSafe && subView === 'player' ? 'y' : false}
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0, bottom: 0.35 }}
           onDragEnd={(_, info) => {
@@ -192,21 +144,21 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             }
           }}
         >
-          {/* Top Bar */}
+          {/* Top Bar (>= 48px touch targets) */}
           <div className="sn-np-sheet__topbar">
             <button
               type="button"
               className="sn-transport-icon"
               aria-label="Collapse Now Playing"
               onClick={onClose}
-              style={{ color: '#FFFFFF', width: 38, height: 38 }}
+              style={{ color: '#FFFFFF', minWidth: 48, minHeight: 48 }}
             >
-              <ChevronDown size={26} />
+              <ChevronDown size={28} />
             </button>
 
             <div className="sn-np-sheet__context">
               <span className="sn-np-sheet__eyebrow">
-                {isLiveStream ? 'LIVE STREAM' : 'PLAYING FROM ALBUM'}
+                {isLiveStream ? 'LIVE STREAM' : sourceBadge.label}
               </span>
               <span className="sn-np-sheet__album">{currentTrack.albumTitle}</span>
             </div>
@@ -216,38 +168,47 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
               className="sn-transport-icon"
               aria-label="Share track"
               onClick={() => void handleShare()}
-              style={{ color: '#FFFFFF', width: 38, height: 38 }}
+              style={{ color: '#FFFFFF', minWidth: 48, minHeight: 48 }}
             >
-              <Share2 size={19} />
+              <Share2 size={21} />
             </button>
           </div>
 
           {subView === 'player' && (
             <>
-              {/* Large Album Artwork with subtle play/pause breathing scale */}
+              {/* Shared-Element Album Artwork with Horizontal Swipe-to-Skip */}
               <div className="sn-np-sheet__art-stage">
                 <motion.div
+                  layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
                   className="sn-np-sheet__art-card"
-                  animate={
-                    animationsEnabled
-                      ? { scale: isPlaying ? 1 : 0.93 }
-                      : undefined
-                  }
-                  transition={{ type: 'spring', stiffness: 280, damping: 26 }}
+                  animate={motionSafe ? { scale: isPlaying ? 1 : 0.93 } : undefined}
+                  transition={SONORA_SPRING_SHEET}
+                  drag={motionSafe ? 'x' : false}
+                  dragConstraints={{ left: 0, right: 0 }}
+                  dragElastic={0.32}
+                  onDragEnd={(_, info) => {
+                    if (info.offset.x < -68 || info.velocity.x < -500) {
+                      androidBridge.haptic();
+                      nextTrack();
+                    } else if (info.offset.x > 68 || info.velocity.x > 500) {
+                      androidBridge.haptic();
+                      previousTrack();
+                    }
+                  }}
                 >
                   <Artwork
                     src={currentTrack.artworkPath}
                     alt={currentTrack.albumTitle}
-                    style={{ width: '100%', height: '100%', borderRadius: 10 }}
+                    style={{ width: '100%', height: '100%', borderRadius: 22 }}
                   />
                 </motion.div>
               </div>
 
-              {/* Title, Artist, Animated EQ Indicator & Like Button */}
+              {/* Title, Artist, Badge & Animated Like Button */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {isPlaying && animationsEnabled && (
+                    {isPlaying && motionSafe && (
                       <span className="sn-eq-bars" aria-hidden="true">
                         <span />
                         <span />
@@ -257,8 +218,8 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     )}
                     <h2
                       style={{
-                        fontSize: 22,
-                        fontWeight: 700,
+                        fontSize: 24,
+                        fontWeight: 800,
                         color: '#FFFFFF',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -268,42 +229,44 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       {currentTrack.title}
                     </h2>
                   </div>
-                  <button
-                    type="button"
-                    className="sn-link-btn"
-                    style={{ fontSize: 15, color: 'rgba(255,255,255,0.75)', marginTop: 2 }}
-                    onClick={() => {
-                      onClose();
-                      navigate('artist-detail', {
-                        entityId: currentTrack.artistId ?? currentTrack.artistName,
-                      });
-                    }}
-                  >
-                    {currentTrack.artistName}
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 }}>
+                    <button
+                      type="button"
+                      className="sn-link-btn"
+                      style={{ fontSize: 16, color: 'rgba(247,248,255,0.8)' }}
+                      onClick={() => {
+                        onClose();
+                        navigate('artist-detail', {
+                          entityId: currentTrack.artistId ?? currentTrack.artistName,
+                        });
+                      }}
+                    >
+                      {currentTrack.artistName}
+                    </button>
+                    {sourceBadge.tone === 'warning' && <Badge tone="warning">{sourceBadge.label}</Badge>}
+                  </div>
                 </div>
 
-                <motion.button
-                  type="button"
-                  whileTap={animationsEnabled ? { scale: 1.28 } : undefined}
-                  className="sn-transport-icon"
-                  aria-label={currentTrack.liked ? 'Unlike track' : 'Like track'}
+                <AnimatedLikeButton
+                  liked={currentTrack.liked}
+                  size={26}
+                  ariaLabel={currentTrack.liked ? 'Unlike track' : 'Like track'}
                   onClick={toggleCurrentTrackLike}
                   style={{
-                    width: 42,
-                    height: 42,
-                    color: currentTrack.liked ? 'var(--accent-primary)' : '#FFFFFF',
+                    minWidth: 48,
+                    minHeight: 48,
+                    color: currentTrack.liked ? 'var(--accent-coral)' : '#FFFFFF',
                   }}
-                >
-                  <Heart
-                    size={24}
-                    fill={currentTrack.liked ? 'var(--accent-primary)' : 'none'}
-                  />
-                </motion.button>
+                />
+              </div>
+
+              {/* Real Audio-Reactive Visualizer (Web Audio FFT on CORS streams + Ambient Wave fallback) */}
+              <div style={{ marginTop: 14 }}>
+                <AudioVisualizer height={50} bars={30} />
               </div>
 
               {/* Seek Scrubber */}
-              <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <input
                   type="range"
                   aria-label="Seek position"
@@ -315,13 +278,13 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   style={{ '--slider-pct': `${isLiveStream ? 100 : pct}%` } as React.CSSProperties}
                   onChange={(e) => seek(Number(e.target.value))}
                 />
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'rgba(255,255,255,0.7)' }} className="tabular-nums">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: 'rgba(247,248,255,0.75)' }} className="tabular-nums">
                   <span>{formatDuration(positionMs)}</span>
                   <span>{isLiveStream ? 'LIVE' : formatDuration(durationMs)}</span>
                 </div>
               </div>
 
-              {/* Main Transport Controls */}
+              {/* Main Transport Controls (>= 48px touch targets) */}
               <div className="sn-np-sheet__transport">
                 <button
                   type="button"
@@ -331,9 +294,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     toggleShuffle();
                   }}
-                  style={{ width: 42, height: 42, color: shuffle ? 'var(--accent-primary)' : '#FFFFFF' }}
+                  style={{ minWidth: 48, minHeight: 48, color: shuffle ? 'var(--accent-coral)' : '#FFFFFF' }}
                 >
-                  <Shuffle size={21} />
+                  <Shuffle size={23} />
                 </button>
 
                 <button
@@ -344,13 +307,15 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     previousTrack();
                   }}
-                  style={{ width: 48, height: 48, color: '#FFFFFF' }}
+                  style={{ minWidth: 52, minHeight: 52, color: '#FFFFFF' }}
                 >
-                  <SkipBack size={28} fill="currentColor" strokeWidth={0} />
+                  <SkipBack size={30} fill="currentColor" strokeWidth={0} />
                 </button>
 
-                <button
+                <motion.button
                   type="button"
+                  whileTap={motionSafe ? { scale: 0.9 } : undefined}
+                  transition={SONORA_SPRING}
                   className="sn-np-play-circle"
                   aria-label={isPlaying ? 'Pause' : 'Play'}
                   onClick={() => {
@@ -358,12 +323,8 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     togglePlayPause();
                   }}
                 >
-                  {isPlaying ? (
-                    <Pause size={28} fill="currentColor" strokeWidth={0} />
-                  ) : (
-                    <Play size={28} fill="currentColor" strokeWidth={0} style={{ marginLeft: 3 }} />
-                  )}
-                </button>
+                  <AnimatedPlayIcon isPlaying={isPlaying} size={30} />
+                </motion.button>
 
                 <button
                   type="button"
@@ -373,9 +334,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     nextTrack();
                   }}
-                  style={{ width: 48, height: 48, color: '#FFFFFF' }}
+                  style={{ minWidth: 52, minHeight: 52, color: '#FFFFFF' }}
                 >
-                  <SkipForward size={28} fill="currentColor" strokeWidth={0} />
+                  <SkipForward size={30} fill="currentColor" strokeWidth={0} />
                 </button>
 
                 <button
@@ -386,24 +347,24 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     cycleRepeat();
                   }}
-                  style={{ width: 42, height: 42, color: repeatMode !== 'off' ? 'var(--accent-primary)' : '#FFFFFF' }}
+                  style={{ minWidth: 48, minHeight: 48, color: repeatMode !== 'off' ? 'var(--accent-coral)' : '#FFFFFF' }}
                 >
-                  {repeatMode === 'one' ? <Repeat1 size={21} /> : <Repeat size={21} />}
+                  {repeatMode === 'one' ? <Repeat1 size={23} /> : <Repeat size={23} />}
                 </button>
               </div>
 
-              {/* Bottom Utility Bar: Speed, Equalizer, Sleep Timer, Lyrics, Queue */}
+              {/* Bottom Utility Bar: Speed, Sleep Timer, Equalizer, Lyrics, Queue (>= 48px touch targets) */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 }}>
                 <button
                   type="button"
                   className="sn-chip"
-                  style={{ height: 28, fontSize: 12, background: 'rgba(255,255,255,0.14)', color: '#FFFFFF' }}
+                  style={{ minHeight: 48, padding: '0 16px', fontSize: 13.5, background: 'rgba(255,255,255,0.12)', color: '#FFFFFF' }}
                   onClick={cycleSpeed}
                 >
                   {playbackSpeed}x
                 </button>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <button
                     type="button"
                     className="sn-transport-icon"
@@ -416,9 +377,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         title: nextMins ? 'Sleep timer set for 30 minutes' : 'Sleep timer turned off',
                       });
                     }}
-                    style={{ color: sleepTimerEndAt ? 'var(--accent-primary)' : 'rgba(255,255,255,0.82)' }}
+                    style={{ minWidth: 48, minHeight: 48, color: sleepTimerEndAt ? 'var(--accent-coral)' : 'rgba(255,255,255,0.88)' }}
                   >
-                    <Moon size={19} />
+                    <Moon size={22} />
                   </button>
 
                   <button
@@ -429,9 +390,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       onClose();
                       navigate('equalizer');
                     }}
-                    style={{ color: 'rgba(255,255,255,0.82)' }}
+                    style={{ minWidth: 48, minHeight: 48, color: 'rgba(255,255,255,0.88)' }}
                   >
-                    <Sliders size={19} />
+                    <Sliders size={22} />
                   </button>
 
                   <button
@@ -439,9 +400,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     className="sn-transport-icon"
                     aria-label="Full-screen Lyrics"
                     onClick={() => setSubView('lyrics')}
-                    style={{ color: 'rgba(255,255,255,0.82)' }}
+                    style={{ minWidth: 48, minHeight: 48, color: 'rgba(255,255,255,0.88)' }}
                   >
-                    <MicVocal size={19} />
+                    <MicVocal size={22} />
                   </button>
 
                   <button
@@ -449,28 +410,32 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     className="sn-transport-icon"
                     aria-label="Open Queue"
                     onClick={() => setSubView('queue')}
-                    style={{ color: 'rgba(255,255,255,0.82)' }}
+                    style={{ minWidth: 48, minHeight: 48, color: 'rgba(255,255,255,0.88)' }}
                   >
-                    <ListOrdered size={20} />
+                    <ListOrdered size={23} />
                   </button>
                 </div>
               </div>
 
-              {/* Spotify-style Inline Synchronized Lyrics Preview Card */}
+              {/* Auto-Loaded Synchronized Lyrics Preview Card */}
               {!isLiveStream && (
                 <div className="sn-np-lyrics-card">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 13.5, fontWeight: 700 }}>Lyrics</span>
+                    <span style={{ fontSize: 15.5, fontWeight: 700 }}>Lyrics</span>
                     <button
                       type="button"
                       className="sn-chip"
-                      style={{ height: 26, fontSize: 11.5, background: 'rgba(255,255,255,0.14)', color: '#FFFFFF' }}
+                      style={{ minHeight: 48, padding: '0 16px', fontSize: 13, background: 'rgba(255,255,255,0.14)', color: '#FFFFFF' }}
                       onClick={() => setSubView('lyrics')}
                     >
-                      Expand
+                      {syncedLines.length > 0 || lyricsRecord?.plainLyrics ? 'Expand' : 'Paste / .lrc'}
                     </button>
                   </div>
-                  {syncedLines.length > 0 ? (
+                  {lyricsStatus === 'loading' && !lyricsRecord ? (
+                    <span style={{ fontSize: 14.5, color: 'rgba(247,248,255,0.75)' }}>
+                      Searching LRCLIB automatically…
+                    </span>
+                  ) : syncedLines.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {syncedLines
                         .slice(Math.max(0, activeLineIdx - 1), Math.max(3, activeLineIdx + 3))
@@ -478,37 +443,34 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                           const realIdx = Math.max(0, activeLineIdx - 1) + idx;
                           const active = realIdx === activeLineIdx;
                           return (
-                            <div
+                            <button
                               key={`${line.timeMs}-${realIdx}`}
+                              type="button"
+                              onClick={() => seek(line.timeMs)}
                               style={{
-                                fontSize: active ? 17 : 14.5,
+                                border: 'none',
+                                background: 'transparent',
+                                textAlign: 'left',
+                                minHeight: 40,
+                                padding: '4px 0',
+                                fontSize: active ? 19 : 15.5,
                                 fontWeight: 700,
-                                color: active ? '#FFFFFF' : 'rgba(255,255,255,0.52)',
+                                color: active ? '#FFFFFF' : 'rgba(247,248,255,0.52)',
                               }}
                             >
                               {line.text || '♪'}
-                            </div>
+                            </button>
                           );
                         })}
                     </div>
                   ) : lyricsRecord?.plainLyrics ? (
-                    <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.8)', maxHeight: 84, overflow: 'hidden' }}>
+                    <p style={{ fontSize: 15, color: 'rgba(247,248,255,0.85)', maxHeight: 88, overflow: 'hidden' }}>
                       {lyricsRecord.plainLyrics}
                     </p>
                   ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.68)' }}>
-                        Fetch synchronized lyrics from LRCLIB
-                      </span>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={fetchingLyrics}
-                        onClick={() => void handleLookupLyrics()}
-                      >
-                        Load Lyrics
-                      </Button>
-                    </div>
+                    <span style={{ fontSize: 14.5, color: 'rgba(247,248,255,0.75)' }}>
+                      No lyrics found — tap Paste / .lrc to add lyrics
+                    </span>
                   )}
                 </div>
               )}
@@ -517,54 +479,16 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
           {/* Full-Screen Synced Lyrics Sub-View */}
           {subView === 'lyrics' && (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12, minHeight: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 16, fontWeight: 700 }}>Lyrics</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {syncedLines.length === 0 && (
-                    <Button variant="secondary" size="sm" loading={fetchingLyrics} onClick={() => void handleLookupLyrics()}>
-                      Lookup LRCLIB
-                    </Button>
-                  )}
-                  <Button variant="secondary" size="sm" onClick={() => setSubView('player')}>
-                    Back to Player
-                  </Button>
-                </div>
+                <span style={{ fontSize: 19, fontWeight: 800 }}>Lyrics</span>
+                <Button variant="secondary" size="sm" onClick={() => setSubView('player')}>
+                  Back to Player
+                </Button>
               </div>
 
-              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14, padding: '8px 0 24px' }}>
-                {syncedLines.length > 0 ? (
-                  syncedLines.map((line, idx) => {
-                    const active = idx === activeLineIdx;
-                    return (
-                      <button
-                        key={`${line.timeMs}-${idx}`}
-                        ref={active ? activeLyricRef : undefined}
-                        type="button"
-                        onClick={() => seek(line.timeMs)}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          textAlign: 'left',
-                          fontSize: active ? 23 : 19,
-                          fontWeight: 700,
-                          lineHeight: 1.35,
-                          color: active ? '#FFFFFF' : 'rgba(255,255,255,0.48)',
-                        }}
-                      >
-                        {line.text || '♪'}
-                      </button>
-                    );
-                  })
-                ) : lyricsRecord?.plainLyrics ? (
-                  <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font-sans)', fontSize: 17, fontWeight: 600, lineHeight: 1.7, color: '#FFFFFF' }}>
-                    {lyricsRecord.plainLyrics}
-                  </pre>
-                ) : (
-                  <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 14.5 }}>
-                    No lyrics stored yet for &ldquo;{currentTrack.title}&rdquo;. Tap Lookup LRCLIB above to search authorized synced lyrics.
-                  </p>
-                )}
+              <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 24 }}>
+                <LyricsView compact />
               </div>
             </div>
           )}
@@ -573,7 +497,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
           {subView === 'queue' && (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 16, fontWeight: 700 }}>Queue ({upNext.length} upcoming)</span>
+                <span style={{ fontSize: 19, fontWeight: 800 }}>Queue ({upNext.length} upcoming)</span>
                 <Button variant="secondary" size="sm" onClick={() => setSubView('player')}>
                   Done
                 </Button>
@@ -581,7 +505,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
               <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {upNext.length === 0 ? (
-                  <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 14, paddingTop: 16 }}>
+                  <p style={{ color: 'rgba(247,248,255,0.72)', fontSize: 15, paddingTop: 16 }}>
                     No upcoming tracks in queue.
                   </p>
                 ) : (
@@ -594,7 +518,8 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           gap: 10,
-                          padding: '8px 4px',
+                          minHeight: 62,
+                          padding: '6px 4px',
                         }}
                       >
                         <button
@@ -604,7 +529,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                             minWidth: 0,
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 10,
+                            gap: 12,
                             border: 'none',
                             background: 'transparent',
                             color: '#FFFFFF',
@@ -612,12 +537,12 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                           }}
                           onClick={() => setQueue(queue, realIndex, true)}
                         >
-                          <Artwork src={t.artworkPath} alt={t.title} size={42} sharp />
+                          <Artwork src={t.artworkPath} alt={t.title} size={46} sharp />
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {t.title}
                             </div>
-                            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontSize: 13, color: 'rgba(247,248,255,0.72)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {t.artistName}
                             </div>
                           </div>
@@ -627,9 +552,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                           className="sn-transport-icon"
                           aria-label={`Remove ${t.title} from queue`}
                           onClick={() => removeFromQueue(realIndex)}
-                          style={{ color: 'rgba(255,255,255,0.72)' }}
+                          style={{ minWidth: 48, minHeight: 48, color: 'rgba(247,248,255,0.76)' }}
                         >
-                          <Trash2 size={16} />
+                          <Trash2 size={18} />
                         </button>
                       </div>
                     );

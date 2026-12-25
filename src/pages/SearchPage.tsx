@@ -7,7 +7,7 @@ import {
   ShelfSection,
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
-import { Badge, Button, EmptyState, Tabs } from '@/components/ui';
+import { Badge, Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
 import { onlineTrackToDomain, searchGlobalCatalog } from '@/services/globalMusic';
 import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
@@ -194,7 +194,19 @@ export const SearchPage: React.FC = () => {
             ]}
           />
 
-          {totalHits === 0 && !searchingOnline ? (
+          {searchingOnline && totalHits === 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} aria-label="Searching global music">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '6px 8px' }}>
+                  <Skeleton width={48} height={48} />
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <Skeleton width="42%" height={16} />
+                    <Skeleton width="26%" height={13} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : totalHits === 0 && !searchingOnline ? (
             <EmptyState
               icon={<SearchIcon size={28} />}
               title={`No results found for "${trimmed}"`}
@@ -272,8 +284,12 @@ export const SearchPage: React.FC = () => {
                           </div>
                           <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <strong style={{ color: 'var(--text-primary)' }}>{topOnline.artistName}</strong>
-                            <Badge tone={topOnline.isPreview ? 'neutral' : 'accent'}>
-                              {topOnline.isPreview ? '30s Preview' : 'Full Stream'}
+                            <Badge tone={topOnline.isPreview ? 'warning' : 'accent'}>
+                              {topOnline.isPreview
+                                ? '30s Preview Only'
+                                : topOnline.youtubeVideoId
+                                  ? 'YouTube Full'
+                                  : `${topOnline.providerName} Full`}
                             </Badge>
                           </div>
                         </div>
@@ -378,8 +394,18 @@ export const SearchPage: React.FC = () => {
                                     {item.artistName}
                                   </span>
                                   <span style={{ opacity: 0.55 }}>·</span>
-                                  <span style={{ color: item.isPreview ? 'var(--text-muted)' : 'var(--accent-primary)', fontWeight: 600, flexShrink: 0 }}>
-                                    {item.isPreview ? '30s Preview' : 'Full'}
+                                  <span
+                                    style={{
+                                      color: item.isPreview ? 'var(--status-warning)' : 'var(--accent-primary)',
+                                      fontWeight: 600,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {item.isPreview
+                                      ? '30s Preview Only'
+                                      : item.youtubeVideoId
+                                        ? 'YouTube Full'
+                                        : `${item.providerName} Full`}
                                   </span>
                                 </span>
                               </div>

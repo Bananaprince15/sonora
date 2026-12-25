@@ -36,7 +36,11 @@ pub fn get_provider_registry(state: State<'_, AppState>) -> SonoraResult<Vec<Pro
 
 #[tauri::command]
 pub fn validate_audio_path(path: String) -> SonoraResult<PathValidationReport> {
-    if path.starts_with("content://") || path.starts_with("http://") || path.starts_with("https://") {
+    if path.starts_with("content://")
+        || path.starts_with("http://")
+        || path.starts_with("https://")
+        || path.starts_with("youtube://")
+    {
         return Ok(PathValidationReport {
             normalized_path: path,
             is_supported_audio: true,

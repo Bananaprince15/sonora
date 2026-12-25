@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Heart,
   MicVocal,
@@ -12,13 +13,19 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { SonoraLogo } from '@/components/brand/SonoraLogo';
+import { AudioVisualizer } from '@/components/media/AudioVisualizer';
+import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { Button } from '@/components/ui';
-import { tauriClient } from '@/services/tauriClient';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import type { LyricLineIpc, LyricsRecordIpc } from '@/types/ipc';
+import {
+  DEFAULT_SONORA_PALETTE,
+  extractArtworkPalette,
+  type AmbientPalette,
+} from '@/utils/colorExtract';
 import { formatDuration } from '@/utils/format';
+import { SONORA_SPRING, useMotionSafe } from '@/utils/motion';
 
 export const FullscreenPlayerLayout: React.FC = () => {
   const setPlayerViewMode = useLayoutStore((s) => s.setPlayerViewMode);
@@ -39,54 +46,51 @@ export const FullscreenPlayerLayout: React.FC = () => {
   } = usePlayerStore();
 
   const [showLyricsPane, setShowLyricsPane] = useState(false);
-  const [lyricsRecord, setLyricsRecord] = useState<LyricsRecordIpc | null>(null);
-  const [syncedLines, setSyncedLines] = useState<LyricLineIpc[]>([]);
+  const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
+  const motionSafe = useMotionSafe();
 
   useEffect(() => {
-    setLyricsRecord(null);
-    setSyncedLines([]);
-    if (!currentTrack || !showLyricsPane || !tauriClient.isDesktop()) return;
-    void tauriClient.lyricsGet(currentTrack.id).then(async (res) => {
-      if (res.ok && res.data) {
-        setLyricsRecord(res.data);
-        if (res.data.syncedLrc) {
-          const parsed = await tauriClient.lyricsParseLrc(res.data.syncedLrc);
-          if (parsed.ok) setSyncedLines(parsed.data);
-        }
-      }
-    });
-  }, [currentTrack, showLyricsPane]);
-
-  const activeLineIdx = useMemo(() => {
-    if (syncedLines.length === 0) return -1;
-    let active = 0;
-    for (let i = 0; i < syncedLines.length; i++) {
-      if ((syncedLines[i]?.timeMs ?? 0) <= positionMs) active = i;
-      else break;
+    if (!currentTrack) {
+      setPalette(DEFAULT_SONORA_PALETTE);
+      return;
     }
-    return active;
-  }, [syncedLines, positionMs]);
+    let active = true;
+    void extractArtworkPalette(
+      currentTrack.artworkPath,
+      `${currentTrack.albumTitle}-${currentTrack.artistName}`
+    ).then((p) => {
+      if (active) setPalette(p);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentTrack]);
 
   const isPlaying = status === 'playing';
   const pct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
   return (
-    <div className="sn-fullscreen-player" role="region" aria-label="SONORA Full-screen Player">
+    <div
+      className="sn-fullscreen-player"
+      role="region"
+      aria-label="SONORA Full-screen Player"
+      style={{ '--ambient-glow': palette.glowRgba } as React.CSSProperties}
+    >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <SonoraLogo size={26} />
-        <div style={{ display: 'flex', gap: 8 }}>
+        <SonoraLogo size={28} />
+        <div style={{ display: 'flex', gap: 10 }}>
           <Button
-            variant={showLyricsPane ? 'secondary' : 'ghost'}
+            variant={showLyricsPane ? 'primary' : 'secondary'}
             size="sm"
-            leftIcon={<MicVocal size={14} />}
+            leftIcon={<MicVocal size={15} />}
             onClick={() => setShowLyricsPane((v) => !v)}
           >
             Lyrics
           </Button>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            leftIcon={<Minimize2 size={14} />}
+            leftIcon={<Minimize2 size={15} />}
             onClick={() => setPlayerViewMode('normal')}
           >
             Exit Full-Screen
@@ -95,69 +99,39 @@ export const FullscreenPlayerLayout: React.FC = () => {
       </div>
 
       <div className="sn-fullscreen-player__stage">
-        <div className="sn-fullscreen-artwork">
+        <motion.div
+          className="sn-fullscreen-artwork"
+          animate={motionSafe ? { scale: isPlaying ? 1 : 0.94 } : undefined}
+          transition={SONORA_SPRING}
+        >
           <Artwork
             src={currentTrack?.artworkPath}
             alt={currentTrack?.albumTitle ?? 'Album artwork'}
-            style={{ borderRadius: 'var(--radius-md)' }}
+            style={{ borderRadius: 'var(--radius-lg)' }}
           />
-        </div>
+        </motion.div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-          <h1 style={{ fontSize: 'clamp(28px, 3.6vw, 44px)', fontWeight: 700, lineHeight: 1.12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          <h1 style={{ fontSize: 'clamp(30px, 3.8vw, 48px)', fontWeight: 800, lineHeight: 1.1 }}>
             {currentTrack?.title ?? 'Nothing Playing'}
           </h1>
-          <p style={{ fontSize: 18, color: 'var(--text-secondary)' }}>
+          <p style={{ fontSize: 19, color: 'var(--text-secondary)' }}>
             {currentTrack
               ? `${currentTrack.artistName} · ${currentTrack.albumTitle}`
               : 'Choose a track from your library.'}
           </p>
 
+          <AudioVisualizer height={58} bars={36} />
+
           {showLyricsPane && (
-            <div
-              style={{
-                marginTop: 12,
-                maxHeight: 260,
-                overflowY: 'auto',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              {syncedLines.length > 0 ? (
-                syncedLines.map((line, idx) => (
-                  <button
-                    key={`${line.timeMs}-${idx}`}
-                    type="button"
-                    onClick={() => seek(line.timeMs)}
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      textAlign: 'left',
-                      fontSize: idx === activeLineIdx ? 20 : 16,
-                      fontWeight: idx === activeLineIdx ? 700 : 500,
-                      color: idx === activeLineIdx ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      opacity: idx === activeLineIdx ? 1 : 0.65,
-                    }}
-                  >
-                    {line.text || '♪'}
-                  </button>
-                ))
-              ) : lyricsRecord?.plainLyrics ? (
-                <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font-sans)', fontSize: 15, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                  {lyricsRecord.plainLyrics}
-                </pre>
-              ) : (
-                <p style={{ color: 'var(--text-tertiary)', fontSize: 14 }}>
-                  No lyrics loaded for this track.
-                </p>
-              )}
+            <div style={{ maxHeight: 280, overflowY: 'auto', paddingRight: 6 }}>
+              <LyricsView compact />
             </div>
           )}
         </div>
       </div>
 
-      <div style={{ maxWidth: 780, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ maxWidth: 800, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="sn-progress-row" style={{ maxWidth: '100%' }}>
           <span className="sn-time-label" style={{ textAlign: 'right' }}>
             {formatDuration(positionMs)}
@@ -165,7 +139,7 @@ export const FullscreenPlayerLayout: React.FC = () => {
           <input
             type="range"
             aria-label="Full-screen playback seek"
-            className="sn-slider"
+            className="sn-slider sn-slider--always-thumb"
             min={0}
             max={Math.max(1, durationMs)}
             value={Math.min(positionMs, Math.max(1, durationMs))}
@@ -183,26 +157,27 @@ export const FullscreenPlayerLayout: React.FC = () => {
             aria-label="Shuffle"
             onClick={toggleShuffle}
           >
-            <Shuffle size={18} />
+            <Shuffle size={20} />
           </button>
           <button type="button" className="sn-transport-icon" aria-label="Previous" onClick={previousTrack}>
-            <SkipBack size={22} fill="currentColor" strokeWidth={0} />
+            <SkipBack size={24} fill="currentColor" strokeWidth={0} />
           </button>
-          <button
+          <motion.button
             type="button"
+            whileTap={motionSafe ? { scale: 0.92 } : undefined}
             className="sn-transport-play"
             aria-label={isPlaying ? 'Pause' : 'Play'}
             onClick={togglePlayPause}
-            style={{ width: 48, height: 48 }}
+            style={{ width: 58, height: 58 }}
           >
             {isPlaying ? (
-              <Pause size={22} fill="currentColor" strokeWidth={0} />
+              <Pause size={24} fill="currentColor" strokeWidth={0} />
             ) : (
-              <Play size={22} fill="currentColor" strokeWidth={0} style={{ marginLeft: 3 }} />
+              <Play size={24} fill="currentColor" strokeWidth={0} style={{ marginLeft: 3 }} />
             )}
-          </button>
+          </motion.button>
           <button type="button" className="sn-transport-icon" aria-label="Next" onClick={nextTrack}>
-            <SkipForward size={22} fill="currentColor" strokeWidth={0} />
+            <SkipForward size={24} fill="currentColor" strokeWidth={0} />
           </button>
           <button
             type="button"
@@ -210,18 +185,19 @@ export const FullscreenPlayerLayout: React.FC = () => {
             aria-label="Repeat"
             onClick={cycleRepeat}
           >
-            {repeatMode === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
+            {repeatMode === 'one' ? <Repeat1 size={20} /> : <Repeat size={20} />}
           </button>
-          <button
+          <motion.button
             type="button"
+            whileTap={motionSafe ? { scale: 1.28 } : undefined}
             className="sn-transport-icon"
             aria-label="Like"
             disabled={!currentTrack}
             onClick={toggleCurrentTrackLike}
-            style={{ color: currentTrack?.liked ? 'var(--accent-primary)' : undefined }}
+            style={{ color: currentTrack?.liked ? 'var(--accent-coral)' : undefined }}
           >
-            <Heart size={18} fill={currentTrack?.liked ? 'var(--accent-primary)' : 'none'} />
-          </button>
+            <Heart size={20} fill={currentTrack?.liked ? 'var(--accent-coral)' : 'none'} />
+          </motion.button>
         </div>
       </div>
     </div>

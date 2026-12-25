@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Cloud, Compass, Globe, Play, Radio, Search, Server } from 'lucide-react';
+import { Cloud, Compass, Globe, Play, Radio, Search, Server, Tv } from 'lucide-react';
 import { Artwork, MediaCard, ShelfSection } from '@/components/media/MediaPrimitives';
-import { Badge, Button, EmptyState, Input } from '@/components/ui';
-import { fetchGlobalTrending, onlineTrackToDomain } from '@/services/globalMusic';
+import { Badge, Button, EmptyState, Input, Skeleton } from '@/components/ui';
+import {
+  fetchGlobalTrending,
+  getStoredJamendoClientId,
+  getStoredYouTubeApiKey,
+  onlineTrackToDomain,
+  searchJamendoCatalog,
+  setStoredJamendoClientId,
+  setStoredYouTubeApiKey,
+} from '@/services/globalMusic';
 import { tauriClient } from '@/services/tauriClient';
+import { parseYouTubeVideoId } from '@/services/youtubePlayer';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
@@ -79,12 +88,19 @@ function subsonicToTrack(item: SubsonicTrackIpc): Track {
 
 export const DiscoverPage: React.FC = () => {
   const { recommendations } = useLibraryStore();
-  const { currentTrack, status, setQueue } = usePlayerStore();
+  const { currentTrack, status, setQueue, setTrack } = usePlayerStore();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [trendingGenre, setTrendingGenre] = useState('All');
   const [trendingTracks, setTrendingTracks] = useState<OnlineTrackIpc[]>([]);
   const [loadingTrending, setLoadingTrending] = useState(false);
+
+  const [ytDirectInput, setYtDirectInput] = useState('');
+  const [ytApiKey, setYtApiKey] = useState(getStoredYouTubeApiKey);
+  const [jamendoClientId, setJamendoClientId] = useState(getStoredJamendoClientId);
+  const [jamendoQuery, setJamendoQuery] = useState('');
+  const [jamendoTracks, setJamendoTracks] = useState<OnlineTrackIpc[]>([]);
+  const [searchingJamendo, setSearchingJamendo] = useState(false);
 
   const [selectedGenre, setSelectedGenre] = useState('');
   const [radioQuery, setRadioQuery] = useState('');
@@ -221,17 +237,17 @@ export const DiscoverPage: React.FC = () => {
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 700 }}>Discover &amp; Global Streaming</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
-            Stream full-length trending tracks worldwide, tune into live global radio, or connect your personal OpenSubsonic / Navidrome server.
+          <p style={{ color: 'var(--text-secondary)', fontSize: 14, marginTop: 4 }}>
+            Stream full-length tracks via Audius, Jamendo, and the official visible YouTube IFrame Player—or tune into live global radio.
           </p>
         </div>
         <Button
           variant={cloudOpen ? 'primary' : 'secondary'}
           size="sm"
-          leftIcon={<Cloud size={14} />}
+          leftIcon={<Cloud size={15} />}
           onClick={() => setCloudOpen((v) => !v)}
         >
-          {cloudOpen ? 'Hide Cloud Server' : 'Connect Cloud Server'}
+          {cloudOpen ? 'Hide Providers & Cloud' : 'Providers & Cloud'}
         </Button>
       </div>
 
@@ -286,10 +302,141 @@ export const DiscoverPage: React.FC = () => {
         ) : null}
       </section>
 
-      {/* Optional OpenSubsonic / Navidrome / Jellyfin Cloud Catalog */}
+      {/* Direct Official YouTube Video URL / ID Quick Play */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const vid = parseYouTubeVideoId(ytDirectInput);
+          if (!vid) {
+            pushToast({ tone: 'warning', title: 'Paste a valid YouTube URL or 11-character video ID' });
+            return;
+          }
+          setTrack(
+            {
+              id: `youtube:${vid}`,
+              providerId: 'youtube',
+              title: `YouTube Official (${vid})`,
+              artistName: 'YouTube IFrame Player',
+              albumTitle: 'YouTube Official Video',
+              discNumber: 1,
+              durationMs: 0,
+              artworkPath: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+              sourceUri: `youtube://${vid}`,
+              youtubeVideoId: vid,
+              youtubeCandidates: [vid],
+              isPreview: false,
+              youtubeTried: true,
+              liked: false,
+              playCount: 0,
+              dateAdded: new Date().toISOString(),
+            },
+            true
+          );
+          setYtDirectInput('');
+        }}
+        className="sn-card"
+        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: '14px 16px' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 220 }}>
+          <Tv size={18} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+          <div>
+            <div style={{ fontSize: 14.5, fontWeight: 700 }}>Official YouTube IFrame Player</div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              Visible video stage · Full songs (pauses in background per YouTube terms)
+            </div>
+          </div>
+        </div>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <Input
+            aria-label="YouTube video URL or ID"
+            placeholder="Paste YouTube watch URL, youtu.be link, or video ID…"
+            value={ytDirectInput}
+            onChange={(e) => setYtDirectInput(e.target.value)}
+          />
+        </div>
+        <Button type="submit" variant="primary" size="md" leftIcon={<Play size={14} fill="currentColor" strokeWidth={0} />}>
+          Play Full Video
+        </Button>
+      </form>
+
+      {/* Optional Providers (Jamendo Free CC Full Tracks, YouTube Data API Key, OpenSubsonic) */}
       {cloudOpen && (
-        <section className="sn-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <section className="sn-card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ fontSize: 16, fontWeight: 700 }}>Authorized Full-Song API Keys (Optional)</h2>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Audius full tracks, local files, live radio, and public YouTube oEmbed resolution work out of the box. Add an optional Jamendo Client ID for Creative Commons full tracks or a YouTube Data API v3 key for direct browser quota.
+            </p>
+            <div className="sn-grid-2">
+              <Input
+                label="Jamendo Client ID (Free CC Full Tracks)"
+                placeholder="Paste Jamendo developer client_id"
+                value={jamendoClientId}
+                onChange={(e) => {
+                  setJamendoClientId(e.target.value);
+                  setStoredJamendoClientId(e.target.value);
+                }}
+              />
+              <Input
+                label="YouTube Data API v3 Key (Optional)"
+                type="password"
+                placeholder="AIza..."
+                value={ytApiKey}
+                onChange={(e) => {
+                  setYtApiKey(e.target.value);
+                  setStoredYouTubeApiKey(e.target.value);
+                }}
+              />
+            </div>
+
+            {jamendoClientId.trim() && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSearchingJamendo(true);
+                  void searchJamendoCatalog(jamendoQuery, 16).then((items) => {
+                    setJamendoTracks(items);
+                    setSearchingJamendo(false);
+                  });
+                }}
+                style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}
+              >
+                <div style={{ flex: 1 }}>
+                  <Input
+                    label="Search Jamendo Full-Length Tracks"
+                    placeholder="Genre, artist, or song…"
+                    value={jamendoQuery}
+                    onChange={(e) => setJamendoQuery(e.target.value)}
+                  />
+                </div>
+                <Button type="submit" variant="secondary" size="md" loading={searchingJamendo}>
+                  Search Jamendo
+                </Button>
+              </form>
+            )}
+
+            {jamendoTracks.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {jamendoTracks.map((jt, idx) => (
+                  <div key={jt.id} className="sn-lib-row" style={{ padding: '8px 10px', justifyContent: 'space-between' }}>
+                    <button
+                      type="button"
+                      style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0, border: 'none', background: 'transparent', textAlign: 'left' }}
+                      onClick={() => setQueue(jamendoTracks.map(onlineTrackToDomain), idx, true)}
+                    >
+                      <Artwork src={jt.artworkUrl} alt={jt.title} size={42} sharp />
+                      <div className="sn-lib-row__meta">
+                        <span className="sn-lib-row__title">{jt.title}</span>
+                        <span className="sn-lib-row__sub">{jt.artistName} · Jamendo Full · {formatDuration(jt.durationMs)}</span>
+                      </div>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
             <Server size={17} style={{ color: 'var(--accent-primary)' }} />
             <h2 style={{ fontSize: 16, fontWeight: 700 }}>OpenSubsonic / Navidrome / Jellyfin Streaming</h2>
           </div>
@@ -427,10 +574,20 @@ export const DiscoverPage: React.FC = () => {
           ))}
         </div>
 
-        {stations.length === 0 ? (
+        {loadingRadio && stations.length === 0 ? (
+          <div className="sn-shelf__grid" aria-label="Loading live radio stations">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="sn-media-card" style={{ pointerEvents: 'none' }}>
+                <Skeleton height={156} />
+                <Skeleton height={16} width="72%" />
+                <Skeleton height={13} width="50%" />
+              </div>
+            ))}
+          </div>
+        ) : stations.length === 0 ? (
           <EmptyState
             icon={<Compass size={30} />}
-            title={loadingRadio ? 'Loading global stations…' : 'No stations loaded'}
+            title="No stations loaded"
             description="Connect to the internet to browse and stream thousands of live music stations worldwide with zero downloads required."
             action={
               <Button variant="secondary" size="sm" onClick={() => void loadStations(radioQuery, selectedGenre)}>

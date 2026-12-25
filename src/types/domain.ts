@@ -22,6 +22,12 @@ export interface Track {
   codec?: string | null;
   artworkPath?: string | null;
   sourceUri: string;
+  fullDurationMs?: number;
+  isPreview?: boolean;
+  youtubeVideoId?: string | null;
+  youtubeCandidates?: string[];
+  previewFallbackUri?: string | null;
+  youtubeTried?: boolean;
   liked: boolean;
   playCount: number;
   dateAdded: string;

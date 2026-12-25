@@ -370,6 +370,7 @@ pub fn run() {
             commands::media::lyrics_get,
             commands::media::lyrics_fetch_online,
             commands::media::lyrics_parse_lrc,
+            commands::media::lyrics_save_custom,
             commands::media::eq_list_presets,
             commands::media::eq_save_custom_preset,
             commands::media::podcast_subscribe,
@@ -391,6 +392,8 @@ pub fn run() {
             commands::media::opensubsonic_search,
             commands::media::global_trending_tracks,
             commands::media::global_search_music,
+            commands::media::youtube_resolve_track,
+            commands::media::jamendo_search_tracks,
             // Accounts, Auth, Profile & Export
             commands::account::auth_current_user,
             commands::account::auth_register,

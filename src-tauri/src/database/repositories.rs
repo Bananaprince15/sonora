@@ -1641,21 +1641,36 @@ impl Database {
 
     pub fn get_lyrics(&self, track_id: &str) -> SonoraResult<Option<LyricsRecord>> {
         let conn = self.conn()?;
+        let row_mapper = |r: &rusqlite::Row<'_>| {
+            Ok(LyricsRecord {
+                track_id: r.get(0)?,
+                source: r.get(1)?,
+                is_synced: r.get::<_, i64>(2)? != 0,
+                is_instrumental: r.get::<_, i64>(3)? != 0,
+                plain_lyrics: r.get(4)?,
+                synced_lrc: r.get(5)?,
+                language: r.get(6)?,
+            })
+        };
+
+        if let Some(found) = conn
+            .query_row(
+                "SELECT track_id, source, is_synced, is_instrumental, plain_lyrics, synced_lrc, language
+                 FROM lyrics_metadata WHERE track_id = ?1",
+                params![track_id],
+                row_mapper,
+            )
+            .optional()
+            .map_err(|e| SonoraError::Database(e.to_string()))?
+        {
+            return Ok(Some(found));
+        }
+
         conn.query_row(
             "SELECT track_id, source, is_synced, is_instrumental, plain_lyrics, synced_lrc, language
-             FROM lyrics_metadata WHERE track_id = ?1",
+             FROM external_lyrics_cache WHERE track_id = ?1",
             params![track_id],
-            |r| {
-                Ok(LyricsRecord {
-                    track_id: r.get(0)?,
-                    source: r.get(1)?,
-                    is_synced: r.get::<_, i64>(2)? != 0,
-                    is_instrumental: r.get::<_, i64>(3)? != 0,
-                    plain_lyrics: r.get(4)?,
-                    synced_lrc: r.get(5)?,
-                    language: r.get(6)?,
-                })
-            },
+            row_mapper,
         )
         .optional()
         .map_err(|e| SonoraError::Database(e.to_string()))
@@ -1663,8 +1678,22 @@ impl Database {
 
     pub fn save_lyrics(&self, rec: &LyricsRecord) -> SonoraResult<()> {
         let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO lyrics_metadata (track_id, source, is_synced, is_instrumental, plain_lyrics, synced_lrc, language)
+        let exists_in_tracks: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tracks WHERE id = ?1)",
+                params![rec.track_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+
+        let table = if exists_in_tracks {
+            "lyrics_metadata"
+        } else {
+            "external_lyrics_cache"
+        };
+
+        let sql = format!(
+            "INSERT INTO {table} (track_id, source, is_synced, is_instrumental, plain_lyrics, synced_lrc, language)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(track_id) DO UPDATE SET
                 source = excluded.source,
@@ -1673,7 +1702,11 @@ impl Database {
                 plain_lyrics = excluded.plain_lyrics,
                 synced_lrc = excluded.synced_lrc,
                 language = excluded.language,
-                fetched_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                fetched_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+        );
+
+        conn.execute(
+            &sql,
             params![
                 rec.track_id,
                 rec.source,

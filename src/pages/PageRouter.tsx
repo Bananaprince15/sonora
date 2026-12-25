@@ -1,7 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useNavigationStore } from '@/stores/navigationStore';
-import { useUiStore } from '@/stores/uiStore';
 import type { AppRoute } from '@/types/domain';
 import { DiscoverPage } from './DiscoverPage';
 import { HomePage } from './HomePage';
@@ -68,12 +67,14 @@ const ROUTE_COMPONENTS: Record<AppRoute, React.FC> = {
   'update-center': UpdateCenterPage,
 };
 
+import { PAGE_TRANSITION_VARIANTS, SONORA_SPRING, useMotionSafe } from '@/utils/motion';
+
 export const PageRouter: React.FC = () => {
   const current = useNavigationStore((s) => s.current);
-  const animationsEnabled = useUiStore((s) => s.animationsEnabled);
+  const motionSafe = useMotionSafe();
   const Component = ROUTE_COMPONENTS[current.route];
 
-  if (!animationsEnabled) {
+  if (!motionSafe) {
     return <Component />;
   }
 
@@ -81,10 +82,12 @@ export const PageRouter: React.FC = () => {
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
         key={`${current.route}:${current.entityId ?? ''}`}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.1, ease: 'easeOut' }}
+        variants={PAGE_TRANSITION_VARIANTS}
+        initial="initial"
+        animate="animate"
+        exit="exit"
+        transition={SONORA_SPRING}
+        style={{ willChange: 'transform, opacity' }}
       >
         <Component />
       </motion.div>

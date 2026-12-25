@@ -1,5 +1,6 @@
 /* ============================================================================
-   SONORA Mobile & Android Design System — Spotify-Inspired Native Mobile UX
+   SONORA Mobile & Android Design System — Clean Flat Minimalism (>=48px Targets)
+   Zero gradients, zero neon glows, zero glassmorphism.
    ============================================================================ */
 
 :root {
@@ -21,13 +22,13 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* --- Subtle Startup Splash Screen ------------------------------------------ */
+/* --- Minimal Startup Splash Screen ----------------------------------------- */
 
 .sn-splash {
   position: fixed;
   inset: 0;
   z-index: 120;
-  background-color: #0b0b0b;
+  background-color: #0a0b0e;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -45,21 +46,22 @@
 }
 
 .sn-splash__attribution {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.52);
+  color: rgba(255, 255, 255, 0.5);
 }
 
-/* --- Mobile Top Header ----------------------------------------------------- */
+/* --- Mobile Flat Top Header ------------------------------------------------ */
 
 .sn-mobile-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: calc(var(--safe-top) + 10px) 16px 10px;
+  gap: 10px;
+  padding: calc(var(--safe-top) + 8px) 14px 8px;
   background-color: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
   z-index: 20;
 }
@@ -83,11 +85,22 @@
 .sn-mobile-header__actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
-/* --- Scrollable Mobile Viewport + Pull-to-Refresh -------------------------- */
+.sn-mobile-shell .sn-mobile-header button {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.sn-mobile-shell .sn-avatar-btn {
+  width: 40px;
+  height: 40px;
+  font-size: 15px;
+}
+
+/* --- Scrollable Mobile Viewport -------------------------------------------- */
 
 .sn-mobile-scroll {
   flex: 1;
@@ -96,7 +109,7 @@
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  padding: 6px 16px calc(var(--safe-bottom) + 150px);
+  padding: 16px 16px calc(var(--safe-bottom) + 156px);
 }
 
 .sn-ptr-pill {
@@ -104,17 +117,17 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  margin: 0 auto 10px;
+  margin: 0 auto 12px;
   padding: 6px 14px;
   width: fit-content;
   border-radius: var(--radius-full);
-  background-color: var(--bg-surface-secondary);
-  color: var(--accent-primary);
-  font-size: 12px;
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
   font-weight: 600;
 }
 
-/* --- Persistent Floating Mini-Player (above 5-tab Bottom Nav) -------------- */
+/* --- Solid Mini-Player + Clean Flat Edge-to-Edge Bottom Bar ---------------- */
 
 .sn-mobile-chrome-dock {
   position: fixed;
@@ -125,43 +138,22 @@
   display: flex;
   flex-direction: column;
   pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.86) 36%,
-    rgba(0, 0, 0, 0.98) 100%
-  );
-}
-
-[data-theme='light'] .sn-mobile-chrome-dock {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(246, 246, 246, 0.92) 36%,
-    rgba(255, 255, 255, 0.99) 100%
-  );
+  background-color: var(--bg-frame);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .sn-mobile-mini {
   pointer-events: auto;
   position: relative;
-  margin: 0 8px 6px;
-  height: 58px;
-  border-radius: 8px;
-  background-color: var(--mini-tint, #242424);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  min-height: 64px;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 10px 2px 8px;
+  gap: 12px;
+  padding: 8px 8px 10px 14px;
   overflow: hidden;
   cursor: pointer;
-  transition: background-color 320ms ease;
-}
-
-[data-theme='light'] .sn-mobile-mini {
-  background-color: var(--bg-popover);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
 }
 
 .sn-mobile-mini__meta {
@@ -169,66 +161,51 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .sn-mobile-mini__title {
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-[data-theme='light'] .sn-mobile-mini__title {
-  color: var(--text-primary);
 }
 
 .sn-mobile-mini__artist {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.72);
+  font-size: 12.5px;
+  color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-[data-theme='light'] .sn-mobile-mini__artist {
-  color: var(--text-secondary);
 }
 
 .sn-mobile-mini__progress {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: 0;
+  right: 0;
   bottom: 0;
   height: 2px;
-  background-color: rgba(255, 255, 255, 0.2);
-  border-radius: 999px;
-  overflow: hidden;
+  background-color: var(--border-subtle);
 }
 
 .sn-mobile-mini__progress-fill {
   height: 100%;
-  background-color: #ffffff;
-  border-radius: 999px;
+  background-color: var(--text-primary);
   transition: width 220ms linear;
 }
 
-[data-theme='light'] .sn-mobile-mini__progress-fill {
-  background-color: var(--accent-primary);
-}
-
-/* --- 5-Tab Persistent Bottom Navigation ------------------------------------ */
+/* --- 5-Tab Flat Bottom Navigation (>= 48px Touch Targets) ------------------ */
 
 .sn-mobile-nav {
   pointer-events: auto;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
-  height: calc(58px + var(--safe-bottom));
-  padding-bottom: var(--safe-bottom);
-  padding-top: 4px;
+  min-height: calc(60px + var(--safe-bottom));
+  padding: 4px 4px var(--safe-bottom);
+  background-color: var(--bg-frame);
 }
 
 .sn-mobile-nav__btn {
@@ -237,25 +214,34 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
-  height: 100%;
+  min-width: 48px;
+  min-height: 52px;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
-  font-size: 10.5px;
+  color: var(--text-tertiary);
+  font-size: 11px;
   font-weight: 500;
   transition: color var(--duration-fast) var(--ease-standard), transform 100ms ease;
 }
 
 .sn-mobile-nav__btn:active {
-  transform: scale(0.93);
+  transform: scale(0.94);
 }
 
 .sn-mobile-nav__btn--active {
   color: var(--text-primary);
-  font-weight: 700;
+  font-weight: 600;
 }
 
-/* --- Immersive Full-Screen Now Playing Sheet ------------------------------- */
+.sn-mobile-nav__content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+/* --- Clean Full-Screen Now Playing Sheet (Flat Solid Dark Surface) --------- */
 
 .sn-np-sheet {
   position: fixed;
@@ -266,15 +252,9 @@
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding: calc(var(--safe-top) + 10px) 22px calc(var(--safe-bottom) + 28px);
+  padding: calc(var(--safe-top) + 12px) 22px calc(var(--safe-bottom) + 32px);
   color: #ffffff;
-  background: linear-gradient(
-    180deg,
-    var(--np-primary, #1f4d3a) 0%,
-    var(--np-deep, #0d1f18) 56%,
-    #0b0b0b 100%
-  );
-  transition: background 420ms ease;
+  background-color: #0a0b0e;
 }
 
 .sn-np-sheet__topbar {
@@ -282,7 +262,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 44px;
+  min-height: 48px;
   flex-shrink: 0;
 }
 
@@ -295,16 +275,16 @@
 }
 
 .sn-np-sheet__eyebrow {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--text-secondary);
 }
 
 .sn-np-sheet__album {
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 600;
   color: #ffffff;
   max-width: 220px;
   overflow: hidden;
@@ -315,7 +295,7 @@
 .sn-np-sheet__art-stage {
   position: relative;
   width: 100%;
-  max-width: 360px;
+  max-width: 348px;
   aspect-ratio: 1 / 1;
   margin: 18px auto 22px;
   display: flex;
@@ -326,23 +306,23 @@
 .sn-np-sheet__art-card {
   width: 100%;
   height: 100%;
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-lg);
 }
 
-/* Subtle GPU-accelerated animated equalizer bars */
+/* Subtle Playing Indicator Bars */
 .sn-eq-bars {
   display: inline-flex;
   align-items: flex-end;
-  gap: 2px;
+  gap: 2.5px;
   height: 13px;
 }
 
 .sn-eq-bars span {
   width: 2.5px;
   border-radius: 2px;
-  background-color: var(--accent-primary);
+  background-color: var(--accent-coral);
   animation: sonora-eq-bounce 0.85s ease-in-out infinite alternate;
 }
 
@@ -376,20 +356,19 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 8px 0 14px;
+  margin: 10px 0 14px;
 }
 
 .sn-np-play-circle {
-  width: 64px;
-  height: 64px;
+  width: 66px;
+  height: 66px;
   border-radius: 999px;
   border: none;
   background-color: #ffffff;
-  color: #000000;
+  color: #0a0b0e;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   transition: transform 120ms ease;
 }
 
@@ -398,16 +377,17 @@
 }
 
 .sn-np-lyrics-card {
-  margin-top: 16px;
+  margin-top: 18px;
   border-radius: 12px;
   padding: 16px;
-  background-color: rgba(0, 0, 0, 0.34);
+  background-color: #151820;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-/* --- Mobile Bottom Action Drawer (Create / Account Menu) ------------------- */
+/* --- Mobile Bottom Action Drawer ------------------------------------------- */
 
 .sn-drawer-backdrop {
   position: fixed;
@@ -424,18 +404,19 @@
   max-width: 520px;
   border-radius: 16px 16px 0 0;
   background-color: var(--bg-popover);
+  border-top: 1px solid var(--border-default);
   padding: 12px 16px calc(var(--safe-bottom) + 20px);
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .sn-drawer__grabber {
   width: 38px;
   height: 4px;
   border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.24);
+  background-color: var(--border-strong);
   margin: 0 auto 10px;
 }
 
@@ -444,9 +425,10 @@
   align-items: center;
   gap: 14px;
   width: 100%;
-  padding: 12px 10px;
+  min-height: 52px;
+  padding: 10px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   text-align: left;
@@ -454,55 +436,47 @@
 
 .sn-drawer__item:hover,
 .sn-drawer__item:active {
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--bg-surface-hover);
 }
 
-/* --- Mobile Responsive Overrides for Shared Pages -------------------------- */
+/* --- Mobile Responsive Overrides (>= 48px Touch Targets) ------------------- */
 
 @media (max-width: 820px) {
   .sn-page-container {
-    gap: 22px;
+    gap: 24px;
   }
 
-  .sn-shortcut-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+  .sn-chip,
+  .sn-tab,
+  .sn-btn--sm,
+  .sn-btn--md {
+    min-height: 48px;
+    padding: 0 16px;
+    font-size: 14px;
   }
 
-  .sn-shortcut-tile {
-    height: 52px;
-    padding-right: 8px;
-    gap: 10px;
+  .sn-transport-icon {
+    min-width: 48px;
+    min-height: 48px;
   }
 
-  .sn-shortcut-tile__art {
-    width: 52px;
-    height: 52px;
-  }
-
-  .sn-shortcut-tile__label {
-    font-size: 13px;
-  }
-
-  /* Horizontal touch-swipe carousels on Home shelves */
   .sn-mobile-shell .sn-shelf .sn-shelf__grid {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: 146px;
+    grid-auto-columns: 158px;
     grid-template-columns: unset;
     overflow-x: auto;
     scrollbar-width: none;
     scroll-snap-type: x proximity;
     margin: 0 -16px;
-    padding: 0 16px 4px;
-    gap: 10px;
+    padding: 2px 16px 6px;
+    gap: 14px;
   }
 
   .sn-mobile-shell .sn-shelf .sn-shelf__grid::-webkit-scrollbar {
     display: none;
   }
 
-  /* Keep full grids vertical on Library / Albums / Artists / Playlists pages */
   .sn-mobile-shell .sn-library-grid-wrap .sn-shelf__grid {
     grid-auto-flow: row;
     grid-auto-columns: unset;
@@ -513,7 +487,9 @@
   }
 
   .sn-media-card {
-    padding: 6px;
+    padding: 4px;
+    margin: 0;
+    width: 100%;
     scroll-snap-align: start;
   }
 
@@ -524,7 +500,8 @@
   .sn-track-row,
   .sn-track-row--compact {
     grid-template-columns: minmax(0, 1fr) auto;
-    padding: 0 6px;
+    min-height: 64px;
+    padding: 6px 4px;
     gap: 10px;
   }
 
@@ -541,8 +518,7 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
-    margin: -6px -16px 0;
-    padding: 18px 16px 20px;
+    padding: 8px 0 20px;
     gap: 16px;
   }
 
@@ -560,23 +536,18 @@
   }
 
   .sn-category-tile {
-    height: 92px;
+    height: 90px;
     font-size: 15.5px;
     padding: 12px;
   }
 
   .sn-toast-viewport {
-    bottom: calc(var(--safe-bottom) + 132px);
+    bottom: calc(var(--safe-bottom) + 142px);
   }
 
   .sn-shortcut-tile__play,
   .sn-hide-mobile {
     display: none !important;
-  }
-
-  .sn-mobile-nav {
-    background: linear-gradient(180deg, rgba(11, 11, 11, 0.96) 0%, #0b0b0b 28%);
-    backdrop-filter: blur(18px);
   }
 }
 
@@ -603,36 +574,34 @@
 
 .sn-search-inline-bar__input {
   width: 100%;
-  height: 44px;
-  padding: 0 38px 0 42px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background-color: #ffffff;
-  color: #121212;
-  font-size: 14.5px;
+  min-height: 48px;
+  padding: 0 42px 0 42px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 15px;
   font-weight: 500;
   outline: none;
-  transition: box-shadow 120ms ease;
 }
 
 .sn-search-inline-bar__input::placeholder {
-  color: #555555;
-  font-weight: 400;
+  color: var(--text-tertiary);
 }
 
 .sn-search-inline-bar__input:focus {
-  box-shadow: 0 0 0 2px var(--accent-primary);
+  border-color: var(--border-strong);
 }
 
 .sn-search-inline-bar__clear {
   position: absolute;
-  right: 10px;
-  width: 26px;
-  height: 26px;
+  right: 8px;
+  width: 34px;
+  height: 34px;
   border-radius: 999px;
   border: none;
-  background: rgba(0, 0, 0, 0.12);
-  color: #121212;
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -643,4 +612,3 @@
     display: none;
   }
 }
-

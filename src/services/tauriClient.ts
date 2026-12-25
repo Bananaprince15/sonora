@@ -36,6 +36,7 @@ import type {
   TrackRecordIpc,
   UpdaterCheckReport,
   UserProfileIpc,
+  YouTubeVideoMatchIpc,
 } from '@/types/ipc';
 
 declare global {
@@ -222,6 +223,8 @@ export const tauriClient = {
     durationSecs: number;
   }) => invokeSafe<LyricsRecordIpc | null>('lyrics_fetch_online', args),
   lyricsParseLrc: (lrc: string) => invokeSafe<LyricLineIpc[]>('lyrics_parse_lrc', { lrc }),
+  lyricsSaveCustom: (args: { trackId: string; text: string; source?: string }) =>
+    invokeSafe<LyricsRecordIpc>('lyrics_save_custom', args),
   eqListPresets: () => invokeSafe<EqualizerPresetIpc[]>('eq_list_presets'),
   eqSaveCustomPreset: (args: {
     name: string;
@@ -277,6 +280,10 @@ export const tauriClient = {
     invokeSafe<OnlineTrackIpc[]>('global_trending_tracks', args),
   globalSearchMusic: (args: { query: string; limit?: number }) =>
     invokeSafe<OnlineTrackIpc[]>('global_search_music', args),
+  youtubeResolveTrack: (args: { title: string; artist: string; apiKey?: string | null }) =>
+    invokeSafe<YouTubeVideoMatchIpc | null>('youtube_resolve_track', args),
+  jamendoSearchTracks: (args: { clientId: string; query: string; limit?: number }) =>
+    invokeSafe<OnlineTrackIpc[]>('jamendo_search_tracks', args),
 
   // Accounts & Export
   authCurrentUser: () => invokeSafe<UserProfileIpc>('auth_current_user'),

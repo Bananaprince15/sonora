@@ -1,13 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Check,
-  Heart,
   ListOrdered,
   Maximize2,
   MicVocal,
-  Pause,
   PictureInPicture2,
-  Play,
   PlaySquare,
   Repeat,
   Repeat1,
@@ -21,11 +19,13 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
+import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { Tooltip } from '@/components/ui';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { formatDuration } from '@/utils/format';
+import { useMotionSafe } from '@/utils/motion';
 
 const SPEED_STEPS = [0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -57,6 +57,7 @@ export const BottomPlayer: React.FC = () => {
 
   const { rightSidebarOpen, rightSidebarTab, toggleRightSidebar, setPlayerViewMode } = useLayoutStore();
   const navigate = useNavigationStore((s) => s.navigate);
+  const motionSafe = useMotionSafe();
   const [devicesOpen, setDevicesOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
@@ -93,7 +94,7 @@ export const BottomPlayer: React.FC = () => {
           <Artwork
             src={currentTrack?.artworkPath}
             alt={currentTrack?.albumTitle ?? 'No track'}
-            size={56}
+            size={60}
             sharp
           />
         </div>
@@ -104,7 +105,7 @@ export const BottomPlayer: React.FC = () => {
               <button
                 type="button"
                 className="sn-link-btn"
-                style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)' }}
+                style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}
                 onClick={() => navigate('track-detail', { entityId: currentTrack.id })}
               >
                 {currentTrack.title}
@@ -112,7 +113,7 @@ export const BottomPlayer: React.FC = () => {
               <button
                 type="button"
                 className="sn-link-btn"
-                style={{ fontSize: 12, color: 'var(--text-secondary)' }}
+                style={{ fontSize: 13, color: 'var(--text-secondary)' }}
                 onClick={() =>
                   navigate('artist-detail', {
                     entityId: currentTrack.artistId ?? currentTrack.artistName,
@@ -124,31 +125,23 @@ export const BottomPlayer: React.FC = () => {
             </>
           ) : (
             <>
-              <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-secondary)' }}>
+              <span style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
                 Nothing playing
               </span>
-              <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+              <span style={{ fontSize: 12.5, color: 'var(--text-tertiary)' }}>
                 Select a track to play
               </span>
             </>
           )}
         </div>
 
-        <button
-          type="button"
-          className="sn-transport-icon"
-          aria-label={currentTrack?.liked ? 'Unlike current track' : 'Like current track'}
+        <AnimatedLikeButton
+          liked={Boolean(currentTrack?.liked)}
           disabled={!currentTrack}
+          size={19}
+          ariaLabel={currentTrack?.liked ? 'Unlike current track' : 'Like current track'}
           onClick={toggleCurrentTrackLike}
-          style={{
-            color: currentTrack?.liked ? 'var(--accent-primary)' : undefined,
-          }}
-        >
-          <Heart
-            size={16}
-            fill={currentTrack?.liked ? 'var(--accent-primary)' : 'none'}
-          />
-        </button>
+        />
       </div>
 
       {/* Center: Transport Controls + Scrubber */}
@@ -162,7 +155,7 @@ export const BottomPlayer: React.FC = () => {
               aria-pressed={shuffle}
               onClick={toggleShuffle}
             >
-              <Shuffle size={16} />
+              <Shuffle size={18} />
             </button>
           </Tooltip>
 
@@ -173,22 +166,19 @@ export const BottomPlayer: React.FC = () => {
               aria-label="Previous track"
               onClick={previousTrack}
             >
-              <SkipBack size={18} fill="currentColor" strokeWidth={0} />
+              <SkipBack size={20} fill="currentColor" strokeWidth={0} />
             </button>
           </Tooltip>
 
-          <button
+          <motion.button
             type="button"
             className="sn-transport-play"
             aria-label={isPlaying ? 'Pause' : 'Play'}
+            whileTap={motionSafe ? { scale: 0.9 } : undefined}
             onClick={togglePlayPause}
           >
-            {isPlaying ? (
-              <Pause size={16} fill="currentColor" strokeWidth={0} />
-            ) : (
-              <Play size={16} fill="currentColor" strokeWidth={0} style={{ marginLeft: 2 }} />
-            )}
-          </button>
+            <AnimatedPlayIcon isPlaying={isPlaying} size={19} />
+          </motion.button>
 
           <Tooltip content="Next">
             <button
@@ -197,7 +187,7 @@ export const BottomPlayer: React.FC = () => {
               aria-label="Next track"
               onClick={nextTrack}
             >
-              <SkipForward size={18} fill="currentColor" strokeWidth={0} />
+              <SkipForward size={20} fill="currentColor" strokeWidth={0} />
             </button>
           </Tooltip>
 
@@ -208,7 +198,7 @@ export const BottomPlayer: React.FC = () => {
               aria-label={`Repeat mode: ${repeatMode}`}
               onClick={cycleRepeat}
             >
-              {repeatMode === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+              {repeatMode === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
             </button>
           </Tooltip>
         </div>

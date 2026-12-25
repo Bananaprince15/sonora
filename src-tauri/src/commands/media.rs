@@ -5,9 +5,11 @@ use crate::database::{LyricsRecord, TrackRecord};
 use crate::providers::{
     add_bookmark, fetch_global_trending_tracks, fetch_lyrics_lrclib, fetch_radio_stations,
     list_audiobooks, list_bookmarks, list_podcast_episodes, list_podcasts, parse_lrc_lines,
-    search_global_music, search_opensubsonic_tracks, subscribe_podcast_rss,
+    resolve_youtube_video_candidates, save_custom_lyrics, search_global_music,
+    search_jamendo_tracks, search_opensubsonic_tracks, subscribe_podcast_rss,
     update_episode_progress, AudiobookRecord, BookmarkRecord, LyricLine, OnlineTrackRecord,
     PodcastEpisodeRecord, PodcastSubscriptionRecord, RadioStationRecord, SubsonicTrackRecord,
+    YouTubeVideoMatch,
 };
 use crate::services::downloads::{DownloadRecord, StorageUsageReport};
 use crate::services::recommendations::{
@@ -46,6 +48,16 @@ pub async fn lyrics_fetch_online(
 #[tauri::command]
 pub fn lyrics_parse_lrc(lrc: String) -> SonoraResult<Vec<LyricLine>> {
     Ok(parse_lrc_lines(&lrc))
+}
+
+#[tauri::command]
+pub fn lyrics_save_custom(
+    state: State<'_, AppState>,
+    track_id: String,
+    text: String,
+    source: Option<String>,
+) -> SonoraResult<LyricsRecord> {
+    save_custom_lyrics(&state.db, &track_id, &text, source.as_deref().unwrap_or("custom"))
 }
 
 #[tauri::command]
@@ -227,4 +239,28 @@ pub async fn global_search_music(
 ) -> SonoraResult<Vec<OnlineTrackRecord>> {
     search_global_music(&query, limit.unwrap_or(18)).await
 }
+
+#[tauri::command]
+pub async fn youtube_resolve_track(
+    title: String,
+    artist: String,
+    api_key: Option<String>,
+) -> SonoraResult<Option<YouTubeVideoMatch>> {
+    let q = if artist.trim().is_empty() {
+        title
+    } else {
+        format!("{} {} official audio", title.trim(), artist.trim())
+    };
+    resolve_youtube_video_candidates(&q, api_key.as_deref(), 4).await
+}
+
+#[tauri::command]
+pub async fn jamendo_search_tracks(
+    client_id: String,
+    query: String,
+    limit: Option<usize>,
+) -> SonoraResult<Vec<OnlineTrackRecord>> {
+    search_jamendo_tracks(&client_id, &query, limit.unwrap_or(20)).await
+}
+
 

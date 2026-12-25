@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { androidBridge } from '@/services/androidBridge';
+import { resolveYouTubeForSong } from '@/services/globalMusic';
 import { tauriClient } from '@/services/tauriClient';
+import { parseYouTubeVideoId, youtubePlayer } from '@/services/youtubePlayer';
 import type { PlaybackStatus, RepeatMode, Track } from '@/types/domain';
 import type { DspSettingsIpc } from '@/types/ipc';
 
@@ -16,6 +18,103 @@ export interface ContextMenuEntry {
   shortcut?: string;
   danger?: boolean;
   onSelect: () => void;
+}
+
+export interface TrackSourceDescriptor {
+  label: string;
+  tone: 'accent' | 'warning' | 'neutral' | 'success';
+  isPreview: boolean;
+  isYouTube: boolean;
+  supportsBackground: boolean;
+}
+
+export function extractTrackYouTubeId(track?: Track | null): string | null {
+  if (!track || track.isPreview) return null;
+  if (track.youtubeVideoId && track.youtubeVideoId.length === 11) {
+    return track.youtubeVideoId;
+  }
+  if (track.sourceUri?.startsWith('youtube://')) {
+    const id = track.sourceUri.slice('youtube://'.length).trim();
+    return id.length === 11 ? id : null;
+  }
+  return null;
+}
+
+export function isYouTubeTrack(track?: Track | null): boolean {
+  return extractTrackYouTubeId(track) !== null;
+}
+
+export function describeTrackSource(track?: Track | null): TrackSourceDescriptor {
+  if (!track) {
+    return {
+      label: 'Idle',
+      tone: 'neutral',
+      isPreview: false,
+      isYouTube: false,
+      supportsBackground: true,
+    };
+  }
+  if (track.isPreview) {
+    return {
+      label: '30s Preview Only',
+      tone: 'warning',
+      isPreview: true,
+      isYouTube: false,
+      supportsBackground: true,
+    };
+  }
+  if (isYouTubeTrack(track)) {
+    return {
+      label: 'YouTube Full',
+      tone: 'accent',
+      isPreview: false,
+      isYouTube: true,
+      supportsBackground: false,
+    };
+  }
+  if (track.providerId === 'audius') {
+    return {
+      label: 'Audius Full',
+      tone: 'success',
+      isPreview: false,
+      isYouTube: false,
+      supportsBackground: true,
+    };
+  }
+  if (track.providerId === 'jamendo') {
+    return {
+      label: 'Jamendo Full',
+      tone: 'success',
+      isPreview: false,
+      isYouTube: false,
+      supportsBackground: true,
+    };
+  }
+  if (track.providerId === 'internet_radio' || track.id.startsWith('radio:')) {
+    return {
+      label: 'Live Radio',
+      tone: 'accent',
+      isPreview: false,
+      isYouTube: false,
+      supportsBackground: true,
+    };
+  }
+  if (track.providerId === 'local') {
+    return {
+      label: `${(track.codec || 'Local').toUpperCase()} Full`,
+      tone: 'neutral',
+      isPreview: false,
+      isYouTube: false,
+      supportsBackground: true,
+    };
+  }
+  return {
+    label: 'Full Stream',
+    tone: 'success',
+    isPreview: false,
+    isYouTube: false,
+    supportsBackground: true,
+  };
 }
 
 export interface PlayerState {
@@ -45,6 +144,7 @@ export interface PlayerState {
   queueIndex: number;
   history: Track[];
   sleepTimerEndAt: number | null;
+  youtubeTheaterOpen: boolean;
   // Actions
   setTrack: (track: Track, autoPlay?: boolean) => void;
   setQueue: (tracks: Track[], startIndex?: number, autoPlay?: boolean) => void;
@@ -82,6 +182,9 @@ export interface PlayerState {
   setSelectedDeviceId: (deviceId: string | null) => void;
   toggleCurrentTrackLike: () => void;
   setSleepTimerMinutes: (minutes: number | null) => void;
+  setYoutubeTheaterOpen: (open: boolean) => void;
+  bindCustomYouTubeVideo: (trackId: string, urlOrVideoId: string) => boolean;
+  fallbackCurrentTrackToPreview: () => boolean;
   syncFromBackend: (
     patch: Partial<
       Pick<
@@ -136,21 +239,93 @@ function pushDspToBackend(get: () => PlayerState): void {
   }
 }
 
-function dispatchDesktopTrack(track: Track, autoPlay: boolean, get: () => PlayerState): void {
-  if (androidBridge.isAndroid()) return;
+/**
+ * Coordinates exclusive playback across:
+ * 1) Official visible YouTube IFrame Player (`youtube://` / `track.youtubeVideoId`)
+ * 2) Android Media3 Foreground Service (`SonoraPlaybackService`)
+ * 3) Desktop Native Symphonia/CPAL (local files) & CORS Web Audio stream (`https://`)
+ */
+function dispatchTrackExclusive(
+  track: Track,
+  queue: Track[],
+  idx: number,
+  autoPlay: boolean,
+  get: () => PlayerState,
+  set: (partial: Partial<PlayerState> | ((state: PlayerState) => Partial<PlayerState>)) => void
+): void {
+  const s = get();
+  const ytId = extractTrackYouTubeId(track);
 
+  // Case 1: Official YouTube IFrame full-song playback (mutually exclusive with native audio)
+  if (ytId) {
+    if (androidBridge.isAndroid()) {
+      androidBridge.stop();
+    } else {
+      androidBridge.stopDesktopStream();
+      if (tauriClient.isDesktop()) {
+        void tauriClient.audioStop();
+      }
+    }
+    youtubePlayer.loadTrackVideo(ytId, track.youtubeCandidates, autoPlay, s.volume, s.muted, s.playbackSpeed);
+    return;
+  }
+
+  // Always stop YouTube before starting any native or direct audio stream
+  youtubePlayer.stop();
+
+  // Case 2: If this is an untried catalog preview track, attempt on-demand legal YouTube full-song upgrade
+  if (track.isPreview && !track.youtubeTried) {
+    set((state) => ({
+      currentTrack: state.currentTrack?.id === track.id ? { ...state.currentTrack, youtubeTried: true } : state.currentTrack,
+      queue: state.queue.map((t) => (t.id === track.id ? { ...t, youtubeTried: true } : t)),
+    }));
+    void resolveYouTubeForSong(track.title, track.artistName).then((match) => {
+      if (!match) return;
+      const latest = get();
+      const upgradedTrack: Track = {
+        ...track,
+        providerId: 'youtube',
+        durationMs: track.fullDurationMs && track.fullDurationMs > 30_000 ? track.fullDurationMs : track.durationMs,
+        sourceUri: `youtube://${match.videoId}`,
+        youtubeVideoId: match.videoId,
+        youtubeCandidates: match.candidates,
+        previewFallbackUri: track.previewFallbackUri ?? track.sourceUri,
+        isPreview: false,
+        youtubeTried: true,
+      };
+      set((state) => ({
+        queue: state.queue.map((t) => (t.id === track.id ? upgradedTrack : t)),
+        currentTrack: state.currentTrack?.id === track.id ? upgradedTrack : state.currentTrack,
+        durationMs: state.currentTrack?.id === track.id ? upgradedTrack.durationMs : state.durationMs,
+      }));
+      if (latest.currentTrack?.id === track.id) {
+        const shouldPlay = latest.status === 'playing' || autoPlay;
+        dispatchTrackExclusive(upgradedTrack, get().queue, get().queueIndex, shouldPlay, get, set);
+      }
+    });
+  }
+
+  // Case 3: Android Media3 Foreground Service (local MediaStore/SAF + Audius/Jamendo/Radio/Podcasts/Previews)
+  if (androidBridge.isAndroid()) {
+    const safeQueue = queue.map((t) =>
+      isYouTubeTrack(t) && t.previewFallbackUri ? { ...t, sourceUri: t.previewFallbackUri } : t
+    );
+    androidBridge.loadQueue(safeQueue, idx, autoPlay);
+    pushDspToBackend(get);
+    return;
+  }
+
+  // Case 4: Desktop / Web direct HTTPS stream (Audius, Jamendo, Radio, Podcasts, OpenSubsonic, or 30s Preview)
   if (isNetworkStreamUri(track.sourceUri)) {
     if (tauriClient.isDesktop()) {
       void tauriClient.audioStop();
     }
-    const s = get();
     androidBridge.playDesktopStreamUrl(track.sourceUri, s.volume, s.muted, s.playbackSpeed, autoPlay);
     return;
   }
 
-  // Stop any desktop network stream immediately so only ONE engine plays at a time
+  // Case 5: Desktop Native Symphonia/CPAL Local File
   androidBridge.stopDesktopStream();
-
   if (!tauriClient.isDesktop()) return;
   if (track.sourceUri) {
     void tauriClient.audioPlayFile(track.sourceUri).then((res) => {
@@ -164,7 +339,12 @@ function dispatchDesktopTrack(track: Track, autoPlay: boolean, get: () => Player
 function preloadUpcoming(queue: Track[], currentIdx: number): void {
   if (androidBridge.isAndroid() || !tauriClient.isDesktop()) return;
   const next = queue[currentIdx + 1];
-  if (next?.sourceUri && !isNetworkStreamUri(next.sourceUri) && !next.sourceUri.startsWith('content://')) {
+  if (
+    next?.sourceUri &&
+    !isYouTubeTrack(next) &&
+    !isNetworkStreamUri(next.sourceUri) &&
+    !next.sourceUri.startsWith('content://')
+  ) {
     void tauriClient.audioPreloadNext(next.sourceUri);
   }
 }
@@ -196,11 +376,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   queueIndex: -1,
   history: [],
   sleepTimerEndAt: null,
+  youtubeTheaterOpen: false,
 
   setTrack: (track, autoPlay = true) => {
     const prev = get().currentTrack;
+    const nextQueue = [track];
     set((s) => ({
-      queue: [track],
+      queue: nextQueue,
       queueIndex: 0,
       currentTrack: track,
       durationMs: track.durationMs,
@@ -208,36 +390,31 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       status: autoPlay ? 'playing' : 'paused',
       history: prev ? [prev, ...s.history.filter((t) => t.id !== prev.id)].slice(0, 100) : s.history,
     }));
-    if (androidBridge.isAndroid()) {
-      androidBridge.loadQueue([track], 0, autoPlay);
-      pushDspToBackend(get);
-    } else {
-      dispatchDesktopTrack(track, autoPlay, get);
-    }
+    dispatchTrackExclusive(track, nextQueue, 0, autoPlay, get, set);
   },
 
   setQueue: (tracks, startIndex = 0, autoPlay = true) => {
     if (tracks.length === 0) {
-      set({ queue: [], queueIndex: -1 });
+      set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0 });
+      youtubePlayer.stop();
       if (androidBridge.isAndroid()) androidBridge.stop();
+      else androidBridge.stopDesktopStream();
       return;
     }
     const idx = clamp(startIndex, 0, tracks.length - 1);
     const chosen = tracks[idx] ?? null;
+    const copy = [...tracks];
     set({
-      queue: [...tracks],
+      queue: copy,
       queueIndex: idx,
       currentTrack: chosen,
       durationMs: chosen?.durationMs ?? 0,
       positionMs: 0,
       status: chosen ? (autoPlay ? 'playing' : 'paused') : 'stopped',
     });
-    if (androidBridge.isAndroid()) {
-      androidBridge.loadQueue(tracks, idx, autoPlay);
-      pushDspToBackend(get);
-    } else if (chosen) {
-      dispatchDesktopTrack(chosen, autoPlay, get);
-      preloadUpcoming(tracks, idx);
+    if (chosen) {
+      dispatchTrackExclusive(chosen, copy, idx, autoPlay, get, set);
+      preloadUpcoming(copy, idx);
     }
   },
 
@@ -248,7 +425,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       preloadUpcoming(nextQueue, nextIdx);
       return { queue: nextQueue, queueIndex: nextIdx };
     });
-    if (androidBridge.isAndroid()) {
+    if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
       const s = get();
       androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
     }
@@ -262,7 +439,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       preloadUpcoming(next, s.queueIndex);
       return { queue: next };
     });
-    if (androidBridge.isAndroid()) {
+    if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
       const s = get();
       androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
     }
@@ -277,7 +454,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       else if (index === s.queueIndex) nextIdx = Math.min(nextIdx, next.length - 1);
       return { queue: next, queueIndex: next.length === 0 ? -1 : nextIdx };
     });
-    if (androidBridge.isAndroid()) {
+    if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
       const s = get();
       if (s.queue.length === 0) androidBridge.stop();
       else androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
@@ -308,23 +485,29 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       preloadUpcoming(next, nextIdx);
       return { queue: next, queueIndex: nextIdx };
     });
-    if (androidBridge.isAndroid()) {
+    if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
       const s = get();
       androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
     }
   },
 
   clearQueue: () => {
-    set({ queue: [], queueIndex: -1 });
+    set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0 });
+    youtubePlayer.stop();
     if (androidBridge.isAndroid()) androidBridge.stop();
+    else androidBridge.stopDesktopStream();
   },
 
   togglePlayPause: () => {
     const s = get();
     if (!s.currentTrack) return;
+    const ytActive = isYouTubeTrack(s.currentTrack);
+
     if (s.status === 'playing') {
       set({ status: 'paused' });
-      if (androidBridge.isAndroid()) {
+      if (ytActive) {
+        youtubePlayer.pause();
+      } else if (androidBridge.isAndroid()) {
         androidBridge.setPlaying(false);
       } else if (isNetworkStreamUri(s.currentTrack.sourceUri)) {
         androidBridge.pauseDesktopStream();
@@ -333,7 +516,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     } else {
       set({ status: 'playing' });
-      if (androidBridge.isAndroid()) {
+      if (ytActive) {
+        youtubePlayer.play();
+      } else if (androidBridge.isAndroid()) {
         androidBridge.setPlaying(true);
       } else if (isNetworkStreamUri(s.currentTrack.sourceUri)) {
         if (!androidBridge.resumeDesktopStream()) {
@@ -349,6 +534,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   stop: () => {
     set({ status: 'stopped', positionMs: 0 });
+    youtubePlayer.stop();
     if (androidBridge.isAndroid()) {
       androidBridge.stop();
     } else {
@@ -361,14 +547,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const s = get();
     if (s.queue.length === 0) return;
 
-    if (androidBridge.isAndroid()) {
+    const hasAnyYouTube = s.queue.some((t) => isYouTubeTrack(t));
+    if (androidBridge.isAndroid() && !hasAnyYouTube) {
       androidBridge.next();
       return;
     }
 
     if (s.repeatMode === 'one' && s.currentTrack) {
       set({ positionMs: 0, status: 'playing' });
-      dispatchDesktopTrack(s.currentTrack, true, get);
+      dispatchTrackExclusive(s.currentTrack, s.queue, s.queueIndex, true, get, set);
       return;
     }
 
@@ -383,8 +570,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       nextIndex = 0;
     } else {
       set({ status: 'stopped', positionMs: 0 });
-      androidBridge.stopDesktopStream();
-      if (tauriClient.isDesktop()) void tauriClient.audioStop();
+      youtubePlayer.stop();
+      if (androidBridge.isAndroid()) androidBridge.stop();
+      else {
+        androidBridge.stopDesktopStream();
+        if (tauriClient.isDesktop()) void tauriClient.audioStop();
+      }
       return;
     }
 
@@ -400,24 +591,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ? [s.currentTrack, ...s.history.filter((t) => t.id !== s.currentTrack?.id)].slice(0, 100)
         : s.history,
     });
-    dispatchDesktopTrack(next, true, get);
+    dispatchTrackExclusive(next, s.queue, nextIndex, true, get, set);
     preloadUpcoming(s.queue, nextIndex);
   },
 
   previousTrack: () => {
     const s = get();
-    if (androidBridge.isAndroid()) {
+    const hasAnyYouTube = s.queue.some((t) => isYouTubeTrack(t));
+    if (androidBridge.isAndroid() && !hasAnyYouTube) {
       androidBridge.previous();
       return;
     }
 
     if (s.positionMs > 3000) {
-      set({ positionMs: 0 });
-      if (isNetworkStreamUri(s.currentTrack?.sourceUri)) {
-        androidBridge.seekDesktopStream(0);
-      } else if (tauriClient.isDesktop()) {
-        void tauriClient.audioSeek(0);
-      }
+      get().seek(0);
       return;
     }
     if (s.queue.length === 0) return;
@@ -432,15 +619,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       positionMs: 0,
       status: 'playing',
     });
-    dispatchDesktopTrack(prev, true, get);
+    dispatchTrackExclusive(prev, s.queue, prevIndex, true, get, set);
   },
 
   seek: (positionMs) => {
-    const clamped = clamp(Math.round(positionMs), 0, Math.max(0, get().durationMs));
+    const s = get();
+    const maxDur = s.durationMs > 0 ? s.durationMs : Math.max(0, positionMs);
+    const clamped = clamp(Math.round(positionMs), 0, maxDur);
     set({ positionMs: clamped });
-    if (androidBridge.isAndroid()) {
+    if (isYouTubeTrack(s.currentTrack)) {
+      youtubePlayer.seekTo(clamped);
+    } else if (androidBridge.isAndroid()) {
       androidBridge.seekTo(clamped);
-    } else if (isNetworkStreamUri(get().currentTrack?.sourceUri)) {
+    } else if (isNetworkStreamUri(s.currentTrack?.sourceUri)) {
       androidBridge.seekDesktopStream(clamped);
     } else if (tauriClient.isDesktop()) {
       void tauriClient.audioSeek(clamped);
@@ -451,6 +642,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const clamped = clamp(volume, 0, 1);
     const muted = clamped <= 0;
     set({ volume: clamped, muted });
+    youtubePlayer.updateParams(clamped, muted, get().playbackSpeed);
     if (androidBridge.isAndroid()) {
       androidBridge.setVolume(clamped, muted);
     } else {
@@ -470,6 +662,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   toggleMute: () => {
     const nextMuted = !get().muted;
     set({ muted: nextMuted });
+    youtubePlayer.updateParams(get().volume, nextMuted, get().playbackSpeed);
     if (androidBridge.isAndroid()) {
       androidBridge.setVolume(get().volume, nextMuted);
     } else {
@@ -501,6 +694,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setPlaybackSpeed: (speed) => {
     const clamped = clamp(Number(speed.toFixed(2)), 0.5, 2.0);
     set({ playbackSpeed: clamped });
+    youtubePlayer.updateParams(get().volume, get().muted, clamped);
     if (androidBridge.isAndroid()) {
       androidBridge.setSpeed(clamped);
     } else {
@@ -558,7 +752,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue: s.queue.map((t) => (t.id === updated.id ? updated : t)),
     }));
     androidBridge.haptic();
-    if (tauriClient.isDesktop() && !cur.id.startsWith('radio:') && !cur.id.startsWith('subsonic:')) {
+    if (
+      tauriClient.isDesktop() &&
+      !cur.id.startsWith('radio:') &&
+      !cur.id.startsWith('subsonic:') &&
+      !cur.id.startsWith('audius:') &&
+      !cur.id.startsWith('jamendo:') &&
+      !cur.id.startsWith('catalog:') &&
+      !cur.id.startsWith('youtube:')
+    ) {
       void tauriClient.libraryToggleLikeTrack(cur.id);
     }
   },
@@ -567,6 +769,71 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       sleepTimerEndAt: minutes && minutes > 0 ? Date.now() + minutes * 60_000 : null,
     }),
+
+  setYoutubeTheaterOpen: (open) => set({ youtubeTheaterOpen: open }),
+
+  bindCustomYouTubeVideo: (trackId, urlOrVideoId) => {
+    const parsedId = parseYouTubeVideoId(urlOrVideoId);
+    if (!parsedId) return false;
+    const s = get();
+    const target = s.queue.find((t) => t.id === trackId) ?? (s.currentTrack?.id === trackId ? s.currentTrack : null);
+    if (!target) return false;
+
+    const upgraded: Track = {
+      ...target,
+      providerId: 'youtube',
+      durationMs: target.fullDurationMs && target.fullDurationMs > 30_000 ? target.fullDurationMs : target.durationMs,
+      sourceUri: `youtube://${parsedId}`,
+      youtubeVideoId: parsedId,
+      youtubeCandidates: [parsedId],
+      previewFallbackUri: target.previewFallbackUri ?? (target.sourceUri.startsWith('https://') ? target.sourceUri : null),
+      isPreview: false,
+      youtubeTried: true,
+    };
+
+    set((state) => ({
+      queue: state.queue.map((t) => (t.id === trackId ? upgraded : t)),
+      currentTrack: state.currentTrack?.id === trackId ? upgraded : state.currentTrack,
+      durationMs: state.currentTrack?.id === trackId ? upgraded.durationMs : state.durationMs,
+      positionMs: state.currentTrack?.id === trackId ? 0 : state.positionMs,
+      status: state.currentTrack?.id === trackId ? 'playing' : state.status,
+    }));
+
+    if (s.currentTrack?.id === trackId) {
+      dispatchTrackExclusive(upgraded, get().queue, get().queueIndex, true, get, set);
+    }
+    return true;
+  },
+
+  fallbackCurrentTrackToPreview: () => {
+    const s = get();
+    const cur = s.currentTrack;
+    if (!cur) return false;
+    const fallbackUri = cur.previewFallbackUri;
+    if (!fallbackUri || !fallbackUri.startsWith('https://')) {
+      set({ status: 'stopped', positionMs: 0 });
+      return false;
+    }
+    const downgraded: Track = {
+      ...cur,
+      providerId: 'itunes_preview',
+      sourceUri: fallbackUri,
+      durationMs: 30_000,
+      youtubeVideoId: null,
+      youtubeCandidates: [],
+      isPreview: true,
+      youtubeTried: true,
+    };
+    set((state) => ({
+      currentTrack: downgraded,
+      durationMs: 30_000,
+      positionMs: 0,
+      status: 'playing',
+      queue: state.queue.map((t) => (t.id === cur.id ? downgraded : t)),
+    }));
+    dispatchTrackExclusive(downgraded, get().queue, get().queueIndex, true, get, set);
+    return true;
+  },
 
   syncFromBackend: (patch) =>
     set((s) => {

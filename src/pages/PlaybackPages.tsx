@@ -1,20 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   GripVertical,
   ListOrdered,
-  MicVocal,
   RotateCcw,
   Save,
-  Search,
   Trash2,
 } from 'lucide-react';
+import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { Button, EmptyState, Input, Slider, Switch } from '@/components/ui';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
-import type { LyricLineIpc, LyricsRecordIpc } from '@/types/ipc';
 import { formatDuration } from '@/utils/format';
 
 export const EQ_BAND_LABELS = ['31 Hz', '62 Hz', '125 Hz', '250 Hz', '500 Hz', '1 kHz', '2 kHz', '4 kHz', '8 kHz', '16 kHz'];
@@ -180,146 +178,22 @@ export const QueuePage: React.FC = () => {
 };
 
 export const LyricsPage: React.FC = () => {
-  const { currentTrack, positionMs, seek } = usePlayerStore();
-  const pushToast = useUiStore((s) => s.pushToast);
-
-  const [record, setRecord] = useState<LyricsRecordIpc | null>(null);
-  const [syncedLines, setSyncedLines] = useState<LyricLineIpc[]>([]);
-  const [fetching, setFetching] = useState(false);
-  const activeLineRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    setRecord(null);
-    setSyncedLines([]);
-    if (!currentTrack || !tauriClient.isDesktop()) return;
-
-    void tauriClient.lyricsGet(currentTrack.id).then(async (res) => {
-      if (res.ok && res.data) {
-        setRecord(res.data);
-        if (res.data.syncedLrc) {
-          const parsed = await tauriClient.lyricsParseLrc(res.data.syncedLrc);
-          if (parsed.ok) setSyncedLines(parsed.data);
-        }
-      }
-    });
-  }, [currentTrack]);
-
-  const activeLineIdx = useMemo(() => {
-    if (syncedLines.length === 0) return -1;
-    let active = 0;
-    for (let i = 0; i < syncedLines.length; i++) {
-      if ((syncedLines[i]?.timeMs ?? 0) <= positionMs) active = i;
-      else break;
-    }
-    return active;
-  }, [syncedLines, positionMs]);
-
-  useEffect(() => {
-    activeLineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [activeLineIdx]);
-
-  const handleFetchLrclib = async () => {
-    if (!currentTrack) return;
-    setFetching(true);
-    const res = await tauriClient.lyricsFetchOnline({
-      trackId: currentTrack.id,
-      title: currentTrack.title,
-      artist: currentTrack.artistName,
-      album: currentTrack.albumTitle,
-      durationSecs: Math.round(currentTrack.durationMs / 1000),
-    });
-    setFetching(false);
-    if (res.ok && res.data) {
-      setRecord(res.data);
-      if (res.data.syncedLrc) {
-        const parsed = await tauriClient.lyricsParseLrc(res.data.syncedLrc);
-        if (parsed.ok) setSyncedLines(parsed.data);
-      }
-      pushToast({ tone: 'success', title: 'Lyrics loaded from LRCLIB' });
-    } else if (res.ok) {
-      pushToast({ tone: 'info', title: 'No authorized lyrics found on LRCLIB' });
-    } else {
-      pushToast({ tone: 'warning', title: 'Lyrics lookup unavailable', description: res.error.message });
-    }
-  };
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
 
   return (
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
-          <h1 style={{ fontSize: 28, fontWeight: 700 }}>Lyrics</h1>
+          <h1 style={{ fontSize: 30, fontWeight: 700 }}>Lyrics</h1>
           {currentTrack && (
-            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 14.5, marginTop: 2 }}>
               {currentTrack.title} · {currentTrack.artistName}
             </p>
           )}
         </div>
-        {currentTrack && (
-          <Button variant="secondary" size="sm" leftIcon={<Search size={14} />} loading={fetching} onClick={() => void handleFetchLrclib()}>
-            Lookup via LRCLIB
-          </Button>
-        )}
       </div>
 
-      {!currentTrack ? (
-        <EmptyState
-          icon={<MicVocal size={30} />}
-          title="No track active"
-          description="Start playing a song to view embedded, sidecar .lrc, or LRCLIB synchronized lyrics."
-        />
-      ) : record?.isInstrumental ? (
-        <EmptyState
-          icon={<MicVocal size={30} />}
-          title="Instrumental track"
-          description={`"${currentTrack.title}" is marked as an instrumental recording.`}
-        />
-      ) : syncedLines.length > 0 ? (
-        <div style={{ maxWidth: 780, display: 'flex', flexDirection: 'column', gap: 14, padding: '12px 0' }}>
-          {syncedLines.map((line, idx) => {
-            const isActive = idx === activeLineIdx;
-            const isPast = idx < activeLineIdx;
-            return (
-              <button
-                key={`${line.timeMs}-${idx}`}
-                ref={isActive ? activeLineRef : undefined}
-                type="button"
-                onClick={() => seek(line.timeMs)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  textAlign: 'left',
-                  padding: '2px 0',
-                  fontSize: 'clamp(22px, 2.4vw, 30px)',
-                  fontWeight: 700,
-                  lineHeight: 1.35,
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  opacity: isActive ? 1 : isPast ? 0.55 : 0.72,
-                  transition: 'color 150ms ease, opacity 150ms ease',
-                }}
-              >
-                {line.text || '♪'}
-              </button>
-            );
-          })}
-        </div>
-      ) : record?.plainLyrics ? (
-        <div style={{ maxWidth: 740 }}>
-          <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font-sans)', fontSize: 18, fontWeight: 500, lineHeight: 1.75, color: 'var(--text-primary)' }}>
-            {record.plainLyrics}
-          </pre>
-        </div>
-      ) : (
-        <EmptyState
-          icon={<MicVocal size={30} />}
-          title={`No lyrics for "${currentTrack.title}"`}
-          description="Place a matching .lrc file alongside your track or look up authorized lyrics via LRCLIB."
-          action={
-            <Button variant="primary" size="sm" loading={fetching} onClick={() => void handleFetchLrclib()}>
-              Lookup via LRCLIB
-            </Button>
-          }
-        />
-      )}
+      <LyricsView />
     </div>
   );
 };

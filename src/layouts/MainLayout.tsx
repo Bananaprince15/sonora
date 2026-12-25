@@ -4,6 +4,7 @@ import { CreatePlaylistModal } from '@/components/layout/CreatePlaylistModal';
 import { LeftSidebar } from '@/components/layout/LeftSidebar';
 import { RightSidebar } from '@/components/layout/RightSidebar';
 import { TopBar } from '@/components/layout/TopBar';
+import { YouTubeStage } from '@/components/media/YouTubeStage';
 import { MobileLayout } from '@/components/mobile/MobileLayout';
 import { SonoraSplashScreen } from '@/components/mobile/SonoraSplashScreen';
 import { ToastViewport } from '@/components/ui';
@@ -96,58 +97,44 @@ export const MainLayout: React.FC = () => {
     };
   }, [hydrateAll]);
 
-  if (isMobile) {
-    return (
-      <>
-        <SonoraSplashScreen />
-        <MobileLayout />
-        <CreatePlaylistModal
-          onCreate={async (payload) => {
-            await createPlaylist(payload);
-          }}
-        />
-        <ToastViewport />
-      </>
-    );
-  }
-
-  if (playerViewMode === 'mini') {
-    return (
-      <>
-        <MiniPlayerLayout />
-        <ToastViewport />
-      </>
-    );
-  }
-
-  if (playerViewMode === 'fullscreen') {
-    return (
-      <>
-        <FullscreenPlayerLayout />
-        <ToastViewport />
-      </>
-    );
-  }
-
   return (
-    <div className="sn-shell">
-      <div className="sn-shell__body">
-        <LeftSidebar />
-        <div className="sn-center">
-          <TopBar searchInputRef={searchInputRef} />
-          <main className="sn-content-scroll" aria-label="Main content">
-            <PageRouter />
-          </main>
+    <>
+      {isMobile ? (
+        <>
+          <SonoraSplashScreen />
+          <MobileLayout />
+          <CreatePlaylistModal
+            onCreate={async (payload) => {
+              await createPlaylist(payload);
+            }}
+          />
+        </>
+      ) : playerViewMode === 'mini' ? (
+        <MiniPlayerLayout />
+      ) : playerViewMode === 'fullscreen' ? (
+        <FullscreenPlayerLayout />
+      ) : (
+        <div className="sn-shell">
+          <div className="sn-shell__body">
+            <LeftSidebar />
+            <div className="sn-center">
+              <TopBar searchInputRef={searchInputRef} />
+              <main className="sn-content-scroll" aria-label="Main content">
+                <PageRouter />
+              </main>
+            </div>
+            <RightSidebar />
+          </div>
+          <BottomPlayer />
+          <CreatePlaylistModal
+            onCreate={async (payload) => {
+              await createPlaylist(payload);
+            }}
+          />
         </div>
-        <RightSidebar />
-      </div>
-      <BottomPlayer />
-      <CreatePlaylistModal
-        onCreate={async (payload) => {
-          await createPlaylist(payload);
-        }}
-      />
+      )}
+      <YouTubeStage />
       <ToastViewport />
-    </div>
+    </>
   );
 };

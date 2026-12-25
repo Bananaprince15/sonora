@@ -12,15 +12,15 @@ import {
 import {
   MediaCard,
   ShelfSection,
-  ShortcutTile,
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
-import { Button, EmptyState } from '@/components/ui';
+import { Button, EmptyState, Skeleton } from '@/components/ui';
 import { fetchGlobalTrending, onlineTrackToDomain } from '@/services/globalMusic';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { OnlineTrackIpc } from '@/types/ipc';
+import { resolveArtworkSrc } from '@/utils/artwork';
 import { getTimeGreeting } from '@/utils/format';
 
 type HomeFilter = 'all' | 'music' | 'podcasts';
@@ -41,19 +41,24 @@ export const HomePage: React.FC = () => {
 
   const [homeFilter, setHomeFilter] = useState<HomeFilter>('all');
   const [globalTrending, setGlobalTrending] = useState<OnlineTrackIpc[]>([]);
+  const [loadingTrending, setLoadingTrending] = useState(true);
   const greeting = getTimeGreeting();
 
   useEffect(() => {
     let active = true;
-    void fetchGlobalTrending('', 12).then((items) => {
-      if (active) setGlobalTrending(items);
-    });
+    setLoadingTrending(true);
+    void fetchGlobalTrending('', 12)
+      .then((items) => {
+        if (active) setGlobalTrending(items);
+      })
+      .finally(() => {
+        if (active) setLoadingTrending(false);
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  const likedTracks = useMemo(() => tracks.filter((t) => t.liked), [tracks]);
   const showMusic = homeFilter === 'all' || homeFilter === 'music';
   const showPodcasts = homeFilter === 'all' || homeFilter === 'podcasts';
 
@@ -62,177 +67,170 @@ export const HomePage: React.FC = () => {
     return [...recommendations.dailyMixes, ...recommendations.moodMixes];
   }, [recommendations]);
 
-  const shortcutItems = useMemo(() => {
+  const quickPills = useMemo(() => {
     const items: {
       key: string;
       title: string;
       artworkSrc?: string | null;
-      icon?: React.ReactNode;
-      accentBg?: string;
+      icon: React.ReactNode;
+      coralOrb?: boolean;
       onClick: () => void;
-      onPlay?: () => void;
     }[] = [
       {
         key: 'liked',
         title: 'Liked Songs',
-        icon: <Heart size={20} fill="currentColor" />,
-        accentBg: '#1ED760',
+        icon: <Heart size={16} fill="currentColor" />,
+        coralOrb: true,
         onClick: () => navigate('liked-songs'),
-        onPlay:
-          likedTracks.length > 0
-            ? () => setQueue(likedTracks.map(toDomainTrack), 0, true)
-            : undefined,
       },
       {
         key: 'discover',
         title: 'Global Trending',
         artworkSrc: globalTrending[0]?.artworkUrl ?? null,
-        icon: <Compass size={20} />,
+        icon: <Compass size={16} />,
         onClick: () => navigate('discover'),
-        onPlay:
-          globalTrending.length > 0
-            ? () => setQueue(globalTrending.map(onlineTrackToDomain), 0, true)
-            : undefined,
       },
       {
         key: 'recent',
         title: 'Recently Played',
-        icon: <Clock size={20} />,
+        icon: <Clock size={16} />,
         onClick: () => navigate('recently-played'),
-        onPlay:
-          recentlyPlayed.length > 0
-            ? () => setQueue(recentlyPlayed.map(toDomainTrack), 0, true)
-            : undefined,
+      },
+      {
+        key: 'local',
+        title: 'Local Files',
+        icon: <FolderOpen size={16} />,
+        onClick: () => navigate('local-files'),
+      },
+      {
+        key: 'podcasts',
+        title: 'Podcasts',
+        icon: <Mic2 size={16} />,
+        onClick: () => navigate('podcasts'),
       },
     ];
 
-    for (const pl of playlists.slice(0, 3)) {
+    for (const pl of playlists.slice(0, 4)) {
       items.push({
         key: `pl-${pl.id}`,
         title: pl.name,
         artworkSrc: pl.artworkPath,
-        icon: <ListMusic size={20} />,
+        icon: <ListMusic size={16} />,
         onClick: () => navigate('playlist-detail', { entityId: pl.id }),
       });
     }
 
-    for (const al of albums.slice(0, Math.max(0, 8 - items.length))) {
-      const albumTracks = tracks.filter((t) => t.albumId === al.id || t.albumTitle === al.title);
-      items.push({
-        key: `al-${al.id}`,
-        title: al.title,
-        artworkSrc: al.artworkPath,
-        icon: <Disc3 size={20} />,
-        onClick: () => navigate('album-detail', { entityId: al.id }),
-        onPlay:
-          albumTracks.length > 0
-            ? () => setQueue(albumTracks.map(toDomainTrack), 0, true)
-            : undefined,
-      });
-    }
-
-    if (items.length < 6) {
-      items.push({
-        key: 'local',
-        title: 'Local Files',
-        icon: <FolderOpen size={20} />,
-        onClick: () => navigate('local-files'),
-        onPlay:
-          tracks.length > 0
-            ? () => setQueue(tracks.map(toDomainTrack), 0, true)
-            : undefined,
-      });
-      items.push({
-        key: 'podcasts',
-        title: 'Podcasts',
-        icon: <Mic2 size={20} />,
-        onClick: () => navigate('podcasts'),
-      });
-    }
-
-    return items.slice(0, 8);
-  }, [likedTracks, globalTrending, recentlyPlayed, playlists, albums, tracks, navigate, setQueue]);
+    return items;
+  }, [globalTrending, playlists, navigate]);
 
   return (
     <div className="sn-page-container">
-      {/* Top Filter Chips & Greeting */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 8 }} role="group" aria-label="Home content filter">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'music', label: 'Music' },
-                { id: 'podcasts', label: 'Podcasts' },
-              ] as { id: HomeFilter; label: string }[]
-            ).map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                className={`sn-chip ${homeFilter === chip.id ? 'sn-chip--active' : ''}`.trim()}
-                onClick={() => setHomeFilter(chip.id)}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
+      {/* Simple, Clean Greeting & Filter Bar */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <h1 style={{ fontSize: 'clamp(26px, 2.8vw, 32px)', fontWeight: 700, letterSpacing: '-0.025em' }}>
+            {greeting}
+          </h1>
 
-          {tracks.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<RefreshCw size={13} />}
-              onClick={() => void refreshRecommendations()}
-            >
-              Refresh mixes
-            </Button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6 }} role="group" aria-label="Home content filter">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'music', label: 'Music' },
+                  { id: 'podcasts', label: 'Podcasts' },
+                ] as { id: HomeFilter; label: string }[]
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={`sn-chip ${homeFilter === chip.id ? 'sn-chip--active' : ''}`.trim()}
+                  onClick={() => setHomeFilter(chip.id)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            {tracks.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<RefreshCw size={14} />}
+                onClick={() => void refreshRecommendations()}
+              >
+                Refresh
+              </Button>
+            )}
+          </div>
         </div>
 
-        <h1 style={{ fontSize: 28, fontWeight: 700 }}>{greeting}</h1>
-
-        {/* Spotify 2x4 Shortcut Tiles */}
-        <section className="sn-shortcut-grid" aria-label="Quick navigation shortcuts">
-          {shortcutItems.map((item) => (
-            <ShortcutTile
-              key={item.key}
-              title={item.title}
-              artworkSrc={item.artworkSrc}
-              icon={item.icon}
-              accentBg={item.accentBg}
-              onClick={item.onClick}
-              onPlay={item.onPlay}
-            />
-          ))}
+        {/* Clean Quick Navigation Row */}
+        <section className="sn-quick-rail" aria-label="Quick navigation shortcuts">
+          {quickPills.map((item) => {
+            const artUrl = resolveArtworkSrc(item.artworkSrc);
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className="sn-quick-pill"
+                onClick={item.onClick}
+              >
+                <span
+                  className="sn-quick-pill__orb"
+                  style={
+                    item.coralOrb
+                      ? { backgroundColor: 'var(--accent-coral)', color: '#FFFFFF' }
+                      : undefined
+                  }
+                >
+                  {artUrl ? <img src={artUrl} alt={item.title} loading="lazy" /> : item.icon}
+                </span>
+                <span>{item.title}</span>
+              </button>
+            );
+          })}
         </section>
       </div>
 
-      {/* Trending Worldwide — Instant Full-Track Global Streaming */}
-      {showMusic && globalTrending.length > 0 && (
+      {/* Trending Worldwide */}
+      {showMusic && (loadingTrending || globalTrending.length > 0) && (
         <ShelfSection
-          title="Trending worldwide"
-          actionLabel="Show all"
+          title="Trending"
+          actionLabel="See all"
           onAction={() => navigate('discover')}
         >
-          <div className="sn-shelf__grid">
-            {globalTrending.slice(0, 8).map((item, idx) => (
-              <MediaCard
-                key={item.id}
-                title={item.title}
-                subtitle={`${item.artistName}${item.genre ? ` · ${item.genre}` : ''}`}
-                artworkSrc={item.artworkUrl}
-                fallbackKind="track"
-                onClick={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
-                onPlay={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
-              />
-            ))}
-          </div>
+          {loadingTrending && globalTrending.length === 0 ? (
+            <div className="sn-shelf__grid" aria-label="Loading trending tracks">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="sn-media-card" style={{ pointerEvents: 'none' }}>
+                  <Skeleton height={160} />
+                  <Skeleton height={15} width="76%" />
+                  <Skeleton height={13} width="54%" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="sn-shelf__grid">
+              {globalTrending.slice(0, 8).map((item, idx) => (
+                <MediaCard
+                  key={item.id}
+                  title={item.title}
+                  subtitle={`${item.artistName}${item.genre ? ` · ${item.genre}` : ''}`}
+                  artworkSrc={item.artworkUrl}
+                  fallbackKind="track"
+                  onClick={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
+                  onPlay={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
+                />
+              ))}
+            </div>
+          )}
         </ShelfSection>
       )}
 
       {/* Made For You & Mood Mixes */}
       {showMusic && madeForYouMixes.length > 0 && (
-        <ShelfSection title="Made For You">
+        <ShelfSection title="Made for you">
           <div className="sn-shelf__grid">
             {madeForYouMixes.map((mix) => (
               <MediaCard
@@ -253,7 +251,7 @@ export const HomePage: React.FC = () => {
       {showMusic && recentlyPlayed.length > 0 && (
         <ShelfSection
           title="Recently played"
-          actionLabel="Show all"
+          actionLabel="See all"
           onAction={() => navigate('recently-played')}
         >
           <div className="sn-shelf__grid">
@@ -272,11 +270,11 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Albums in Library */}
+      {/* Albums */}
       {showMusic && albums.length > 0 && (
         <ShelfSection
-          title="Popular albums"
-          actionLabel="Show all"
+          title="Albums"
+          actionLabel="See all"
           onAction={() => navigate('albums')}
         >
           <div className="sn-shelf__grid">
@@ -305,8 +303,8 @@ export const HomePage: React.FC = () => {
       {/* Artists */}
       {showMusic && artists.length > 0 && (
         <ShelfSection
-          title="Your artists"
-          actionLabel="Show all"
+          title="Artists"
+          actionLabel="See all"
           onAction={() => navigate('artists')}
         >
           <div className="sn-shelf__grid">
@@ -333,11 +331,11 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* User Playlists */}
+      {/* Playlists */}
       {showMusic && playlists.length > 0 && (
         <ShelfSection
-          title="Your playlists"
-          actionLabel="Show all"
+          title="Playlists"
+          actionLabel="See all"
           onAction={() => navigate('playlists')}
         >
           <div className="sn-shelf__grid">
@@ -355,16 +353,16 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Frequently Played Tracks */}
+      {/* Frequently Played */}
       {showMusic && recommendations && recommendations.frequentlyPlayed.length > 0 && (
         <ShelfSection title="Frequently played">
           <TrackList tracks={recommendations.frequentlyPlayed.slice(0, 6)} showHeader={false} />
         </ShelfSection>
       )}
 
-      {/* Discover From Catalog */}
+      {/* Recommended Tracks */}
       {showMusic && recommendations && recommendations.discoverTracks.length > 0 && (
-        <ShelfSection title="Recommended tracks">
+        <ShelfSection title="Recommended">
           <TrackList tracks={recommendations.discoverTracks.slice(0, 6)} showHeader={false} />
         </ShelfSection>
       )}
@@ -372,8 +370,8 @@ export const HomePage: React.FC = () => {
       {/* Podcasts */}
       {showPodcasts && podcasts.length > 0 && (
         <ShelfSection
-          title="Your shows"
-          actionLabel="Show all"
+          title="Podcasts"
+          actionLabel="See all"
           onAction={() => navigate('podcasts')}
         >
           <div className="sn-shelf__grid">
@@ -391,19 +389,19 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Clean Empty State or Compact Local Import Strip */}
-      {tracks.length === 0 && podcasts.length === 0 && globalTrending.length === 0 ? (
+      {/* Quiet Empty / Local Library Prompt */}
+      {!loadingTrending && tracks.length === 0 && podcasts.length === 0 && globalTrending.length === 0 ? (
         <EmptyState
-          icon={<Disc3 size={32} />}
+          icon={<Disc3 size={30} />}
           title="Your library is empty"
-          description="Stream trending global music and live radio in Discover, scan local audio files (FLAC, MP3, WAV, OGG, M4A), or subscribe to podcasts."
+          description="Stream full tracks in Discover, search global music, or scan your local audio files."
           action={
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
               <Button variant="primary" size="md" leftIcon={<Compass size={15} />} onClick={() => navigate('discover')}>
-                Discover global music
+                Discover music
               </Button>
               <Button variant="secondary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => navigate('local-files')}>
-                Add local music
+                Add local files
               </Button>
             </div>
           }
@@ -421,13 +419,13 @@ export const HomePage: React.FC = () => {
           }}
         >
           <div>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>Have music on your device?</div>
+            <div style={{ fontSize: 14.5, fontWeight: 600 }}>Add local music</div>
             <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-              Scan local MP3, FLAC, WAV, OGG, or M4A tracks to mix them with global streaming and offline playlists.
+              Scan MP3, FLAC, WAV, OGG, or M4A folders on your device.
             </div>
           </div>
           <Button variant="secondary" size="sm" leftIcon={<FolderOpen size={14} />} onClick={() => navigate('local-files')}>
-            Scan local music
+            Local files
           </Button>
         </section>
       ) : null}

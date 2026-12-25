@@ -1,5 +1,6 @@
 /* ============================================================================
-   SONORA Three-Column Spotify-Style Desktop Shell Layout
+   SONORA Desktop Shell — Clean, Flat, Simplistic Three-Column Layout
+   Zero gradients, zero neon glows, zero glassmorphism.
    ============================================================================ */
 
 .sn-shell {
@@ -9,8 +10,6 @@
   width: 100vw;
   overflow: hidden;
   background-color: var(--bg-frame);
-  padding: 8px 8px 0;
-  gap: 8px;
 }
 
 .sn-shell__body {
@@ -18,10 +17,9 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  gap: 8px;
 }
 
-/* --- Left Sidebar (Two-panel Spotify structure: Nav + Your Library) -------- */
+/* --- Left Sidebar (Flat, Quiet, Divided by 1px Hairline) ------------------- */
 
 .sn-left-sidebar {
   position: relative;
@@ -29,28 +27,30 @@
   flex-direction: column;
   flex-shrink: 0;
   min-height: 0;
+  background-color: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  padding: 14px 10px 10px;
   gap: 8px;
-  background-color: transparent;
 }
 
 .sn-sidebar-panel {
-  background-color: var(--bg-sidebar);
-  border-radius: var(--radius-md);
+  background-color: transparent;
   overflow: hidden;
 }
 
 .sn-sidebar-nav-box {
-  padding: 12px 12px 10px;
+  padding: 2px 2px 10px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .sn-sidebar-brand-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 8px 8px;
+  padding: 2px 8px 10px;
 }
 
 .sn-sidebar-library-box {
@@ -64,7 +64,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px 8px;
+  padding: 8px 8px 6px;
   gap: 6px;
 }
 
@@ -76,7 +76,7 @@
   background: transparent;
   color: var(--text-secondary);
   font-size: 14.5px;
-  font-weight: 700;
+  font-weight: 600;
   padding: 4px 2px;
   transition: color var(--duration-fast) var(--ease-standard);
 }
@@ -89,7 +89,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  padding: 2px 14px 8px;
+  padding: 4px 6px 8px;
 }
 
 .sn-sidebar-chips {
@@ -99,8 +99,6 @@
   overflow-x: auto;
   scrollbar-width: none;
   padding-right: 28px;
-  mask-image: linear-gradient(to right, #000 80%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, #000 80%, transparent 100%);
 }
 
 .sn-sidebar-chips::-webkit-scrollbar {
@@ -109,19 +107,18 @@
 
 .sn-sidebar-chips__next {
   position: absolute;
-  right: 10px;
+  right: 4px;
   top: 50%;
-  transform: translateY(-60%);
+  transform: translateY(-56%);
   width: 26px;
   height: 26px;
   border-radius: var(--radius-full);
-  border: none;
-  background-color: var(--bg-surface-secondary);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-elevated);
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: var(--shadow-sm);
 }
 
 .sn-sidebar-chips__next:hover {
@@ -133,14 +130,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 14px 6px;
+  padding: 2px 8px 6px;
 }
 
 .sn-sidebar-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 8px 12px;
+  padding: 2px 2px 10px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -150,15 +147,15 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 14px;
-  height: 40px;
-  padding: 0 10px;
+  gap: 13px;
+  min-height: 42px;
+  padding: 0 12px;
   border: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-size: 14.5px;
-  font-weight: 700;
+  font-weight: 500;
   text-align: left;
   transition:
     color var(--duration-fast) var(--ease-standard),
@@ -167,10 +164,13 @@
 
 .sn-nav-item:hover {
   color: var(--text-primary);
+  background-color: var(--bg-surface);
 }
 
 .sn-nav-item--active {
   color: var(--text-primary);
+  background-color: var(--bg-surface-elevated);
+  font-weight: 600;
 }
 
 .sn-nav-item--collapsed {
@@ -178,7 +178,7 @@
   padding: 0;
 }
 
-/* Compact Spotify Your Library Rows */
+/* Flat Library Rows */
 .sn-lib-row {
   width: 100%;
   display: flex;
@@ -193,11 +193,11 @@
 }
 
 .sn-lib-row:hover {
-  background-color: var(--bg-surface-elevated);
+  background-color: var(--bg-surface);
 }
 
 .sn-lib-row--active {
-  background-color: var(--bg-surface-secondary);
+  background-color: var(--bg-surface-elevated);
 }
 
 .sn-lib-row--collapsed {
@@ -206,8 +206,8 @@
 }
 
 .sn-lib-row__thumb {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: var(--radius-xs);
   background-color: var(--bg-surface-secondary);
   color: var(--text-secondary);
@@ -223,8 +223,8 @@
 }
 
 .sn-lib-row__thumb--liked {
-  background-color: #1ed760;
-  color: #000000;
+  background-color: var(--accent-coral);
+  color: #ffffff;
 }
 
 .sn-lib-row__thumb img {
@@ -251,7 +251,8 @@
 }
 
 .sn-lib-row--active .sn-lib-row__title {
-  color: var(--accent-primary);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .sn-lib-row__sub {
@@ -267,27 +268,26 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 6px;
+  width: 5px;
   cursor: col-resize;
   z-index: 20;
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .sn-resize-handle--right {
-  right: -7px;
+  right: -3px;
 }
 
 .sn-resize-handle--left {
-  left: -7px;
+  left: -3px;
 }
 
 .sn-resize-handle:hover,
 .sn-resize-handle--active {
-  background-color: rgba(255, 255, 255, 0.25);
-  border-radius: 2px;
+  background-color: var(--border-strong);
 }
 
-/* --- Center Main Panel ----------------------------------------------------- */
+/* --- Center Main Stage ----------------------------------------------------- */
 
 .sn-center {
   flex: 1;
@@ -296,19 +296,19 @@
   display: flex;
   flex-direction: column;
   background-color: var(--bg-canvas);
-  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
 .sn-header-bar {
   height: 64px;
-  padding: 0 24px;
+  padding: 0 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-shrink: 0;
   background-color: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
   z-index: 15;
 }
 
@@ -320,11 +320,11 @@
 }
 
 .sn-nav-circle-btn {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-full);
-  border: none;
-  background-color: rgba(0, 0, 0, 0.65);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
@@ -332,12 +332,8 @@
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
-[data-theme='light'] .sn-nav-circle-btn {
-  background-color: rgba(0, 0, 0, 0.08);
-}
-
 .sn-nav-circle-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: not-allowed;
 }
 
@@ -347,23 +343,23 @@
 
 .sn-header-bar__search {
   flex: 1;
-  max-width: 440px;
+  max-width: 460px;
 }
 
 .sn-header-bar__search .sn-input-wrap {
   height: 40px;
   border-radius: var(--radius-full);
-  padding: 0 14px;
-  background-color: var(--bg-surface-secondary);
+  padding: 0 16px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .sn-header-bar__search .sn-input-wrap:hover {
-  background-color: var(--bg-surface-hover);
+  background-color: var(--bg-surface-elevated);
 }
 
 .sn-header-bar__search .sn-input-wrap:focus-within {
-  box-shadow: inset 0 0 0 2px var(--text-primary);
-  border-color: transparent;
+  border-color: var(--border-strong);
 }
 
 .sn-header-bar__right {
@@ -375,22 +371,22 @@
 }
 
 .sn-avatar-btn {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-full);
-  border: 2px solid var(--bg-surface-secondary);
-  background-color: var(--bg-surface-secondary);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface-elevated);
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .sn-avatar-btn:hover {
-  transform: scale(1.05);
+  background-color: var(--bg-surface-hover);
 }
 
 .sn-content-scroll {
@@ -398,18 +394,18 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 12px 24px 40px;
+  padding: 24px 32px 48px;
 }
 
 .sn-page-container {
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  max-width: 1600px;
+  gap: 32px;
+  max-width: 1480px;
   margin: 0 auto;
 }
 
-/* --- Right Sidebar (Spotify Now Playing View) ------------------------------ */
+/* --- Right Sidebar (Clean Flat Inspector) ---------------------------------- */
 
 .sn-right-sidebar {
   position: relative;
@@ -418,22 +414,23 @@
   flex-shrink: 0;
   min-height: 0;
   background-color: var(--bg-sidebar);
-  border-radius: var(--radius-md);
+  border-left: 1px solid var(--border-subtle);
 }
 
 .sn-right-sidebar__header {
-  height: 56px;
-  padding: 0 16px;
+  height: 64px;
+  padding: 0 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .sn-right-sidebar__title {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -444,41 +441,43 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 16px 20px;
+  padding: 16px 18px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
 .sn-np-info-card {
-  background-color: var(--bg-surface-elevated);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: 16px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .sn-np-info-card__heading {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 600;
   color: var(--text-primary);
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-/* --- Persistent Bottom Playback Bar (Spotify 72px black bar) --------------- */
+/* --- Bottom Playback Bar (Flat Solid Dock with 1px Top Hairline) ----------- */
 
 .sn-player-bar {
-  height: 76px;
+  height: 80px;
   flex-shrink: 0;
   display: grid;
   grid-template-columns: minmax(220px, 30%) minmax(340px, 40%) minmax(220px, 30%);
   align-items: center;
   gap: 16px;
-  padding: 0 8px 4px;
+  padding: 0 20px;
   background-color: var(--bg-player);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .sn-player-bar__track {
@@ -489,8 +488,8 @@
 }
 
 .sn-artwork-thumb {
-  width: 56px;
-  height: 56px;
+  width: 54px;
+  height: 54px;
   border-radius: var(--radius-xs);
   background-color: var(--bg-surface-secondary);
   display: flex;
@@ -545,30 +544,30 @@
 }
 
 .sn-transport-play {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   border-radius: var(--radius-full);
   border: none;
-  background-color: var(--text-primary);
+  background-color: var(--accent-primary);
   color: var(--text-inverse);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform var(--duration-fast) var(--ease-standard);
+  transition: transform var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
 
 .sn-transport-play:hover {
-  transform: scale(1.06);
+  transform: scale(1.05);
 }
 
 .sn-transport-play:active {
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 
 .sn-transport-icon {
   position: relative;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border: none;
   border-radius: var(--radius-full);
   background: transparent;
@@ -576,36 +575,35 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: color var(--duration-fast) var(--ease-standard);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
 }
 
 .sn-transport-icon:hover:not(:disabled) {
   color: var(--text-primary);
+  background-color: var(--bg-surface);
 }
 
 .sn-transport-icon:disabled {
-  opacity: 0.35;
+  opacity: 0.34;
   cursor: not-allowed;
 }
 
 .sn-transport-icon--active {
-  color: var(--accent-primary);
-}
-
-.sn-transport-icon--active:hover {
-  color: var(--accent-hover);
+  color: var(--text-primary);
 }
 
 .sn-transport-icon--active::after {
   content: '';
   position: absolute;
-  bottom: 1px;
+  bottom: 2px;
   left: 50%;
   transform: translateX(-50%);
   width: 4px;
   height: 4px;
   border-radius: var(--radius-full);
-  background-color: var(--accent-primary);
+  background-color: var(--accent-coral);
 }
 
 .sn-progress-row {
@@ -613,14 +611,14 @@
   max-width: 600px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .sn-time-label {
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
-  min-width: 36px;
+  min-width: 38px;
 }
 
 .sn-player-bar__right {
@@ -635,18 +633,19 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 124px;
+  width: 126px;
 }
 
-/* Popover (Device Picker / User Dropdown) */
+/* Popover */
 .sn-popover {
   position: absolute;
   bottom: calc(100% + 12px);
   right: 0;
   width: 260px;
   padding: 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background-color: var(--bg-popover);
+  border: 1px solid var(--border-default);
   box-shadow: var(--shadow-lg);
   z-index: 75;
 }
@@ -672,7 +671,8 @@
   width: 400px;
   max-width: 100%;
   background-color: var(--bg-canvas);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
   padding: 18px;
   box-shadow: var(--shadow-lg);
   display: flex;
@@ -683,7 +683,7 @@
 .sn-fullscreen-player {
   height: 100vh;
   width: 100vw;
-  background-color: var(--bg-canvas);
+  background-color: var(--bg-frame);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -698,7 +698,7 @@
   grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
   align-items: center;
   gap: 48px;
-  max-width: 1080px;
+  max-width: 1060px;
   width: 100%;
   margin: 0 auto;
 }
@@ -707,8 +707,7 @@
   width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-md);
-  background-color: var(--bg-surface-secondary);
-  box-shadow: var(--shadow-lg);
+  background-color: var(--bg-surface);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -750,7 +749,7 @@
   }
 
   .sn-entity-header__art {
-    width: 148px;
-    height: 148px;
+    width: 152px;
+    height: 152px;
   }
 }

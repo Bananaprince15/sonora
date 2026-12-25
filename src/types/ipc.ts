@@ -395,11 +395,23 @@ export interface OnlineTrackIpc {
   artistName: string;
   albumTitle: string;
   durationMs: number;
+  fullDurationMs?: number;
   artworkUrl?: string | null;
   streamUrl: string;
+  previewUrl?: string | null;
+  youtubeVideoId?: string | null;
+  youtubeCandidates?: string[];
   genre?: string | null;
   isPreview: boolean;
   downloadable: boolean;
+}
+
+export interface YouTubeVideoMatchIpc {
+  videoId: string;
+  candidates: string[];
+  title: string;
+  channelTitle: string;
+  thumbnailUrl: string;
 }
 
 export interface SonoraIpcError {

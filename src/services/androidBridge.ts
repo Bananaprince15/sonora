@@ -75,21 +75,87 @@ function getNativeBridge(): NativeAndroidInterface | null {
 }
 
 /**
- * Exclusive desktop-only network stream element used strictly for HTTP/HTTPS live radio,
- * podcast enclosures, or OpenSubsonic URLs on Desktop (never used on Android, where Media3
- * handles both local and network streams in a single Foreground Service).
+ * Exclusive desktop/web network stream element used for HTTP/HTTPS audio streams
+ * (Audius, Jamendo, Live Radio, Podcasts, OpenSubsonic, or 30s Preview fallbacks).
+ * Uses `crossOrigin = 'anonymous'` first so Web Audio API `AnalyserNode` can drive
+ * the real-time audio-reactive visualizer on CORS streams (Audius, Jamendo), and
+ * seamlessly falls back to a non-CORS element for legacy radio servers without CORS headers.
  */
-let desktopNetworkAudio: HTMLAudioElement | null = null;
+let desktopCorsAudio: HTMLAudioElement | null = null;
+let desktopPlainAudio: HTMLAudioElement | null = null;
+let activeStreamMode: 'cors' | 'plain' | null = null;
+let audioCtx: AudioContext | null = null;
+let analyserNode: AnalyserNode | null = null;
+let corsSourceConnected = false;
 
-function ensureDesktopNetworkAudio(): HTMLAudioElement | null {
-  if (typeof window === 'undefined' || typeof Audio === 'undefined' || getNativeBridge()) {
+function getActiveDesktopAudio(): HTMLAudioElement | null {
+  if (activeStreamMode === 'cors') return desktopCorsAudio;
+  if (activeStreamMode === 'plain') return desktopPlainAudio;
+  return null;
+}
+
+function ensureWebAudioAnalyser(audioEl: HTMLAudioElement): void {
+  if (corsSourceConnected || typeof window === 'undefined') return;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    if (!audioCtx) {
+      audioCtx = new Ctx();
+    }
+    if (!analyserNode) {
+      analyserNode = audioCtx.createAnalyser();
+      analyserNode.fftSize = 128;
+      analyserNode.smoothingTimeConstant = 0.8;
+    }
+    const source = audioCtx.createMediaElementSource(audioEl);
+    source.connect(analyserNode);
+    analyserNode.connect(audioCtx.destination);
+    corsSourceConnected = true;
+  } catch {
+    // Ignore if environment (e.g. jsdom) lacks Web Audio MediaElementSource
+  }
+}
+
+function isJsdomEnv(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+}
+
+function ensureDesktopCorsAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined' || getNativeBridge() || isJsdomEnv()) {
     return null;
   }
-  if (!desktopNetworkAudio) {
-    desktopNetworkAudio = new Audio();
-    desktopNetworkAudio.preload = 'auto';
+  if (!desktopCorsAudio) {
+    desktopCorsAudio = new Audio();
+    desktopCorsAudio.crossOrigin = 'anonymous';
+    desktopCorsAudio.preload = 'auto';
   }
-  return desktopNetworkAudio;
+  return desktopCorsAudio;
+}
+
+function ensureDesktopPlainAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined' || getNativeBridge() || isJsdomEnv()) {
+    return null;
+  }
+  if (!desktopPlainAudio) {
+    desktopPlainAudio = new Audio();
+    desktopPlainAudio.preload = 'auto';
+  }
+  return desktopPlainAudio;
+}
+
+function resetAudioElement(el: HTMLAudioElement | null): void {
+  if (!el) return;
+  try {
+    el.onended = null;
+    el.onerror = null;
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+  } catch {
+    // ignore jsdom unimplemented media methods
+  }
 }
 
 export const androidBridge = {
@@ -130,7 +196,7 @@ export const androidBridge = {
     getNativeBridge()?.performHaptic();
   },
 
-  setSystemBars(statusHex: string, navHex = '#000000'): void {
+  setSystemBars(statusHex: string, navHex = '#060813'): void {
     getNativeBridge()?.setSystemBarColors(statusHex, navHex);
   },
 
@@ -197,63 +263,104 @@ export const androidBridge = {
     getNativeBridge()?.pickSafAudioFiles();
   },
 
-  // Desktop network stream helper (stops immediately whenever local CPAL file plays)
   playDesktopStreamUrl(url: string, volume: number, muted: boolean, speed: number, autoPlay: boolean): void {
-    const audio = ensureDesktopNetworkAudio();
-    if (!audio) return;
-    audio.src = url;
-    audio.volume = muted ? 0 : Math.max(0, Math.min(1, volume));
-    audio.playbackRate = speed;
+    this.stopDesktopStream();
+    const corsAudio = ensureDesktopCorsAudio();
+    if (!corsAudio) return;
+
+    activeStreamMode = 'cors';
+    ensureWebAudioAnalyser(corsAudio);
+    if (audioCtx && audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+
+    const effVol = muted ? 0 : Math.max(0, Math.min(1, volume));
+    corsAudio.src = url;
+    corsAudio.volume = effVol;
+    corsAudio.playbackRate = speed;
+
+    corsAudio.onerror = () => {
+      if (activeStreamMode !== 'cors') return;
+      resetAudioElement(corsAudio);
+      const plain = ensureDesktopPlainAudio();
+      if (!plain) return;
+      activeStreamMode = 'plain';
+      plain.src = url;
+      plain.volume = effVol;
+      plain.playbackRate = speed;
+      if (autoPlay) {
+        void plain.play().catch(() => {});
+      }
+    };
+
     if (autoPlay) {
-      void audio.play().catch(() => {});
+      void corsAudio.play().catch(() => {});
     }
   },
 
   pauseDesktopStream(): void {
-    desktopNetworkAudio?.pause();
+    getActiveDesktopAudio()?.pause();
   },
 
   resumeDesktopStream(): boolean {
-    if (desktopNetworkAudio && desktopNetworkAudio.src) {
-      void desktopNetworkAudio.play().catch(() => {});
+    const active = getActiveDesktopAudio();
+    if (active && active.src) {
+      if (audioCtx && audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => {});
+      }
+      void active.play().catch(() => {});
       return true;
     }
     return false;
   },
 
   stopDesktopStream(): void {
-    if (desktopNetworkAudio) {
-      desktopNetworkAudio.pause();
-      desktopNetworkAudio.removeAttribute('src');
-      desktopNetworkAudio.load();
-    }
+    activeStreamMode = null;
+    resetAudioElement(desktopCorsAudio);
+    resetAudioElement(desktopPlainAudio);
   },
 
   isDesktopStreamActive(): boolean {
-    return Boolean(desktopNetworkAudio && desktopNetworkAudio.src);
+    const active = getActiveDesktopAudio();
+    return Boolean(active && active.src);
+  },
+
+  getLiveFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (activeStreamMode !== 'cors' || !analyserNode || !desktopCorsAudio || desktopCorsAudio.paused) {
+      return false;
+    }
+    try {
+      analyserNode.getByteFrequencyData(target);
+      return target.some((v) => v > 0);
+    } catch {
+      return false;
+    }
   },
 
   getDesktopStreamSnapshot(): { positionMs: number; durationMs: number; playing: boolean; ended: boolean } | null {
-    if (!desktopNetworkAudio || !desktopNetworkAudio.src) return null;
-    const dur = Number.isFinite(desktopNetworkAudio.duration) ? Math.round(desktopNetworkAudio.duration * 1000) : 0;
+    const active = getActiveDesktopAudio();
+    if (!active || !active.src) return null;
+    const dur = Number.isFinite(active.duration) ? Math.round(active.duration * 1000) : 0;
     return {
-      positionMs: Math.round((desktopNetworkAudio.currentTime || 0) * 1000),
+      positionMs: Math.round((active.currentTime || 0) * 1000),
       durationMs: dur,
-      playing: !desktopNetworkAudio.paused && !desktopNetworkAudio.ended,
-      ended: desktopNetworkAudio.ended,
+      playing: !active.paused && !active.ended,
+      ended: active.ended,
     };
   },
 
   seekDesktopStream(positionMs: number): void {
-    if (desktopNetworkAudio && desktopNetworkAudio.src && Number.isFinite(desktopNetworkAudio.duration)) {
-      desktopNetworkAudio.currentTime = Math.max(0, positionMs / 1000);
+    const active = getActiveDesktopAudio();
+    if (active && active.src && Number.isFinite(active.duration)) {
+      active.currentTime = Math.max(0, positionMs / 1000);
     }
   },
 
   updateDesktopStreamParams(volume: number, muted: boolean, speed: number): void {
-    if (desktopNetworkAudio) {
-      desktopNetworkAudio.volume = muted ? 0 : Math.max(0, Math.min(1, volume));
-      desktopNetworkAudio.playbackRate = speed;
+    const active = getActiveDesktopAudio();
+    if (active) {
+      active.volume = muted ? 0 : Math.max(0, Math.min(1, volume));
+      active.playbackRate = speed;
     }
   },
 };

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Disc3,
   Heart,
@@ -8,14 +8,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { AudioVisualizer } from '@/components/media/AudioVisualizer';
+import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { Button, EmptyState } from '@/components/ui';
-import { tauriClient } from '@/services/tauriClient';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import type { LyricLineIpc, LyricsRecordIpc } from '@/types/ipc';
 import { formatDuration } from '@/utils/format';
 
 export const RightSidebar: React.FC = () => {
@@ -30,52 +30,17 @@ export const RightSidebar: React.FC = () => {
 
   const {
     currentTrack,
-    positionMs,
     queue,
     queueIndex,
     toggleCurrentTrackLike,
     setQueue,
     removeFromQueue,
     clearQueue,
-    seek,
   } = usePlayerStore();
 
   const { artists, toggleFollowArtist } = useLibraryStore();
   const navigate = useNavigationStore((s) => s.navigate);
   const [resizing, setResizing] = useState(false);
-
-  const [lyricsRecord, setLyricsRecord] = useState<LyricsRecordIpc | null>(null);
-  const [syncedLines, setSyncedLines] = useState<LyricLineIpc[]>([]);
-  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    setLyricsRecord(null);
-    setSyncedLines([]);
-    if (!currentTrack || rightSidebarTab !== 'lyrics' || !tauriClient.isDesktop()) return;
-    void tauriClient.lyricsGet(currentTrack.id).then(async (res) => {
-      if (res.ok && res.data) {
-        setLyricsRecord(res.data);
-        if (res.data.syncedLrc) {
-          const parsed = await tauriClient.lyricsParseLrc(res.data.syncedLrc);
-          if (parsed.ok) setSyncedLines(parsed.data);
-        }
-      }
-    });
-  }, [currentTrack, rightSidebarTab]);
-
-  const activeLineIdx = useMemo(() => {
-    if (syncedLines.length === 0) return -1;
-    let active = 0;
-    for (let i = 0; i < syncedLines.length; i++) {
-      if ((syncedLines[i]?.timeMs ?? 0) <= positionMs) active = i;
-      else break;
-    }
-    return active;
-  }, [syncedLines, positionMs]);
-
-  useEffect(() => {
-    activeLyricRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [activeLineIdx]);
 
   const startResize = useCallback(
     (e: React.MouseEvent) => {
@@ -225,12 +190,14 @@ export const RightSidebar: React.FC = () => {
                     onClick={toggleCurrentTrackLike}
                   >
                     <Heart
-                      size={18}
-                      fill={currentTrack.liked ? 'var(--accent-primary)' : 'none'}
-                      style={{ color: currentTrack.liked ? 'var(--accent-primary)' : undefined }}
+                      size={19}
+                      fill={currentTrack.liked ? 'var(--accent-coral)' : 'none'}
+                      style={{ color: currentTrack.liked ? 'var(--accent-coral)' : undefined }}
                     />
                   </Button>
                 </div>
+
+                <AudioVisualizer height={44} bars={24} />
 
                 {/* About the artist block */}
                 <div className="sn-np-info-card">
@@ -366,76 +333,19 @@ export const RightSidebar: React.FC = () => {
         {rightSidebarTab === 'lyrics' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              <span style={{ fontSize: 13.5, color: 'var(--text-secondary)', fontWeight: 600 }}>
                 {currentTrack ? currentTrack.title : 'No active track'}
               </span>
               <button
                 type="button"
                 className="sn-shelf__action"
-                style={{ fontSize: 12 }}
+                style={{ fontSize: 12.5 }}
                 onClick={() => navigate('lyrics')}
               >
                 Full view
               </button>
             </div>
-
-            {!currentTrack ? (
-              <EmptyState
-                icon={<MicVocal size={26} />}
-                title="No track active"
-                description="Play a track to see synchronized or plain lyrics."
-              />
-            ) : syncedLines.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {syncedLines.map((line, idx) => {
-                  const isActive = idx === activeLineIdx;
-                  return (
-                    <button
-                      key={`${line.timeMs}-${idx}`}
-                      ref={isActive ? activeLyricRef : undefined}
-                      type="button"
-                      onClick={() => seek(line.timeMs)}
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        textAlign: 'left',
-                        padding: '3px 0',
-                        fontSize: isActive ? 17 : 15,
-                        fontWeight: isActive ? 700 : 500,
-                        color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        opacity: isActive ? 1 : 0.7,
-                        lineHeight: 1.45,
-                      }}
-                    >
-                      {line.text || '♪'}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : lyricsRecord?.plainLyrics ? (
-              <pre
-                style={{
-                  whiteSpace: 'pre-wrap',
-                  fontFamily: 'var(--font-sans)',
-                  fontSize: 14,
-                  lineHeight: 1.7,
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                {lyricsRecord.plainLyrics}
-              </pre>
-            ) : (
-              <EmptyState
-                icon={<MicVocal size={26} />}
-                title="No local lyrics"
-                description="Open the Lyrics view to look up authorized lyrics via LRCLIB or read embedded tags."
-                action={
-                  <Button variant="secondary" size="sm" onClick={() => navigate('lyrics')}>
-                    Open Lyrics
-                  </Button>
-                }
-              />
-            )}
+            <LyricsView compact />
           </div>
         )}
 

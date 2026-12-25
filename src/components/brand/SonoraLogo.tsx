@@ -6,10 +6,10 @@ interface SonoraLogoProps {
 }
 
 /**
- * Original SONORA emblem and restrained wordmark.
+ * Clean, flat minimalist SONORA emblem and wordmark (zero gradients, zero glow).
  */
 export const SonoraLogo: React.FC<SonoraLogoProps> = ({
-  size = 28,
+  size = 26,
   showWordmark = true,
 }) => {
   return (
@@ -28,28 +28,28 @@ export const SonoraLogo: React.FC<SonoraLogoProps> = ({
         fill="none"
         aria-hidden="true"
       >
-        <circle cx="32" cy="32" r="30" fill="var(--accent-primary)" />
+        <rect x="4" y="4" width="56" height="56" rx="14" fill="var(--text-primary)" />
         <path
-          d="M19 37C19 29.8203 24.8203 24 32 24C39.1797 24 45 29.8203 45 37"
-          stroke="#000000"
+          d="M19 38C19 30.8203 24.8203 25 32 25C39.1797 25 45 30.8203 45 38"
+          stroke="var(--text-inverse)"
           strokeWidth="4.2"
           strokeLinecap="round"
         />
         <path
-          d="M24.5 37C24.5 32.8579 27.8579 29.5 32 29.5C36.1421 29.5 39.5 32.8579 39.5 37"
-          stroke="#000000"
+          d="M25 38C25 34.134 28.134 31 32 31C35.866 31 39 34.134 39 38"
+          stroke="var(--text-inverse)"
           strokeWidth="4.2"
           strokeLinecap="round"
         />
-        <circle cx="32" cy="39.5" r="4" fill="#000000" />
+        <circle cx="32" cy="40.5" r="3.8" fill="var(--text-inverse)" />
       </svg>
 
       {showWordmark && (
         <span
           style={{
             fontFamily: 'var(--font-display)',
-            fontWeight: 800,
-            fontSize: Math.round(size * 0.62),
+            fontWeight: 700,
+            fontSize: Math.round(size * 0.66),
             letterSpacing: '-0.02em',
             color: 'var(--text-primary)',
             lineHeight: 1,

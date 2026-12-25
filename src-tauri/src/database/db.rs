@@ -82,6 +82,22 @@ impl Database {
             .map_err(|e| SonoraError::Database(format!("Migration record insert failed: {e}")))?;
         }
 
+        // Idempotent cache table for online streaming tracks (Audius, YouTube, Jamendo, Catalog)
+        // whose track_id is not a foreign key in the local `tracks` table.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS external_lyrics_cache (
+                track_id TEXT PRIMARY KEY NOT NULL,
+                source TEXT NOT NULL DEFAULT 'lrclib',
+                is_synced INTEGER NOT NULL DEFAULT 0,
+                is_instrumental INTEGER NOT NULL DEFAULT 0,
+                plain_lyrics TEXT,
+                synced_lrc TEXT,
+                language TEXT,
+                fetched_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );",
+        )
+        .map_err(|e| SonoraError::Database(format!("External lyrics cache setup failed: {e}")))?;
+
         // Seed default offline Guest account so local playback & library work without registration.
         conn.execute(
             "INSERT OR IGNORE INTO users (id, username, display_name, is_guest)

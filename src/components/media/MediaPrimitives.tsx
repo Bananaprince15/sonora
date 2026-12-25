@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Disc3, ListMusic, Music2, Pause, Play, User } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Disc3, ListMusic, Music2, User } from 'lucide-react';
+import { AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { resolveArtworkSrc } from '@/utils/artwork';
+import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
 
 export type ArtworkFallbackKind = 'track' | 'album' | 'artist' | 'playlist';
 
@@ -83,18 +86,14 @@ export const PlayFab: React.FC<PlayFabProps> = ({
   className = '',
   ...rest
 }) => {
-  const iconPx = size === 'sm' ? 15 : size === 'lg' ? 24 : 20;
+  const iconPx = size === 'sm' ? 16 : size === 'lg' ? 24 : 21;
   return (
     <button
       type="button"
       className={`sn-play-fab sn-play-fab--${size} ${className}`.trim()}
       {...rest}
     >
-      {playing ? (
-        <Pause size={iconPx} fill="currentColor" strokeWidth={0} />
-      ) : (
-        <Play size={iconPx} fill="currentColor" strokeWidth={0} style={{ marginLeft: 2 }} />
-      )}
+      <AnimatedPlayIcon isPlaying={playing} size={iconPx} />
     </button>
   );
 };
@@ -124,11 +123,14 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   onContextMenu,
   playLabel,
 }) => {
+  const motionSafe = useMotionSafe();
   return (
-    <div
+    <motion.div
       role="button"
       tabIndex={0}
       className="sn-media-card"
+      whileTap={motionSafe ? { scale: 0.97 } : undefined}
+      transition={SONORA_SPRING_SNAPPY}
       onClick={onClick}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
@@ -160,7 +162,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
       </div>
       <div className="sn-media-card__title">{title}</div>
       <div className="sn-media-card__subtitle">{subtitle}</div>
-    </div>
+    </motion.div>
   );
 };
 
@@ -225,7 +227,7 @@ export const ShortcutTile: React.FC<ShortcutTileProps> = ({
     >
       <div
         className="sn-shortcut-tile__art"
-        style={accentBg ? { backgroundColor: accentBg, color: '#000000' } : undefined}
+        style={accentBg ? { background: accentBg, color: '#FFFFFF' } : undefined}
       >
         {resolved ? <img src={resolved} alt={title} loading="lazy" /> : icon ?? <Music2 size={22} />}
       </div>
@@ -277,7 +279,7 @@ export const EntityHeader: React.FC<EntityHeaderProps> = ({
           circle={circle}
           fallbackKind={fallbackKind}
           fallbackIcon={fallbackIcon}
-          style={artworkBg ? { backgroundColor: artworkBg, color: '#000000' } : undefined}
+          style={artworkBg ? { background: artworkBg, color: '#FFFFFF' } : undefined}
         />
       </div>
       <div className="sn-entity-header__info">

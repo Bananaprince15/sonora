@@ -7,16 +7,20 @@ import {
   type AndroidScanResultEvent,
 } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
+import { youtubePlayer } from '@/services/youtubePlayer';
 import { useLibraryStore } from '@/stores/libraryStore';
-import { usePlayerStore } from '@/stores/playerStore';
+import { useLyricsStore } from '@/stores/lyricsStore';
+import { isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 
 /**
- * Synchronizes the React playerStore & libraryStore with:
+ * Synchronizes the React playerStore, lyricsStore, & libraryStore with:
+ * - Automatic LRCLIB/local lyrics loading whenever a song starts.
+ * - Official YouTube IFrame Player API (visible ToS-compliant video stage with fallback to 30s Preview Only on rightsholder embed restrictions).
  * - Android: Native Media3 SonoraPlaybackService (lock-screen, notification, Bluetooth, AudioFocus)
  *   and SonoraLocalMusicScanner (MediaStore + Storage Access Framework imports into SQLite).
  * - Desktop: Native Rust Symphonia/CPAL AudioEngine, Windows 11 SMTC / Linux MPRIS, hardware media keys,
- *   and exclusive desktop network streams (Internet Radio / Podcast RSS / OpenSubsonic).
+ *   and exclusive CORS/plain network streams (Audius, Jamendo, Internet Radio, Podcast RSS, OpenSubsonic).
  */
 export function useAudioSync(): void {
   const lastEndedSeqRef = useRef<number>(0);
@@ -25,11 +29,60 @@ export function useAudioSync(): void {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
 
+  // Automatically load synced or plain lyrics whenever a song starts
+  useEffect(() => {
+    void useLyricsStore.getState().loadForTrack(currentTrack);
+  }, [currentTrack?.id]);
+
+  // Official YouTube IFrame Player event callbacks
+  useEffect(() => {
+    youtubePlayer.registerCallbacks({
+      onProgress: (positionMs, durationMs) => {
+        const player = usePlayerStore.getState();
+        if (!isYouTubeTrack(player.currentTrack)) return;
+        player.syncFromBackend({
+          positionMs,
+          durationMs: durationMs > 0 ? durationMs : player.durationMs,
+        });
+      },
+      onStateChange: (ytStatus) => {
+        const player = usePlayerStore.getState();
+        if (!isYouTubeTrack(player.currentTrack)) return;
+        if (ytStatus === 'ended') {
+          player.nextTrack();
+          return;
+        }
+        player.syncFromBackend({ status: ytStatus });
+      },
+      onEmbedRestricted: (_failedVideoId, code) => {
+        const player = usePlayerStore.getState();
+        const pushToast = useUiStore.getState().pushToast;
+        const fellBack = player.fallbackCurrentTrackToPreview();
+        if (fellBack) {
+          pushToast({
+            tone: 'warning',
+            title: '30s Preview Only',
+            description: `Rightsholder disabled YouTube embedding (code ${code}) — playing official 30s preview.`,
+          });
+        } else {
+          pushToast({
+            tone: 'warning',
+            title: 'YouTube embed restricted',
+            description: `This video does not allow embedded playback (code ${code}).`,
+          });
+        }
+      },
+    });
+  }, []);
+
   // Android: Listen for Media3 Foreground Service playback snapshots & MediaStore/SAF scan completions
   useEffect(() => {
     const onAndroidPlayback = (evt: Event) => {
       const detail = (evt as CustomEvent<AndroidPlaybackSnapshot>).detail;
       if (!detail) return;
+      // Ignore Media3 idle snapshots while the official YouTube IFrame Player owns active playback
+      if (isYouTubeTrack(usePlayerStore.getState().currentTrack)) return;
+
       usePlayerStore.getState().syncFromBackend({
         status: detail.status,
         positionMs: detail.positionMs,
@@ -43,13 +96,16 @@ export function useAudioSync(): void {
         queueIndex: detail.queueIndex,
       });
 
-      // Record listening history in SQLite when Android transitions to a new local track
       if (
         detail.status === 'playing' &&
         detail.trackId &&
         detail.trackId !== lastAndroidTrackIdRef.current &&
         !detail.trackId.startsWith('radio:') &&
         !detail.trackId.startsWith('subsonic:') &&
+        !detail.trackId.startsWith('audius:') &&
+        !detail.trackId.startsWith('jamendo:') &&
+        !detail.trackId.startsWith('catalog:') &&
+        !detail.trackId.startsWith('youtube:') &&
         tauriClient.isDesktop()
       ) {
         lastAndroidTrackIdRef.current = detail.trackId;
@@ -183,7 +239,7 @@ export function useAudioSync(): void {
     };
   }, []);
 
-  // Poll CPAL device list (desktop), playback clock, and sleep timer (both Desktop & Android)
+  // Poll CPAL device list (desktop), playback clock, and sleep timer (Desktop, Web & Android)
   useEffect(() => {
     if (tauriClient.isDesktop()) {
       void tauriClient.audioListDevices().then((res) => {
@@ -200,16 +256,19 @@ export function useAudioSync(): void {
         player.setSleepTimerMinutes(null);
         if (player.status === 'playing') {
           player.togglePlayPause();
-          if (!androidBridge.isAndroid() && tauriClient.isDesktop()) {
+          if (!androidBridge.isAndroid() && tauriClient.isDesktop() && !isYouTubeTrack(player.currentTrack)) {
             void tauriClient.audioPause();
           }
         }
       }
 
+      // YouTube IFrame Player emits its own 250ms progress snapshots
+      if (isYouTubeTrack(player.currentTrack)) return;
+
       // On Android, SonoraPlaybackService pushes live snapshots via sonora:android-playback
       if (androidBridge.isAndroid()) return;
 
-      // On Desktop, if an HTTP/HTTPS stream (Internet Radio / Podcast / OpenSubsonic) is playing:
+      // On Desktop / Web, if an HTTP/HTTPS stream (Audius / Jamendo / Radio / Podcast / Preview) is playing:
       if (androidBridge.isDesktopStreamActive()) {
         const netSnap = androidBridge.getDesktopStreamSnapshot();
         if (netSnap) {
