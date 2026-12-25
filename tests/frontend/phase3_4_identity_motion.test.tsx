@@ -160,32 +160,26 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
                 is_streamable: true,
                 user: { name: 'Synthwave Artist' },
               },
+              {
+                id: 'aud-100',
+                title: 'Blinding Lights',
+                duration: 210,
+                is_streamable: true,
+                user: { name: 'Original Synth' },
+              },
             ],
           }),
         };
       }
-      return {
-        ok: true,
-        json: async () => ({
-          results: [
-            {
-              trackId: 12345,
-              trackName: 'Blinding Lights',
-              artistName: 'The Weeknd',
-              collectionName: 'After Hours',
-              trackTimeMillis: 200040,
-              previewUrl: 'https://audio-ssl.itunes.apple.com/sample.m4a',
-            },
-          ],
-        }),
-      };
+      return { ok: true, json: async () => ({ results: [] }) };
     });
     vi.stubGlobal('fetch', fetchMock);
 
     const results = await searchGlobalCatalog('Blinding Lights', 10);
     expect(results.length).toBeGreaterThanOrEqual(2);
+    // Original song ranks #1 ahead of Remix, and zero 30s previews are returned
     expect(results[0]?.title).toBe('Blinding Lights');
-    expect(results[0]?.providerId).toBe('itunes_preview');
+    expect(results.every((r) => !r.isPreview)).toBe(true);
     expect(results.some((r) => r.providerId === 'audius')).toBe(true);
 
     isDesktopSpy.mockRestore();
@@ -193,8 +187,8 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
     vi.unstubAllGlobals();
   });
 
-  it('renders App with MotionConfig and Quick-Pill Home layout', () => {
+  it('renders App with MotionConfig and Apple Music Import Audio Home layout', () => {
     render(<App />);
-    expect(screen.getByRole('region', { name: 'Quick navigation shortcuts' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Import your audio files' })).toBeInTheDocument();
   });
 });

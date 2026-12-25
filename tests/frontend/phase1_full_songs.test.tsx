@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { YouTubeStage } from '@/components/media/YouTubeStage';
 import { onlineTrackToDomain } from '@/services/globalMusic';
@@ -102,11 +102,8 @@ describe('Phase 1: Legal Full-Song Playback, Visible YouTube IFrame & Honest Pre
     });
 
     usePlayerStore.getState().setTrack(ytTrack, true);
-    render(<YouTubeStage />);
-
-    const stage = screen.getByLabelText(/Official YouTube Video Player/i);
-    expect(stage.className).toContain('sn-yt-stage--visible');
-    expect(screen.getByText(/Visible per YouTube terms/i)).toBeInTheDocument();
+    const { container } = render(<YouTubeStage />);
+    expect(container.firstChild).toBeNull();
 
     let fellBack = false;
     act(() => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
@@ -12,18 +12,18 @@ import {
   SkipBack,
   SkipForward,
   Sliders,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AudioVisualizer } from '@/components/media/AudioVisualizer';
+import { RetroCassetteDeck, VinylTurntable } from '@/components/media/HiFiDecks';
 import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { Badge, Button } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
-import { youtubePlayer } from '@/services/youtubePlayer';
 import { useLyricsStore } from '@/stores/lyricsStore';
-import { useNavigationStore } from '@/stores/navigationStore';
-import { describeTrackSource, isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
+import { describeTrackSource, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { AmbientPalette } from '@/utils/colorExtract';
 import { formatDuration } from '@/utils/format';
@@ -35,7 +35,20 @@ interface MobileNowPlayingSheetProps {
   onClose: () => void;
 }
 
+type StageMode = 'artwork' | 'vinyl' | 'cassette' | 'lyrics';
+
 const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0];
+const EQ_FREQ_LABELS = ['32', '64', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
+
+const QUICK_EQ_PRESETS: { name: string; bands: number[]; bass: number; treble: number }[] = [
+  { name: 'Flat', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bass: 0, treble: 0 },
+  { name: 'Bass Boost', bands: [6, 5, 4, 2, 0, 0, 0, 0, 1, 1], bass: 6, treble: 0 },
+  { name: 'Vocal', bands: [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1], bass: 0, treble: 1 },
+  { name: 'Electronic', bands: [5, 4, 2, 0, -1, 1, 2, 3, 4, 5], bass: 4, treble: 3 },
+  { name: 'Rock', bands: [4, 3, 2, 0, -1, 0, 2, 3, 4, 3], bass: 3, treble: 2 },
+  { name: 'Jazz', bands: [2, 2, 1, 2, -1, -1, 0, 1, 2, 3], bass: 1, treble: 2 },
+  { name: 'Studio Warmth', bands: [3, 2, 1, 1, 0, 0, -1, 1, 2, 2], bass: 2, treble: 1 },
+];
 
 export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   open,
@@ -53,6 +66,11 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     queue,
     queueIndex,
     sleepTimerEndAt,
+    eqEnabled,
+    eqPresetName,
+    eqBandsDb,
+    bassBoostDb,
+    trebleBoostDb,
     togglePlayPause,
     nextTrack,
     previousTrack,
@@ -64,33 +82,24 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     setQueue,
     removeFromQueue,
     setSleepTimerMinutes,
+    setEqState,
   } = usePlayerStore();
 
-  const navigate = useNavigationStore((s) => s.navigate);
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
-  const ytHostRef = useRef<HTMLDivElement | null>(null);
 
-  const [subView, setSubView] = useState<'player' | 'queue' | 'lyrics'>('player');
+  const [stageMode, setStageMode] = useState<StageMode>('artwork');
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const { status: lyricsStatus, record: lyricsRecord, syncedLines } = useLyricsStore();
-  const isYtActive = isYouTubeTrack(currentTrack);
 
   useEffect(() => {
     androidBridge.setSystemBars('#0D0E11', '#0D0E11');
     if (!open) {
-      setSubView('player');
-      // Per YouTube Terms of Service, keep playback visible: pause when sheet collapses
-      if (isYtActive) {
-        youtubePlayer.pause();
-      }
+      setQueueOpen(false);
+      setSoundSheetOpen(false);
     }
-  }, [open, isYtActive]);
-
-  useEffect(() => {
-    if (open && isYtActive && subView === 'player' && ytHostRef.current) {
-      youtubePlayer.attachHost(ytHostRef.current);
-    }
-  }, [open, isYtActive, subView, currentTrack?.id]);
+  }, [open]);
 
   const activeLineIdx = useMemo(() => {
     if (syncedLines.length === 0) return -1;
@@ -106,15 +115,15 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     if (!currentTrack) return;
     const text = `${currentTrack.title} — ${currentTrack.artistName} (${currentTrack.albumTitle})`;
     try {
-      if (typeof navigator.share === 'function') {
+      if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({ title: currentTrack.title, text });
         return;
       }
+      await navigator.clipboard?.writeText(text);
+      pushToast({ tone: 'success', title: 'Track info copied' });
     } catch {
-      // Fall back to clipboard
+      // User dismissed share sheet
     }
-    await navigator.clipboard?.writeText(text);
-    pushToast({ tone: 'success', title: 'Track info copied to clipboard' });
   };
 
   const cycleSpeed = () => {
@@ -125,10 +134,19 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   };
 
   const isPlaying = status === 'playing';
-  const isLiveStream = Boolean(currentTrack && durationMs === 0 && currentTrack.sourceUri.startsWith('http'));
   const pct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
   const upNext = queueIndex >= 0 ? queue.slice(queueIndex + 1) : queue;
   const sourceBadge = describeTrackSource(currentTrack);
+
+  const codecSpec = useMemo(() => {
+    if (!currentTrack) return 'HI-FI · 320 KBPS';
+    const c = (currentTrack.codec ?? 'mp3').toUpperCase();
+    if (c === 'FLAC' || c === 'WAV' || c === 'ALAC') return `${c} · LOSSLESS`;
+    const kbps = currentTrack.bitrateKbps ?? 320;
+    return `${c} · ${kbps} KBPS`;
+  }, [currentTrack]);
+
+  const warmthOn = trebleBoostDb >= 2 && bassBoostDb >= 2;
 
   return (
     <AnimatePresence>
@@ -149,7 +167,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
           animate={motionSafe ? { opacity: 1, y: 0 } : { opacity: 1 }}
           exit={motionSafe ? { opacity: 0, y: 50 } : { opacity: 0 }}
           transition={SONORA_SPRING_SHEET}
-          drag={motionSafe && subView === 'player' ? 'y' : false}
+          drag={motionSafe && !queueOpen && stageMode !== 'lyrics' ? 'y' : false}
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0, bottom: 0.35 }}
           onDragEnd={(_, info) => {
@@ -158,7 +176,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             }
           }}
         >
-          {/* Top Bar (>= 48px touch targets) */}
+          {/* Top Bar */}
           <div className="sn-np-sheet__topbar">
             <button
               type="button"
@@ -171,9 +189,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             </button>
 
             <div className="sn-np-sheet__context">
-              <span className="sn-np-sheet__eyebrow">
-                {isLiveStream ? 'LIVE STREAM' : sourceBadge.label}
-              </span>
+              <span className="sn-np-sheet__eyebrow">{sourceBadge.label}</span>
               <span className="sn-np-sheet__album">{currentTrack.albumTitle}</span>
             </div>
 
@@ -188,157 +204,294 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             </button>
           </div>
 
-          {subView === 'player' && (
-            <>
-              {/* Embedded YouTube Full-Track Stage OR Shared-Element Album Artwork */}
-              {isYtActive ? (
-                <div className="sn-np-yt-embed" aria-label="Embedded YouTube Full-Track Player">
-                  <div ref={ytHostRef} className="sn-np-yt-embed__host" />
-                </div>
-              ) : (
-                <div className="sn-np-sheet__art-stage">
-                  <motion.div
-                    aria-hidden="true"
-                    className={`sn-vinyl-disc ${isPlaying && motionSafe ? 'sn-vinyl-disc--spinning' : ''}`.trim()}
-                    animate={
-                      motionSafe
-                        ? { x: isPlaying ? 34 : 0, opacity: isPlaying ? 0.92 : 0.35 }
-                        : { x: 0, opacity: 0 }
-                    }
-                    transition={SONORA_SPRING_SHEET}
-                  >
-                    <div className="sn-vinyl-disc__label" />
-                  </motion.div>
+          {/* 4-Mode Top Pill Switcher: Artwork | Vinyl | Cassette | Lyrics */}
+          {!queueOpen && (
+            <div className="sn-np-mode-pills" role="tablist" aria-label="Now Playing visual mode">
+              {(
+                [
+                  { id: 'artwork', label: 'Artwork' },
+                  { id: 'vinyl', label: 'Vinyl' },
+                  { id: 'cassette', label: 'Cassette' },
+                  { id: 'lyrics', label: 'Lyrics' },
+                ] as { id: StageMode; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={stageMode === m.id}
+                  className={`sn-np-mode-pill ${stageMode === m.id ? 'sn-np-mode-pill--active' : ''}`.trim()}
+                  onClick={() => {
+                    androidBridge.haptic();
+                    setStageMode(m.id);
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
 
-                  <motion.div
-                    layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
-                    className="sn-np-sheet__art-card"
-                    animate={motionSafe ? { scale: isPlaying ? 1 : 0.94 } : undefined}
-                    transition={SONORA_SPRING_SHEET}
-                    drag={motionSafe ? 'x' : false}
-                    dragConstraints={{ left: 0, right: 0 }}
-                    dragElastic={0.36}
-                    whileDrag={motionSafe ? { scale: 0.97 } : undefined}
-                    onDragEnd={(_, info) => {
-                      if (info.offset.x < -64 || info.velocity.x < -480) {
-                        androidBridge.haptic();
-                        nextTrack();
-                      } else if (info.offset.x > 64 || info.velocity.x > 480) {
-                        androidBridge.haptic();
-                        previousTrack();
-                      }
-                    }}
-                  >
-                    <AnimatePresence mode="wait" initial={false}>
-                      <motion.div
-                        key={currentTrack.id}
-                        initial={motionSafe ? { opacity: 0, scale: 0.96 } : undefined}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={motionSafe ? { opacity: 0, scale: 1.03 } : undefined}
-                        transition={SONORA_SPRING}
-                        style={{ width: '100%', height: '100%' }}
+          {queueOpen ? (
+            /* Up Next Queue Drawer */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1, marginTop: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <h3 style={{ fontSize: 18, fontWeight: 700, color: '#FFFFFF' }}>Up Next ({upNext.length})</h3>
+                <Button variant="secondary" size="sm" onClick={() => setQueueOpen(false)}>
+                  Back to Player
+                </Button>
+              </div>
+
+              {upNext.length === 0 ? (
+                <p style={{ color: 'rgba(255,255,255,0.68)', fontSize: 14 }}>
+                  No upcoming tracks in queue.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {upNext.map((t, offset) => {
+                    const actualIdx = queueIndex + 1 + offset;
+                    return (
+                      <div
+                        key={`${t.id}-${actualIdx}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 12,
+                          padding: '8px 10px',
+                          borderRadius: 12,
+                          backgroundColor: 'rgba(13, 14, 17, 0.45)',
+                        }}
                       >
-                        <Artwork
-                          src={currentTrack.artworkPath}
-                          alt={currentTrack.albumTitle}
-                          style={{ width: '100%', height: '100%', borderRadius: 14 }}
-                        />
-                      </motion.div>
-                    </AnimatePresence>
-                  </motion.div>
+                        <button
+                          type="button"
+                          onClick={() => setQueue(queue, actualIdx, true)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 12,
+                            flex: 1,
+                            minWidth: 0,
+                            border: 'none',
+                            background: 'transparent',
+                            textAlign: 'left',
+                            padding: 0,
+                          }}
+                        >
+                          <Artwork src={t.artworkPath} alt={t.title} size={46} sharp />
+                          <div className="sn-lib-row__meta">
+                            <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
+                              {t.title}
+                            </span>
+                            <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.68)' }}>
+                              {t.artistName}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="sn-transport-icon"
+                          aria-label={`Remove ${t.title}`}
+                          onClick={() => removeFromQueue(actualIdx)}
+                          style={{ minWidth: 44, minHeight: 44, color: 'rgba(255,255,255,0.72)' }}
+                        >
+                          <Trash2 size={17} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-
-              {/* Title, Artist, Badge & Animated Like Button */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <AnimatePresence mode="wait" initial={false}>
+            </div>
+          ) : stageMode === 'lyrics' ? (
+            /* Full-Screen Synced Karaoke Lyrics */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1, marginTop: 6 }}>
+              <LyricsView compact />
+            </div>
+          ) : (
+            <>
+              {/* Dynamic Stage: Artwork | Vinyl Turntable | Retro Cassette Deck */}
+              <AnimatePresence mode="wait" initial={false}>
+                {stageMode === 'vinyl' ? (
                   <motion.div
-                    key={currentTrack.id}
-                    initial={motionSafe ? { opacity: 0, y: 8 } : undefined}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={motionSafe ? { opacity: 0, y: -6 } : undefined}
+                    key="stage-vinyl"
+                    initial={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
                     transition={SONORA_SPRING}
-                    style={{ minWidth: 0, flex: 1 }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {isPlaying && motionSafe && (
-                        <span className="sn-eq-bars" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                      )}
-                      <h2
-                        style={{
-                          fontSize: 23,
-                          fontWeight: 700,
-                          color: '#FFFFFF',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {currentTrack.title}
-                      </h2>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 }}>
-                      <button
-                        type="button"
-                        className="sn-link-btn"
-                        style={{ fontSize: 15.5, color: 'var(--text-secondary)' }}
-                        onClick={() => {
-                          onClose();
-                          navigate('artist-detail', {
-                            entityId: currentTrack.artistId ?? currentTrack.artistName,
-                          });
-                        }}
-                      >
-                        {currentTrack.artistName}
-                      </button>
-                      {sourceBadge.tone === 'warning' && <Badge tone="warning">{sourceBadge.label}</Badge>}
-                    </div>
+                    <VinylTurntable
+                      title={currentTrack.title}
+                      artist={currentTrack.artistName}
+                      album={currentTrack.albumTitle}
+                      artworkSrc={currentTrack.artworkPath}
+                      codecLabel={codecSpec}
+                      isPlaying={isPlaying}
+                      progressPct={pct}
+                    />
                   </motion.div>
-                </AnimatePresence>
+                ) : stageMode === 'cassette' ? (
+                  <motion.div
+                    key="stage-cassette"
+                    initial={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
+                    transition={SONORA_SPRING}
+                  >
+                    <RetroCassetteDeck
+                      title={currentTrack.title}
+                      artist={currentTrack.artistName}
+                      album={currentTrack.albumTitle}
+                      artworkSrc={currentTrack.artworkPath}
+                      codecLabel={codecSpec}
+                      isPlaying={isPlaying}
+                      progressPct={pct}
+                    />
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="stage-artwork"
+                    className="sn-np-sheet__art-stage"
+                    initial={motionSafe ? { opacity: 0, scale: 0.96 } : undefined}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={motionSafe ? { opacity: 0, scale: 0.96 } : undefined}
+                    transition={SONORA_SPRING}
+                  >
+                    <motion.div
+                      layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
+                      className="sn-np-sheet__art-card"
+                      animate={motionSafe ? { scale: isPlaying ? 1 : 0.94 } : undefined}
+                      transition={SONORA_SPRING_SHEET}
+                      drag={motionSafe ? 'x' : false}
+                      dragConstraints={{ left: 0, right: 0 }}
+                      dragElastic={0.36}
+                      whileDrag={motionSafe ? { scale: 0.97 } : undefined}
+                      onDragEnd={(_, info) => {
+                        if (info.offset.x < -64 || info.velocity.x < -480) {
+                          androidBridge.haptic();
+                          nextTrack();
+                        } else if (info.offset.x > 64 || info.velocity.x > 480) {
+                          androidBridge.haptic();
+                          previousTrack();
+                        }
+                      }}
+                    >
+                      <Artwork
+                        src={currentTrack.artworkPath}
+                        alt={currentTrack.albumTitle}
+                        style={{ width: '100%', height: '100%', borderRadius: 14 }}
+                      />
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Title, Artist, Codec Spec & Like Button */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {isPlaying && motionSafe && (
+                      <span className="sn-eq-bars" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                    )}
+                    <h2
+                      style={{
+                        fontSize: 22,
+                        fontWeight: 700,
+                        color: '#FFFFFF',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {currentTrack.title}
+                    </h2>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        fontSize: 15,
+                        color: 'rgba(255,255,255,0.78)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {currentTrack.artistName}
+                    </span>
+                    <Badge tone="neutral">{codecSpec}</Badge>
+                  </div>
+                </div>
 
                 <AnimatedLikeButton
                   liked={currentTrack.liked}
-                  size={26}
+                  size={25}
                   ariaLabel={currentTrack.liked ? 'Unlike track' : 'Like track'}
-                  onClick={toggleCurrentTrackLike}
+                  onClick={() => {
+                    androidBridge.haptic();
+                    toggleCurrentTrackLike();
+                  }}
                   style={{
+                    color: currentTrack.liked ? '#FA2D48' : '#FFFFFF',
                     minWidth: 48,
                     minHeight: 48,
-                    color: currentTrack.liked ? 'var(--accent-coral)' : '#FFFFFF',
                   }}
                 />
               </div>
 
-              {/* Real Audio-Reactive Visualizer (Web Audio FFT on CORS streams + Ambient Wave fallback) */}
-              <div style={{ marginTop: 14 }}>
-                <AudioVisualizer height={50} bars={30} />
+              {/* 60fps Live FFT Studio Visualizer (tap to switch Spectrum / Waveform / Orbital) */}
+              <div style={{ margin: '12px 0 8px' }}>
+                <AudioVisualizer height={44} bars={32} />
               </div>
 
-              {/* Seek Scrubber */}
-              <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <input
-                  type="range"
-                  aria-label="Seek position"
-                  className="sn-slider sn-slider--always-thumb"
-                  min={0}
-                  max={Math.max(1, durationMs)}
-                  value={Math.min(positionMs, Math.max(1, durationMs))}
-                  disabled={isLiveStream}
-                  style={{ '--slider-pct': `${isLiveStream ? 100 : pct}%` } as React.CSSProperties}
-                  onChange={(e) => seek(Number(e.target.value))}
-                />
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: 'rgba(247,248,255,0.75)' }} className="tabular-nums">
+              {/* Seek Bar */}
+              <div style={{ margin: '8px 0 6px' }}>
+                <div className="sn-slider">
+                  <div className="sn-slider__track" style={{ height: 5, backgroundColor: 'rgba(255,255,255,0.22)' }}>
+                    <div className="sn-slider__fill" style={{ width: `${pct}%`, backgroundColor: '#FFFFFF' }} />
+                    <div
+                      className="sn-slider__thumb"
+                      style={{ left: `${pct}%`, opacity: 1, width: 14, height: 14, backgroundColor: '#FFFFFF' }}
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    className="sn-slider__input"
+                    aria-label="Seek track position"
+                    min={0}
+                    max={Math.max(1, durationMs)}
+                    value={Math.min(positionMs, Math.max(1, durationMs))}
+                    onChange={(e) => seek(Number(e.target.value))}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      opacity: 0,
+                      margin: 0,
+                      cursor: 'pointer',
+                    }}
+                  />
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: 12,
+                    color: 'rgba(255,255,255,0.7)',
+                    fontVariantNumeric: 'tabular-nums',
+                    marginTop: 6,
+                  }}
+                >
                   <span>{formatDuration(positionMs)}</span>
-                  <span>{isLiveStream ? 'LIVE' : formatDuration(durationMs)}</span>
+                  <span>{formatDuration(durationMs)}</span>
                 </div>
               </div>
 
-              {/* Main Transport Controls (>= 48px touch targets) */}
+              {/* Main Transport Controls */}
               <div className="sn-np-sheet__transport">
                 <button
                   type="button"
@@ -348,9 +501,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     toggleShuffle();
                   }}
-                  style={{ minWidth: 48, minHeight: 48, color: shuffle ? 'var(--accent-coral)' : '#FFFFFF' }}
+                  style={{ color: shuffle ? '#FA2D48' : 'rgba(255,255,255,0.8)', minWidth: 48, minHeight: 48 }}
                 >
-                  <Shuffle size={23} />
+                  <Shuffle size={22} />
                 </button>
 
                 <button
@@ -361,14 +514,14 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     previousTrack();
                   }}
-                  style={{ minWidth: 52, minHeight: 52, color: '#FFFFFF' }}
+                  style={{ color: '#FFFFFF', minWidth: 52, minHeight: 52 }}
                 >
                   <SkipBack size={30} fill="currentColor" strokeWidth={0} />
                 </button>
 
                 <motion.button
                   type="button"
-                  whileTap={motionSafe ? { scale: 0.9 } : undefined}
+                  whileTap={motionSafe ? { scale: 0.92 } : undefined}
                   transition={SONORA_SPRING}
                   className="sn-np-play-circle"
                   aria-label={isPlaying ? 'Pause' : 'Play'}
@@ -377,7 +530,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     togglePlayPause();
                   }}
                 >
-                  <AnimatedPlayIcon isPlaying={isPlaying} size={30} />
+                  <AnimatedPlayIcon isPlaying={isPlaying} size={28} />
                 </motion.button>
 
                 <button
@@ -388,7 +541,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     nextTrack();
                   }}
-                  style={{ minWidth: 52, minHeight: 52, color: '#FFFFFF' }}
+                  style={{ color: '#FFFFFF', minWidth: 52, minHeight: 52 }}
                 >
                   <SkipForward size={30} fill="currentColor" strokeWidth={0} />
                 </button>
@@ -401,19 +554,24 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     androidBridge.haptic();
                     cycleRepeat();
                   }}
-                  style={{ minWidth: 48, minHeight: 48, color: repeatMode !== 'off' ? 'var(--accent-coral)' : '#FFFFFF' }}
+                  style={{ color: repeatMode !== 'off' ? '#FA2D48' : 'rgba(255,255,255,0.8)', minWidth: 48, minHeight: 48 }}
                 >
-                  {repeatMode === 'one' ? <Repeat1 size={23} /> : <Repeat size={23} />}
+                  {repeatMode === 'one' ? <Repeat1 size={22} /> : <Repeat size={22} />}
                 </button>
               </div>
 
-              {/* Bottom Utility Bar: Speed, Sleep Timer, Equalizer, Lyrics, Queue (>= 48px touch targets) */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 }}>
+              {/* Secondary Utility Row: Speed | Sleep | Studio EQ Sheet | Lyrics | Queue */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
                 <button
                   type="button"
                   className="sn-chip"
-                  style={{ minHeight: 48, padding: '0 16px', fontSize: 13.5, background: 'rgba(255,255,255,0.12)', color: '#FFFFFF' }}
                   onClick={cycleSpeed}
+                  style={{
+                    minHeight: 40,
+                    backgroundColor: 'rgba(255,255,255,0.12)',
+                    color: '#FFFFFF',
+                    borderColor: 'rgba(255,255,255,0.14)',
+                  }}
                 >
                   {playbackSpeed}x
                 </button>
@@ -424,198 +582,220 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     className="sn-transport-icon"
                     aria-label="Sleep timer"
                     onClick={() => {
-                      const nextMins = sleepTimerEndAt ? null : 30;
-                      setSleepTimerMinutes(nextMins);
+                      const nextMin = sleepTimerEndAt ? null : 30;
+                      setSleepTimerMinutes(nextMin);
                       pushToast({
                         tone: 'info',
-                        title: nextMins ? 'Sleep timer set for 30 minutes' : 'Sleep timer turned off',
+                        title: nextMin ? 'Sleep timer set for 30 min' : 'Sleep timer cleared',
                       });
                     }}
-                    style={{ minWidth: 48, minHeight: 48, color: sleepTimerEndAt ? 'var(--accent-coral)' : 'rgba(255,255,255,0.88)' }}
-                  >
-                    <Moon size={22} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className="sn-transport-icon"
-                    aria-label="Open Equalizer"
-                    onClick={() => {
-                      onClose();
-                      navigate('equalizer');
+                    style={{
+                      color: sleepTimerEndAt ? '#FA2D48' : 'rgba(255,255,255,0.84)',
+                      minWidth: 48,
+                      minHeight: 48,
                     }}
-                    style={{ minWidth: 48, minHeight: 48, color: 'rgba(255,255,255,0.88)' }}
                   >
-                    <Sliders size={22} />
+                    <Moon size={20} />
                   </button>
 
                   <button
                     type="button"
                     className="sn-transport-icon"
-                    aria-label="Full-screen Lyrics"
-                    onClick={() => setSubView('lyrics')}
-                    style={{ minWidth: 48, minHeight: 48, color: 'rgba(255,255,255,0.88)' }}
+                    aria-label="Toggle Studio EQ & Sound Sheet"
+                    onClick={() => {
+                      androidBridge.haptic();
+                      setSoundSheetOpen((v) => !v);
+                    }}
+                    style={{
+                      color: soundSheetOpen || eqEnabled ? '#FA2D48' : 'rgba(255,255,255,0.84)',
+                      minWidth: 48,
+                      minHeight: 48,
+                    }}
                   >
-                    <MicVocal size={22} />
+                    <Sliders size={20} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sn-transport-icon"
+                    aria-label="Open Lyrics"
+                    onClick={() => setStageMode('lyrics')}
+                    style={{ color: 'rgba(255,255,255,0.84)', minWidth: 48, minHeight: 48 }}
+                  >
+                    <MicVocal size={20} />
                   </button>
 
                   <button
                     type="button"
                     className="sn-transport-icon"
                     aria-label="Open Queue"
-                    onClick={() => setSubView('queue')}
-                    style={{ minWidth: 48, minHeight: 48, color: 'rgba(255,255,255,0.88)' }}
+                    onClick={() => setQueueOpen(true)}
+                    style={{ color: 'rgba(255,255,255,0.84)', minWidth: 48, minHeight: 48 }}
                   >
-                    <ListOrdered size={23} />
+                    <ListOrdered size={20} />
                   </button>
                 </div>
               </div>
 
-              {/* Auto-Loaded Synchronized Lyrics Preview Card */}
-              {!isLiveStream && (
-                <div className="sn-np-lyrics-card">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 15.5, fontWeight: 700 }}>Lyrics</span>
-                    <button
-                      type="button"
-                      className="sn-chip"
-                      style={{ minHeight: 48, padding: '0 16px', fontSize: 13, background: 'rgba(255,255,255,0.14)', color: '#FFFFFF' }}
-                      onClick={() => setSubView('lyrics')}
-                    >
-                      {syncedLines.length > 0 || lyricsRecord?.plainLyrics ? 'Expand' : 'Paste / .lrc'}
-                    </button>
-                  </div>
-                  {lyricsStatus === 'loading' && !lyricsRecord ? (
-                    <span style={{ fontSize: 14.5, color: 'rgba(247,248,255,0.75)' }}>
-                      Searching LRCLIB automatically…
-                    </span>
-                  ) : syncedLines.length > 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {syncedLines
-                        .slice(Math.max(0, activeLineIdx - 1), Math.max(3, activeLineIdx + 3))
-                        .map((line, idx) => {
-                          const realIdx = Math.max(0, activeLineIdx - 1) + idx;
-                          const active = realIdx === activeLineIdx;
-                          return (
-                            <button
-                              key={`${line.timeMs}-${realIdx}`}
-                              type="button"
-                              onClick={() => seek(line.timeMs)}
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                textAlign: 'left',
-                                minHeight: 40,
-                                padding: '4px 0',
-                                fontSize: active ? 19 : 15.5,
-                                fontWeight: 700,
-                                color: active ? '#FFFFFF' : 'rgba(247,248,255,0.52)',
-                              }}
-                            >
-                              {line.text || '♪'}
-                            </button>
-                          );
-                        })}
+              {/* 1-Tap Studio EQ & Sound Sheet */}
+              <AnimatePresence>
+                {soundSheetOpen && (
+                  <motion.section
+                    className="sn-sound-sheet"
+                    aria-label="Studio EQ and Sound Controls"
+                    initial={motionSafe ? { opacity: 0, y: 12 } : undefined}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={motionSafe ? { opacity: 0, y: 10 } : undefined}
+                    transition={SONORA_SPRING}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <Sliders size={16} style={{ color: '#FA2D48' }} />
+                        <span style={{ fontSize: 14, fontWeight: 700, color: '#FFFFFF' }}>Studio Sound &amp; EQ</span>
+                      </div>
+                      <Badge tone="accent">{codecSpec}</Badge>
                     </div>
-                  ) : lyricsRecord?.plainLyrics ? (
-                    <p style={{ fontSize: 15, color: 'rgba(247,248,255,0.85)', maxHeight: 88, overflow: 'hidden' }}>
-                      {lyricsRecord.plainLyrics}
-                    </p>
-                  ) : (
-                    <span style={{ fontSize: 14.5, color: 'rgba(247,248,255,0.75)' }}>
-                      No lyrics found — tap Paste / .lrc to add lyrics
-                    </span>
-                  )}
-                </div>
-              )}
-            </>
-          )}
 
-          {/* Full-Screen Synced Lyrics Sub-View */}
-          {subView === 'lyrics' && (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12, minHeight: 0 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 19, fontWeight: 800 }}>Lyrics</span>
-                <Button variant="secondary" size="sm" onClick={() => setSubView('player')}>
-                  Back to Player
-                </Button>
-              </div>
+                    {/* Preset Strip */}
+                    <div className="sn-chip-rail" role="group" aria-label="EQ Presets">
+                      {QUICK_EQ_PRESETS.map((preset) => {
+                        const active = eqEnabled && eqPresetName === preset.name;
+                        return (
+                          <button
+                            key={preset.name}
+                            type="button"
+                            className={`sn-chip ${active ? 'sn-chip--active' : ''}`.trim()}
+                            onClick={() => {
+                              androidBridge.haptic();
+                              setEqState({
+                                eqEnabled: preset.name !== 'Flat',
+                                eqPresetName: preset.name,
+                                eqBandsDb: [...preset.bands],
+                                bassBoostDb: preset.bass,
+                                trebleBoostDb: preset.treble,
+                              });
+                            }}
+                          >
+                            {preset.name}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-              <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 24 }}>
-                <LyricsView compact />
-              </div>
-            </div>
-          )}
+                    {/* Bass Boost + Spatial/Warmth Controls */}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                      <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.75)', fontFamily: 'var(--font-mono)' }}>
+                          BASS BOOST: {bassBoostDb > 0 ? `+${bassBoostDb} dB` : `${bassBoostDb} dB`}
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={12}
+                          step={1}
+                          value={bassBoostDb}
+                          onChange={(e) =>
+                            setEqState({ eqEnabled: true, eqPresetName: 'Custom', bassBoostDb: Number(e.target.value) })
+                          }
+                          style={{ width: '100%', accentColor: '#FA2D48' }}
+                        />
+                      </label>
 
-          {/* Queue Management Sub-View */}
-          {subView === 'queue' && (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 19, fontWeight: 800 }}>Queue ({upNext.length} upcoming)</span>
-                <Button variant="secondary" size="sm" onClick={() => setSubView('player')}>
-                  Done
-                </Button>
-              </div>
-
-              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {upNext.length === 0 ? (
-                  <p style={{ color: 'rgba(247,248,255,0.72)', fontSize: 15, paddingTop: 16 }}>
-                    No upcoming tracks in queue.
-                  </p>
-                ) : (
-                  upNext.map((t, offset) => {
-                    const realIndex = queueIndex >= 0 ? queueIndex + 1 + offset : offset;
-                    return (
-                      <div
-                        key={`${t.id}-${realIndex}`}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          minHeight: 62,
-                          padding: '6px 4px',
+                      <button
+                        type="button"
+                        className={`sn-chip ${warmthOn ? 'sn-chip--active' : ''}`.trim()}
+                        onClick={() => {
+                          androidBridge.haptic();
+                          setEqState({
+                            eqEnabled: true,
+                            eqPresetName: warmthOn ? 'Flat' : 'Studio Warmth',
+                            bassBoostDb: warmthOn ? 0 : 3,
+                            trebleBoostDb: warmthOn ? 0 : 2,
+                          });
                         }}
                       >
-                        <button
-                          type="button"
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 12,
-                            border: 'none',
-                            background: 'transparent',
-                            color: '#FFFFFF',
-                            textAlign: 'left',
-                          }}
-                          onClick={() => setQueue(queue, realIndex, true)}
-                        >
-                          <Artwork src={t.artworkPath} alt={t.title} size={46} sharp />
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {t.title}
-                            </div>
-                            <div style={{ fontSize: 13, color: 'rgba(247,248,255,0.72)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {t.artistName}
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          className="sn-transport-icon"
-                          aria-label={`Remove ${t.title} from queue`}
-                          onClick={() => removeFromQueue(realIndex)}
-                          style={{ minWidth: 48, minHeight: 48, color: 'rgba(247,248,255,0.76)' }}
-                        >
-                          <Trash2 size={18} />
-                        </button>
-                      </div>
-                    );
-                  })
+                        <Sparkles size={14} />
+                        <span>Warmth</span>
+                      </button>
+                    </div>
+
+                    {/* 10-Band Interactive Equalizer */}
+                    <div className="sn-sound-sheet__bands" aria-label="10-band studio equalizer">
+                      {EQ_FREQ_LABELS.map((freq, idx) => (
+                        <div key={freq} className="sn-sound-sheet__band">
+                          <input
+                            type="range"
+                            aria-label={`${freq} Hz band`}
+                            min={-12}
+                            max={12}
+                            step={1}
+                            value={eqBandsDb[idx] ?? 0}
+                            onChange={(e) => {
+                              const next = [...eqBandsDb];
+                              next[idx] = Number(e.target.value);
+                              setEqState({ eqEnabled: true, eqPresetName: 'Custom', eqBandsDb: next });
+                            }}
+                          />
+                          <span>{freq}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </motion.section>
+                )}
+              </AnimatePresence>
+
+              {/* Inline Synced Lyrics Preview Card */}
+              <div className="sn-np-lyrics-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: 14, fontWeight: 700, color: '#FFFFFF' }}>Lyrics</span>
+                  <Button variant="secondary" size="sm" onClick={() => setStageMode('lyrics')}>
+                    {syncedLines.length > 0 || lyricsRecord?.plainLyrics ? 'Full Screen' : 'Paste / .lrc'}
+                  </Button>
+                </div>
+
+                {lyricsStatus === 'loading' ? (
+                  <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.68)' }}>Loading synchronized lyrics…</p>
+                ) : syncedLines.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {syncedLines
+                      .slice(Math.max(0, activeLineIdx - 1), Math.max(0, activeLineIdx - 1) + 4)
+                      .map((line, i) => {
+                        const actual = Math.max(0, activeLineIdx - 1) + i;
+                        return (
+                          <p
+                            key={`${line.timeMs}-${i}`}
+                            onClick={() => seek(line.timeMs)}
+                            style={{
+                              fontSize: actual === activeLineIdx ? 17 : 14.5,
+                              fontWeight: actual === activeLineIdx ? 700 : 500,
+                              color: actual === activeLineIdx ? '#FFFFFF' : 'rgba(255,255,255,0.52)',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {line.text}
+                          </p>
+                        );
+                      })}
+                  </div>
+                ) : lyricsRecord?.plainLyrics ? (
+                  <p
+                    style={{
+                      fontSize: 14,
+                      color: 'rgba(255,255,255,0.82)',
+                      whiteSpace: 'pre-line',
+                      maxHeight: 100,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {lyricsRecord.plainLyrics}
+                  </p>
+                ) : (
+                  <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.62)' }}>
+                    No lyrics found — tap Paste / .lrc to add lyrics
+                  </p>
                 )}
               </div>
-            </div>
+            </>
           )}
         </motion.div>
       )}

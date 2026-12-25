@@ -1916,3 +1916,501 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* --- Apple Music "Listen Now" Top Picks & Import Card (Zero Gradients) ----- */
+
+.sn-apple-picks-rail {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-bottom: 4px;
+  scroll-snap-type: x proximity;
+}
+
+.sn-apple-picks-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.sn-apple-pick-card {
+  flex: 0 0 228px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  text-align: left;
+  padding: 0;
+  transition: border-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+
+.sn-apple-pick-card:hover {
+  border-color: var(--border-default);
+}
+
+.sn-apple-pick-card__media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background-color: var(--bg-surface-secondary);
+  overflow: hidden;
+}
+
+.sn-apple-pick-card__media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sn-apple-pick-card__fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+.sn-apple-pick-card__play {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background-color: rgba(13, 14, 17, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sn-apple-pick-card__caption {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sn-apple-pick-card__eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-apple-pick-card__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-apple-pick-card__sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-apple-import-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+}
+
+@media (max-width: 560px) {
+  .sn-apple-import-card .sn-btn {
+    width: 100%;
+  }
+}
+
+.sn-apple-import-card__icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background-color: var(--accent-soft);
+  color: var(--accent-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* --- Now Playing 4-Mode Pill Switcher & Signature Hi-Fi Decks -------------- */
+
+.sn-np-mode-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin: 6px auto 12px;
+  width: 100%;
+  max-width: 340px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sn-np-mode-pill {
+  min-height: 34px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.sn-np-mode-pill--active {
+  background-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+/* Vinyl Turntable */
+.sn-turntable {
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 1 / 1;
+  margin: 10px auto 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sn-turntable__plinth {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  background-color: rgba(13, 14, 17, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.sn-turntable__record {
+  width: 82%;
+  height: 82%;
+  border-radius: 999px;
+  background-color: #13151a;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 0 0 12px #0d0e11,
+    inset 0 0 0 13px rgba(255, 255, 255, 0.08),
+    inset 0 0 0 28px #151820,
+    inset 0 0 0 29px rgba(255, 255, 255, 0.08),
+    inset 0 0 0 46px #0d0e11,
+    inset 0 0 0 47px rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sn-turntable__label {
+  position: relative;
+  width: 38%;
+  height: 38%;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 4px solid #fa2d48;
+  background-color: #1e2129;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sn-turntable__label img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sn-turntable__spindle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background-color: #0d0e11;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+}
+
+.sn-turntable__arm-pivot {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background-color: #2c313f;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  transform-origin: center center;
+}
+
+.sn-turntable__arm-rod {
+  position: absolute;
+  top: 12px;
+  left: 10px;
+  width: 4px;
+  height: 136px;
+  border-radius: 4px;
+  background-color: #d1d5db;
+}
+
+.sn-turntable__arm-head {
+  position: absolute;
+  top: 138px;
+  left: 4px;
+  width: 16px;
+  height: 24px;
+  border-radius: 4px;
+  background-color: #fa2d48;
+}
+
+.sn-turntable__led {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.sn-turntable__led[data-playing='true'] {
+  background-color: #fa2d48;
+}
+
+/* Retro Hi-Fi Cassette Deck */
+.sn-cassette {
+  width: 100%;
+  max-width: 332px;
+  margin: 18px auto 22px;
+}
+
+.sn-cassette__shell {
+  border-radius: 18px;
+  padding: 16px;
+  background-color: rgba(18, 20, 26, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sn-cassette__screws {
+  display: flex;
+  justify-content: space-between;
+}
+
+.sn-cassette__screws span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.24);
+}
+
+.sn-cassette__label {
+  border-radius: 10px;
+  padding: 12px 14px;
+  background-color: #f5f4f0;
+  color: #14151a;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 5px solid #fa2d48;
+}
+
+.sn-cassette__label-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #555866;
+}
+
+.sn-cassette__side {
+  color: #fa2d48;
+}
+
+.sn-cassette__title {
+  font-size: 15px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-cassette__artist {
+  font-size: 12.5px;
+  color: #555866;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-cassette__window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background-color: #090a0d;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sn-cassette__reel {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  border: 3px dashed rgba(255, 255, 255, 0.72);
+  background-color: #1b1e27;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sn-cassette__reel--spin {
+  animation: sonora-vinyl-spin 4.5s linear infinite;
+}
+
+.sn-cassette__hub {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: #fa2d48;
+  border: 3px solid #0d0e11;
+}
+
+.sn-cassette__tape-bridge {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.sn-cassette__tape-meter {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.sn-cassette__tape-fill {
+  height: 100%;
+  background-color: #fa2d48;
+  transition: width 220ms linear;
+}
+
+.sn-cassette__tape-text {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.sn-cassette__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 0;
+}
+
+.sn-cassette__pin {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.26);
+}
+
+.sn-cassette__brand {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+/* --- 1-Tap Studio EQ & Sound Sheet inside Now Playing ---------------------- */
+
+.sn-sound-sheet {
+  margin-top: 10px;
+  padding: 16px;
+  border-radius: 16px;
+  background-color: rgba(13, 14, 17, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sn-sound-sheet__bands {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+  align-items: end;
+  padding: 8px 0 4px;
+}
+
+.sn-sound-sheet__band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.sn-sound-sheet__band input[type='range'] {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 22px;
+  height: 88px;
+  accent-color: #fa2d48;
+  cursor: pointer;
+}
+
+.sn-sound-sheet__band span {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: rgba(255, 255, 255, 0.6);
+}

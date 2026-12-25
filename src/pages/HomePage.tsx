@@ -1,30 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  Clock,
   Disc3,
-  FolderOpen,
+  FolderPlus,
   Heart,
-  ListMusic,
-  Mic2,
+  Play,
   RefreshCw,
-  TrendingUp,
 } from 'lucide-react';
 import {
-  Artwork,
   MediaCard,
   ShelfSection,
 } from '@/components/media/MediaPrimitives';
-import { TrackList } from '@/components/media/TrackList';
-import { Button, EmptyState, Skeleton } from '@/components/ui';
-import {
-  chartSongToDomain,
-  fetchFullLengthChart,
-  fetchTop100Songs,
-  fetchTopAlbums,
-  type ChartAlbum,
-  type ChartSong,
-} from '@/services/chartsService';
+import { Button, Skeleton } from '@/components/ui';
+import { androidBridge } from '@/services/androidBridge';
+import { fetchGlobalTrending, onlineTrackToDomain } from '@/services/globalMusic';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -33,301 +22,213 @@ import { resolveArtworkSrc } from '@/utils/artwork';
 import { formatDuration, getTimeGreeting } from '@/utils/format';
 import { SONORA_SPRING_SNAPPY, STAGGER_CONTAINER, STAGGER_ITEM, useMotionSafe } from '@/utils/motion';
 
-type HomeFilter = 'all' | 'music' | 'podcasts';
-
 export const HomePage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, currentTrack, status } = usePlayerStore();
+  const { setQueue } = usePlayerStore();
   const {
     tracks,
     albums,
     artists,
     playlists,
-    podcasts,
     recentlyPlayed,
     recommendations,
     refreshRecommendations,
   } = useLibraryStore();
 
-  const [homeFilter, setHomeFilter] = useState<HomeFilter>('all');
-  const [top100, setTop100] = useState<ChartSong[]>([]);
-  const [topAlbums, setTopAlbums] = useState<ChartAlbum[]>([]);
   const [fullTrending, setFullTrending] = useState<Track[]>([]);
-  const [loadingCharts, setLoadingCharts] = useState(true);
+  const [loadingTrending, setLoadingTrending] = useState(true);
   const motionSafe = useMotionSafe();
   const greeting = getTimeGreeting();
 
   useEffect(() => {
     let active = true;
-    setLoadingCharts(true);
-    void Promise.all([
-      fetchTop100Songs('us', 20),
-      fetchTopAlbums('us', 12),
-      fetchFullLengthChart('', 10),
-    ])
-      .then(([songs, chartAlbums, full]) => {
-        if (!active) return;
-        setTop100(songs);
-        setTopAlbums(chartAlbums);
-        setFullTrending(full);
+    setLoadingTrending(true);
+    void fetchGlobalTrending('', 18)
+      .then((items) => {
+        if (active) setFullTrending(items.map(onlineTrackToDomain));
       })
       .finally(() => {
-        if (active) setLoadingCharts(false);
+        if (active) setLoadingTrending(false);
       });
     return () => {
       active = false;
     };
   }, []);
 
-  const showMusic = homeFilter === 'all' || homeFilter === 'music';
-  const showPodcasts = homeFilter === 'all' || homeFilter === 'podcasts';
+  // Apple Music "Top Picks" — big horizontal editorial cards combining local albums + full-length trending
+  const topPicks = useMemo(() => {
+    const picks: {
+      key: string;
+      eyebrow: string;
+      title: string;
+      subtitle: string;
+      artworkSrc?: string | null;
+      onPlay: () => void;
+    }[] = [];
+
+    for (const al of albums.slice(0, 3)) {
+      const albumTracks = tracks.filter((t) => t.albumId === al.id || t.albumTitle === al.title);
+      picks.push({
+        key: `pick-al-${al.id}`,
+        eyebrow: 'FROM YOUR LIBRARY',
+        title: al.title,
+        subtitle: al.artistName,
+        artworkSrc: al.artworkPath,
+        onPlay: () => {
+          if (albumTracks.length > 0) setQueue(albumTracks.map(toDomainTrack), 0, true);
+          else navigate('album-detail', { entityId: al.id });
+        },
+      });
+    }
+
+    for (let i = 0; i < Math.min(6, fullTrending.length); i++) {
+      const item = fullTrending[i]!;
+      picks.push({
+        key: `pick-tr-${item.id}`,
+        eyebrow: item.genre ? item.genre.toUpperCase() : 'FULL LENGTH · 320 KBPS',
+        title: item.title,
+        subtitle: item.artistName,
+        artworkSrc: item.artworkPath,
+        onPlay: () => setQueue(fullTrending, i, true),
+      });
+    }
+
+    return picks;
+  }, [albums, tracks, fullTrending, setQueue, navigate]);
 
   const madeForYouMixes = useMemo(() => {
     if (!recommendations) return [];
     return [...recommendations.dailyMixes, ...recommendations.moodMixes];
   }, [recommendations]);
 
-  const quickGrid = useMemo(() => {
-    const items: {
-      key: string;
-      title: string;
-      artworkSrc?: string | null;
-      icon: React.ReactNode;
-      accent?: boolean;
-      onClick: () => void;
-    }[] = [
-      {
-        key: 'liked',
-        title: 'Liked Songs',
-        icon: <Heart size={18} fill="currentColor" />,
-        accent: true,
-        onClick: () => navigate('liked-songs'),
-      },
-      {
-        key: 'top100',
-        title: 'Top 100 Global',
-        artworkSrc: top100[0]?.artworkThumb ?? null,
-        icon: <TrendingUp size={18} />,
-        onClick: () => navigate('discover'),
-      },
-      {
-        key: 'recent',
-        title: 'Recently Played',
-        artworkSrc: recentlyPlayed[0]?.artworkPath ?? null,
-        icon: <Clock size={18} />,
-        onClick: () => navigate('recently-played'),
-      },
-      {
-        key: 'local',
-        title: 'Local Files',
-        icon: <FolderOpen size={18} />,
-        onClick: () => navigate('local-files'),
-      },
-    ];
-
-    for (const pl of playlists.slice(0, 2)) {
-      items.push({
-        key: `pl-${pl.id}`,
-        title: pl.name,
-        artworkSrc: pl.artworkPath,
-        icon: <ListMusic size={18} />,
-        onClick: () => navigate('playlist-detail', { entityId: pl.id }),
-      });
+  const handleImportAudio = () => {
+    androidBridge.haptic();
+    if (androidBridge.isAndroid()) {
+      androidBridge.pickSafAudioFiles();
+    } else {
+      navigate('local-files');
     }
-
-    if (items.length < 6) {
-      items.push({
-        key: 'top-albums',
-        title: 'Top Albums',
-        artworkSrc: topAlbums[0]?.artworkThumb ?? null,
-        icon: <Disc3 size={18} />,
-        onClick: () => navigate('discover'),
-      });
-    }
-    if (items.length < 6) {
-      items.push({
-        key: 'podcasts',
-        title: 'Podcasts',
-        icon: <Mic2 size={18} />,
-        onClick: () => navigate('podcasts'),
-      });
-    }
-
-    return items.slice(0, 6);
-  }, [top100, topAlbums, recentlyPlayed, playlists, navigate]);
+  };
 
   return (
     <div className="sn-page-container">
-      {/* Greeting & Filter Bar */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <h1 style={{ fontSize: 'clamp(25px, 2.8vw, 31px)', fontWeight: 700, letterSpacing: '-0.025em' }}>
+      {/* Apple Music "Listen Now" Greeting Header */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div>
+          <h1 style={{ fontSize: 'clamp(28px, 3.2vw, 34px)', fontWeight: 700, letterSpacing: '-0.03em' }}>
             {greeting}
           </h1>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 6 }} role="group" aria-label="Home content filter">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'music', label: 'Music' },
-                  { id: 'podcasts', label: 'Podcasts' },
-                ] as { id: HomeFilter; label: string }[]
-              ).map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  className={`sn-chip ${homeFilter === chip.id ? 'sn-chip--active' : ''}`.trim()}
-                  onClick={() => setHomeFilter(chip.id)}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-
-            {tracks.length > 0 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={<RefreshCw size={14} />}
-                onClick={() => void refreshRecommendations()}
-              >
-                Refresh
-              </Button>
-            )}
-          </div>
         </div>
-
-        {/* Compact 2-Column Flagship Quick-Access Grid */}
-        <section className="sn-home-quick-grid" aria-label="Quick navigation shortcuts">
-          {quickGrid.map((item) => {
-            const artUrl = resolveArtworkSrc(item.artworkSrc, 'thumb');
-            return (
-              <motion.button
-                key={item.key}
-                type="button"
-                whileTap={motionSafe ? { scale: 0.97 } : undefined}
-                transition={SONORA_SPRING_SNAPPY}
-                className="sn-home-quick-tile"
-                onClick={item.onClick}
-              >
-                <span
-                  className="sn-home-quick-tile__art"
-                  style={
-                    item.accent
-                      ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
-                      : undefined
-                  }
-                >
-                  {artUrl ? <img src={artUrl} alt={item.title} decoding="async" /> : item.icon}
-                </span>
-                <span className="sn-home-quick-tile__label">{item.title}</span>
-              </motion.button>
-            );
-          })}
-        </section>
+        {tracks.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<RefreshCw size={14} />}
+            onClick={() => void refreshRecommendations()}
+          >
+            Refresh
+          </Button>
+        )}
       </div>
 
-      {/* Real Top 100 Global Chart Preview */}
-      {showMusic && (loadingCharts || top100.length > 0) && (
-        <ShelfSection
-          title="Top 100 Global"
-          actionLabel="See all 100"
-          onAction={() => navigate('discover')}
-        >
-          {loadingCharts && top100.length === 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Loading Top 100">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <Skeleton width={24} height={16} />
-                  <Skeleton width={46} height={46} />
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <Skeleton width="55%" height={14} />
-                    <Skeleton width="35%" height={12} />
-                  </div>
+      {/* Apple Music Signature Big Horizontal "Top Picks" Cards */}
+      {(loadingTrending || topPicks.length > 0) && (
+        <section className="sn-shelf">
+          <div className="sn-shelf__header">
+            <h2 className="sn-shelf__title">Top Picks for You</h2>
+          </div>
+
+          {loadingTrending && topPicks.length === 0 ? (
+            <div className="sn-apple-picks-rail">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="sn-apple-pick-card" style={{ pointerEvents: 'none' }}>
+                  <Skeleton height={270} />
                 </div>
               ))}
             </div>
           ) : (
             <motion.div
-              className="sn-chart-preview-grid"
+              className="sn-apple-picks-rail"
               variants={motionSafe ? STAGGER_CONTAINER : undefined}
               initial={motionSafe ? 'hidden' : undefined}
               animate={motionSafe ? 'show' : undefined}
             >
-              {top100.slice(0, 8).map((song, idx) => {
-                const isActive = currentTrack?.id === song.id;
+              {topPicks.map((pick) => {
+                const artUrl = resolveArtworkSrc(pick.artworkSrc, 'card');
                 return (
                   <motion.button
-                    key={song.id}
+                    key={pick.key}
                     type="button"
                     variants={motionSafe ? STAGGER_ITEM : undefined}
-                    whileTap={motionSafe ? { scale: 0.98 } : undefined}
+                    whileTap={motionSafe ? { scale: 0.97 } : undefined}
                     transition={SONORA_SPRING_SNAPPY}
-                    className={`sn-chart-row ${isActive ? 'sn-chart-row--active' : ''}`.trim()}
-                    onClick={() => setQueue(top100.map(chartSongToDomain), idx, true)}
+                    className="sn-apple-pick-card"
+                    onClick={pick.onPlay}
                   >
-                    <span className={`sn-chart-row__rank ${song.rank <= 3 ? 'sn-chart-row__rank--top' : ''}`.trim()}>
-                      {String(song.rank).padStart(2, '0')}
-                    </span>
-                    <Artwork src={song.artworkThumb} alt={song.title} size={46} sharp eager={idx < 8} />
-                    <div className="sn-chart-row__meta">
-                      <span className="sn-chart-row__title">{song.title}</span>
-                      <span className="sn-chart-row__sub">{song.artistName}</span>
-                    </div>
-                    {isActive && status === 'playing' && (
-                      <span className="sn-eq-bars" aria-hidden="true">
-                        <span />
-                        <span />
-                        <span />
+                    <div className="sn-apple-pick-card__media">
+                      {artUrl ? (
+                        <img src={artUrl} alt={pick.title} decoding="async" />
+                      ) : (
+                        <div className="sn-apple-pick-card__fallback">
+                          <Disc3 size={44} />
+                        </div>
+                      )}
+                      <span className="sn-apple-pick-card__play" aria-hidden="true">
+                        <Play size={16} fill="currentColor" strokeWidth={0} style={{ marginLeft: 2 }} />
                       </span>
-                    )}
+                    </div>
+                    <div className="sn-apple-pick-card__caption">
+                      <span className="sn-apple-pick-card__eyebrow">{pick.eyebrow}</span>
+                      <span className="sn-apple-pick-card__title">{pick.title}</span>
+                      <span className="sn-apple-pick-card__sub">{pick.subtitle}</span>
+                    </div>
                   </motion.button>
                 );
               })}
             </motion.div>
           )}
-        </ShelfSection>
+        </section>
       )}
 
-      {/* Top Albums Chart */}
-      {showMusic && topAlbums.length > 0 && (
+      {/* Recently Played 2-Row Compact Art Grid */}
+      {recentlyPlayed.length > 0 && (
         <ShelfSection
-          title="Top Albums"
+          title="Recently Played"
           actionLabel="See all"
-          onAction={() => navigate('discover')}
+          onAction={() => navigate('recently-played')}
         >
-          <motion.div
-            className="sn-shelf__grid"
-            variants={motionSafe ? STAGGER_CONTAINER : undefined}
-            initial={motionSafe ? 'hidden' : undefined}
-            animate={motionSafe ? 'show' : undefined}
-          >
-            {topAlbums.slice(0, 8).map((al) => (
-              <motion.div key={al.id} variants={motionSafe ? STAGGER_ITEM : undefined}>
-                <MediaCard
-                  title={al.title}
-                  subtitle={`#${al.rank} · ${al.artistName}`}
-                  artworkSrc={al.artworkThumb}
-                  fallbackKind="album"
-                  onClick={() => navigate('search', { query: `${al.title} ${al.artistName}` })}
-                  onPlay={() => navigate('search', { query: `${al.title} ${al.artistName}` })}
-                />
-              </motion.div>
-            ))}
-          </motion.div>
+          <div className="sn-home-quick-grid">
+            {recentlyPlayed.slice(0, 6).map((t) => {
+              const artUrl = resolveArtworkSrc(t.artworkPath, 'thumb');
+              return (
+                <motion.button
+                  key={`rec-${t.id}`}
+                  type="button"
+                  whileTap={motionSafe ? { scale: 0.97 } : undefined}
+                  transition={SONORA_SPRING_SNAPPY}
+                  className="sn-home-quick-tile"
+                  onClick={() => setQueue([toDomainTrack(t)], 0, true)}
+                >
+                  <span className="sn-home-quick-tile__art">
+                    {artUrl ? <img src={artUrl} alt={t.title} decoding="async" /> : <Disc3 size={18} />}
+                  </span>
+                  <span className="sn-home-quick-tile__label">{t.title}</span>
+                </motion.button>
+              );
+            })}
+          </div>
         </ShelfSection>
       )}
 
-      {/* Full-Length Trending (Audius 320kbps) */}
-      {showMusic && fullTrending.length > 0 && (
+      {/* Full-Length Trending (Audius 320kbps — 100% Background Audio) */}
+      {fullTrending.length > 0 && (
         <ShelfSection
           title="Full-Length Trending"
-          actionLabel="See all"
-          onAction={() => navigate('discover')}
+          actionLabel="Search"
+          onAction={() => navigate('search')}
         >
           <div className="sn-shelf__grid">
-            {fullTrending.slice(0, 8).map((item, idx) => (
+            {fullTrending.slice(0, 10).map((item, idx) => (
               <MediaCard
                 key={item.id}
                 title={item.title}
@@ -342,9 +243,49 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Made For You & Mood Mixes */}
-      {showMusic && madeForYouMixes.length > 0 && (
-        <ShelfSection title="Made for you">
+      {/* Your Local Library (or 1-Tap Import Audio Files CTA when empty) */}
+      {tracks.length > 0 ? (
+        <ShelfSection
+          title="Your Local Library"
+          actionLabel="Import more"
+          onAction={handleImportAudio}
+        >
+          <div className="sn-shelf__grid">
+            {tracks.slice(0, 8).map((t, idx) => (
+              <MediaCard
+                key={t.id}
+                title={t.title}
+                subtitle={t.artistName}
+                artworkSrc={t.artworkPath}
+                fallbackKind="track"
+                onClick={() => setQueue(tracks.map(toDomainTrack), idx, true)}
+                onPlay={() => setQueue(tracks.map(toDomainTrack), idx, true)}
+              />
+            ))}
+          </div>
+        </ShelfSection>
+      ) : (
+        <section className="sn-apple-import-card" aria-label="Import your audio files">
+          <div className="sn-apple-import-card__icon">
+            <FolderPlus size={24} />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
+              Add Your Own Music
+            </div>
+            <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+              Pick MP3, FLAC, or M4A files from your device for lossless background playback.
+            </div>
+          </div>
+          <Button variant="primary" size="md" onClick={handleImportAudio}>
+            Import Files
+          </Button>
+        </section>
+      )}
+
+      {/* Quick Liked Songs Shortcut */}
+      {madeForYouMixes.length > 0 && (
+        <ShelfSection title="Made for You">
           <div className="sn-shelf__grid">
             {madeForYouMixes.map((mix) => (
               <MediaCard
@@ -361,36 +302,8 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Recently Played */}
-      {showMusic && recentlyPlayed.length > 0 && (
-        <ShelfSection
-          title="Recently played"
-          actionLabel="See all"
-          onAction={() => navigate('recently-played')}
-        >
-          <div className="sn-shelf__grid">
-            {recentlyPlayed.slice(0, 6).map((t) => (
-              <MediaCard
-                key={`rec-${t.id}`}
-                title={t.title}
-                subtitle={t.artistName}
-                artworkSrc={t.artworkPath}
-                fallbackKind="track"
-                onClick={() => navigate('album-detail', { entityId: t.albumId ?? t.albumTitle })}
-                onPlay={() => setQueue([toDomainTrack(t)], 0, true)}
-              />
-            ))}
-          </div>
-        </ShelfSection>
-      )}
-
-      {/* Albums */}
-      {showMusic && albums.length > 0 && (
-        <ShelfSection
-          title="Your Albums"
-          actionLabel="See all"
-          onAction={() => navigate('albums')}
-        >
+      {albums.length > 0 && (
+        <ShelfSection title="Your Albums" actionLabel="See all" onAction={() => navigate('albums')}>
           <div className="sn-shelf__grid">
             {albums.slice(0, 6).map((al) => {
               const albumTracks = tracks.filter((t) => t.albumId === al.id || t.albumTitle === al.title);
@@ -398,15 +311,11 @@ export const HomePage: React.FC = () => {
                 <MediaCard
                   key={al.id}
                   title={al.title}
-                  subtitle={`${al.releaseYear ? `${al.releaseYear} · ` : ''}${al.artistName}`}
+                  subtitle={al.artistName}
                   artworkSrc={al.artworkPath}
                   fallbackKind="album"
                   onClick={() => navigate('album-detail', { entityId: al.id })}
-                  onPlay={
-                    albumTracks.length > 0
-                      ? () => setQueue(albumTracks.map(toDomainTrack), 0, true)
-                      : undefined
-                  }
+                  onPlay={albumTracks.length > 0 ? () => setQueue(albumTracks.map(toDomainTrack), 0, true) : undefined}
                 />
               );
             })}
@@ -414,44 +323,26 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Artists */}
-      {showMusic && artists.length > 0 && (
-        <ShelfSection
-          title="Artists"
-          actionLabel="See all"
-          onAction={() => navigate('artists')}
-        >
+      {artists.length > 0 && (
+        <ShelfSection title="Artists" actionLabel="See all" onAction={() => navigate('artists')}>
           <div className="sn-shelf__grid">
-            {artists.slice(0, 6).map((ar) => {
-              const artistTracks = tracks.filter((t) => t.artistId === ar.id || t.artistName === ar.name);
-              return (
-                <MediaCard
-                  key={ar.id}
-                  title={ar.name}
-                  subtitle="Artist"
-                  artworkSrc={ar.artworkPath}
-                  circle
-                  fallbackKind="artist"
-                  onClick={() => navigate('artist-detail', { entityId: ar.id })}
-                  onPlay={
-                    artistTracks.length > 0
-                      ? () => setQueue(artistTracks.map(toDomainTrack), 0, true)
-                      : undefined
-                  }
-                />
-              );
-            })}
+            {artists.slice(0, 6).map((ar) => (
+              <MediaCard
+                key={ar.id}
+                title={ar.name}
+                subtitle="Artist"
+                artworkSrc={ar.artworkPath}
+                circle
+                fallbackKind="artist"
+                onClick={() => navigate('artist-detail', { entityId: ar.id })}
+              />
+            ))}
           </div>
         </ShelfSection>
       )}
 
-      {/* Playlists */}
-      {showMusic && playlists.length > 0 && (
-        <ShelfSection
-          title="Playlists"
-          actionLabel="See all"
-          onAction={() => navigate('playlists')}
-        >
+      {playlists.length > 0 && (
+        <ShelfSection title="Playlists" actionLabel="See all" onAction={() => navigate('playlists')}>
           <div className="sn-shelf__grid">
             {playlists.slice(0, 6).map((pl) => (
               <MediaCard
@@ -467,48 +358,15 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Frequently Played */}
-      {showMusic && recommendations && recommendations.frequentlyPlayed.length > 0 && (
-        <ShelfSection title="Frequently played">
-          <TrackList tracks={recommendations.frequentlyPlayed.slice(0, 6)} showHeader={false} />
-        </ShelfSection>
-      )}
-
-      {/* Podcasts */}
-      {showPodcasts && podcasts.length > 0 && (
-        <ShelfSection
-          title="Podcasts"
-          actionLabel="See all"
-          onAction={() => navigate('podcasts')}
-        >
-          <div className="sn-shelf__grid">
-            {podcasts.slice(0, 6).map((pod) => (
-              <MediaCard
-                key={pod.id}
-                title={pod.title}
-                subtitle={pod.author}
-                artworkSrc={pod.artworkUrl}
-                fallbackIcon={<Mic2 size={32} />}
-                onClick={() => navigate('podcasts')}
-              />
-            ))}
-          </div>
-        </ShelfSection>
-      )}
-
-      {/* Quiet Empty Prompt when completely offline with zero library */}
-      {!loadingCharts && tracks.length === 0 && podcasts.length === 0 && top100.length === 0 && fullTrending.length === 0 && (
-        <EmptyState
-          icon={<Disc3 size={30} />}
-          title="Your library is empty"
-          description="Connect to the internet for Top 100 charts, or scan your local music folders."
-          action={
-            <Button variant="primary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => navigate('local-files')}>
-              Add local files
-            </Button>
-          }
-        />
-      )}
+      {/* Subtle Liked Songs Quick Row */}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <Button variant="secondary" size="sm" leftIcon={<Heart size={14} />} onClick={() => navigate('liked-songs')}>
+          Liked Songs
+        </Button>
+        <Button variant="secondary" size="sm" leftIcon={<FolderPlus size={14} />} onClick={handleImportAudio}>
+          Import Audio Files
+        </Button>
+      </div>
     </div>
   );
 };

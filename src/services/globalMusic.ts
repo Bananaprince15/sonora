@@ -140,36 +140,6 @@ function parseJamendoClientPayload(raw: unknown): OnlineTrackIpc[] {
   return out;
 }
 
-function parseItunesClientPayload(raw: unknown): OnlineTrackIpc[] {
-  const list = ((raw as { results?: unknown[] })?.results ?? []) as Array<Record<string, unknown>>;
-  const out: OnlineTrackIpc[] = [];
-  for (const item of list) {
-    const previewUrl = typeof item.previewUrl === 'string' ? item.previewUrl : '';
-    if (!previewUrl.startsWith('https://')) continue;
-    const artRaw = typeof item.artworkUrl100 === 'string' ? item.artworkUrl100 : null;
-    const fullDurationMs = Math.max(30_000, Number(item.trackTimeMillis ?? 30_000));
-    out.push({
-      id: `catalog:${String(item.trackId ?? Math.random())}`,
-      providerId: 'itunes_preview',
-      providerName: '30s Preview Only',
-      title: typeof item.trackName === 'string' ? item.trackName.trim() : 'Untitled',
-      artistName: typeof item.artistName === 'string' ? item.artistName.trim() : 'Unknown Artist',
-      albumTitle: typeof item.collectionName === 'string' ? item.collectionName.trim() : 'Single',
-      durationMs: 30_000,
-      fullDurationMs,
-      artworkUrl: artRaw ? artRaw.replace('100x100bb', '600x600bb') : null,
-      streamUrl: previewUrl,
-      previewUrl,
-      youtubeVideoId: null,
-      youtubeCandidates: [],
-      genre: typeof item.primaryGenreName === 'string' ? item.primaryGenreName : null,
-      isPreview: true,
-      downloadable: false,
-    });
-  }
-  return out;
-}
-
 function isTestEnv(): boolean {
   const isMockedFetch = typeof fetch === 'function' && 'mock' in fetch;
   if (isMockedFetch) return false;
@@ -225,14 +195,6 @@ async function fetchAudiusTrendingDirect(genre: string, limit: number): Promise<
     }
   }
   return [];
-}
-
-async function fetchItunesSearchDirect(trimmed: string, limit: number): Promise<OnlineTrackIpc[]> {
-  const json = await fetchJsonWithTimeout(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(trimmed)}&media=music&entity=song&limit=${limit}`,
-    6000
-  );
-  return json ? parseItunesClientPayload(json) : [];
 }
 
 const NON_ORIGINAL_TAGS = [
@@ -491,23 +453,16 @@ export async function searchGlobalCatalog(
     return cached.items;
   }
 
-  let latestItunes: OnlineTrackIpc[] = [];
   let latestAudius: OnlineTrackIpc[] = [];
   let latestJamendo: OnlineTrackIpc[] = [];
 
   const emitProgress = () => {
     if (signal?.aborted) return;
-    const merged = mergeDedupTracks(latestItunes, [...latestAudius, ...latestJamendo], trimmed);
+    const merged = mergeDedupTracks(latestAudius, latestJamendo, trimmed).filter((t) => !t.isPreview);
     if (merged.length > 0) {
       onPreliminaryResults?.(merged);
     }
   };
-
-  const itunesPromise = fetchItunesSearchDirect(trimmed, limit).then((items) => {
-    latestItunes = items;
-    if (items.length > 0) emitProgress();
-    return items;
-  });
 
   const audiusPromise = fetchAudiusSearchDirect(trimmed, limit).then((items) => {
     latestAudius = items;
@@ -521,18 +476,18 @@ export async function searchGlobalCatalog(
     return items;
   });
 
-  const webPromise = Promise.all([itunesPromise, audiusPromise, jamendoPromise]).then(
-    ([itunes, audius, jamendo]) => mergeDedupTracks(itunes, [...audius, ...jamendo], trimmed)
+  const webPromise = Promise.all([audiusPromise, jamendoPromise]).then(([audius, jamendo]) =>
+    mergeDedupTracks(audius, jamendo, trimmed).filter((t) => !t.isPreview)
   );
 
   if (tauriClient.isDesktop()) {
     const rustPromise = tauriClient
       .globalSearchMusic({ query: trimmed, limit })
-      .then((res) => (res.ok ? res.data : []))
+      .then((res) => (res.ok ? res.data.filter((t) => !t.isPreview && !t.youtubeVideoId) : []))
       .catch(() => [] as OnlineTrackIpc[]);
 
     const [webItems, rustItems] = await Promise.all([webPromise, rustPromise]);
-    const finalMerged = mergeDedupTracks(webItems, rustItems, trimmed);
+    const finalMerged = mergeDedupTracks(webItems, rustItems, trimmed).filter((t) => !t.isPreview);
     if (finalMerged.length > 0 && !signal?.aborted) {
       searchCache.set(cacheKey, { ts: Date.now(), items: finalMerged });
     }

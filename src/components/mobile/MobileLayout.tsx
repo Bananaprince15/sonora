@@ -213,20 +213,22 @@ export const MobileLayout: React.FC = () => {
           </div>
 
           <div className="sn-mobile-header__actions">
-            {androidBridge.isAndroid() && (
-              <button
-                type="button"
-                className="sn-transport-icon"
-                aria-label="Scan phone music"
-                onClick={() => {
-                  androidBridge.haptic();
-                  androidBridge.scanDeviceMusic();
-                  pushToast({ tone: 'info', title: 'Scanning device music…' });
-                }}
-              >
-                <Smartphone size={21} />
-              </button>
-            )}
+            <button
+              type="button"
+              className="sn-transport-icon"
+              aria-label="Import audio files"
+              title="Import MP3, FLAC, or M4A files"
+              onClick={() => {
+                androidBridge.haptic();
+                if (androidBridge.isAndroid()) {
+                  androidBridge.pickSafAudioFiles();
+                } else {
+                  navigate('local-files');
+                }
+              }}
+            >
+              <Plus size={22} />
+            </button>
             <button
               type="button"
               className="sn-transport-icon"
@@ -343,14 +345,13 @@ export const MobileLayout: React.FC = () => {
             )}
           </AnimatePresence>
 
-          {/* Clean Flat 5-Tab Bottom Navigation with Spring Sliding Active Indicator */}
+          {/* Apple Music-Inspired 3-Tab Frosted Glass Bottom Navigation */}
           <nav className="sn-mobile-nav" aria-label="Mobile navigation">
             {(
               [
                 { id: 'home', label: 'Home', icon: <Home size={22} />, route: 'home' as AppRoute },
                 { id: 'search', label: 'Search', icon: <Search size={22} />, route: 'search' as AppRoute },
-                { id: 'library', label: 'Your Library', icon: <Library size={22} />, route: 'library' as AppRoute },
-                { id: 'discover', label: 'Discover', icon: <Compass size={22} />, route: 'discover' as AppRoute },
+                { id: 'library', label: 'Library', icon: <Library size={22} />, route: 'library' as AppRoute },
               ] as const
             ).map((tab) => {
               const active = current.route === tab.route && !createDrawerOpen;
@@ -380,28 +381,6 @@ export const MobileLayout: React.FC = () => {
                 </button>
               );
             })}
-
-            <button
-              type="button"
-              className={`sn-mobile-nav__btn ${createDrawerOpen ? 'sn-mobile-nav__btn--active' : ''}`.trim()}
-              onClick={() => {
-                androidBridge.haptic();
-                setCreateDrawerOpen(true);
-              }}
-            >
-              {createDrawerOpen && (
-                <motion.span
-                  layoutId={motionSafe ? 'sonora-mobile-nav-indicator' : undefined}
-                  transition={SONORA_SPRING}
-                  className="sn-mobile-nav__indicator"
-                  aria-hidden="true"
-                />
-              )}
-              <span className="sn-mobile-nav__content">
-                <Plus size={23} />
-                <span>Create</span>
-              </span>
-            </button>
           </nav>
         </div>
 
