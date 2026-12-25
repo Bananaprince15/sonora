@@ -237,15 +237,47 @@ export const MobileLayout: React.FC = () => {
 
         {/* Inline Mobile Search Bar when on Search tab */}
         {current.route === 'search' && (
-          <div style={{ padding: '10px 16px 6px', flexShrink: 0 }}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              (document.activeElement as HTMLElement | null)?.blur?.();
+            }}
+            style={{ padding: '10px 16px 8px', flexShrink: 0, position: 'relative' }}
+          >
             <Input
+              type="search"
+              enterKeyHint="search"
               aria-label="Global search"
               leadingIcon={<Search size={19} />}
-              placeholder="Search songs, artists, albums…"
+              placeholder="Search any song, artist, album…"
               value={current.query ?? ''}
               onChange={(e) => navigate('search', { query: e.target.value })}
             />
-          </div>
+            {(current.query ?? '').length > 0 && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => navigate('search', { query: '' })}
+                style={{
+                  position: 'absolute',
+                  right: 22,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: 34,
+                  height: 34,
+                  borderRadius: '999px',
+                  border: 'none',
+                  background: 'var(--bg-surface-hover)',
+                  color: 'var(--text-primary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                ×
+              </button>
+            )}
+          </form>
         )}
 
         {/* Main Scrollable Page Content with Pull-to-Refresh */}
@@ -344,7 +376,7 @@ export const MobileLayout: React.FC = () => {
             )}
           </AnimatePresence>
 
-          {/* Clean Flat 5-Tab Bottom Navigation (>= 48px touch targets) */}
+          {/* Clean Flat 5-Tab Bottom Navigation with Spring Sliding Active Indicator */}
           <nav className="sn-mobile-nav" aria-label="Mobile navigation">
             {(
               [
@@ -366,6 +398,14 @@ export const MobileLayout: React.FC = () => {
                     navigate(tab.route);
                   }}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId={motionSafe ? 'sonora-mobile-nav-indicator' : undefined}
+                      transition={SONORA_SPRING}
+                      className="sn-mobile-nav__indicator"
+                      aria-hidden="true"
+                    />
+                  )}
                   <span className="sn-mobile-nav__content">
                     {tab.icon}
                     <span>{tab.label}</span>
@@ -382,6 +422,14 @@ export const MobileLayout: React.FC = () => {
                 setCreateDrawerOpen(true);
               }}
             >
+              {createDrawerOpen && (
+                <motion.span
+                  layoutId={motionSafe ? 'sonora-mobile-nav-indicator' : undefined}
+                  transition={SONORA_SPRING}
+                  className="sn-mobile-nav__indicator"
+                  aria-hidden="true"
+                />
+              )}
               <span className="sn-mobile-nav__content">
                 <Plus size={23} />
                 <span>Create</span>

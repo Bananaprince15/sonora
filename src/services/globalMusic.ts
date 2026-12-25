@@ -171,7 +171,90 @@ function parseItunesClientPayload(raw: unknown): OnlineTrackIpc[] {
 }
 
 function isTestEnv(): boolean {
+  const isMockedFetch = typeof fetch === 'function' && 'mock' in fetch;
+  if (isMockedFetch) return false;
   return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 6500): Promise<unknown | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+async function fetchAudiusSearchDirect(trimmed: string, limit: number): Promise<OnlineTrackIpc[]> {
+  const hosts = ['https://api.audius.co', 'https://discoveryprovider.audius.co'];
+  for (const host of hosts) {
+    const json = await fetchJsonWithTimeout(
+      `${host}/v1/tracks/search?query=${encodeURIComponent(trimmed)}&app_name=SONORA&limit=${limit}`,
+      6000
+    );
+    if (json) {
+      const items = parseAudiusClientPayload(json);
+      if (items.length > 0) return items;
+    }
+  }
+  return [];
+}
+
+async function fetchAudiusTrendingDirect(genre: string, limit: number): Promise<OnlineTrackIpc[]> {
+  const params = new URLSearchParams({
+    app_name: 'SONORA',
+    limit: String(limit),
+  });
+  if (genre.trim() && genre.trim().toLowerCase() !== 'all') {
+    params.set('genre', genre.trim());
+  }
+  const hosts = ['https://api.audius.co', 'https://discoveryprovider.audius.co'];
+  for (const host of hosts) {
+    const json = await fetchJsonWithTimeout(
+      `${host}/v1/tracks/trending?${params.toString()}`,
+      6000
+    );
+    if (json) {
+      const items = parseAudiusClientPayload(json);
+      if (items.length > 0) return items;
+    }
+  }
+  return [];
+}
+
+async function fetchItunesSearchDirect(trimmed: string, limit: number): Promise<OnlineTrackIpc[]> {
+  const json = await fetchJsonWithTimeout(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(trimmed)}&media=music&entity=song&limit=${limit}`,
+    6000
+  );
+  return json ? parseItunesClientPayload(json) : [];
+}
+
+function mergeDedupTracks(primary: OnlineTrackIpc[], secondary: OnlineTrackIpc[]): OnlineTrackIpc[] {
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const merged: OnlineTrackIpc[] = [];
+
+  const pushIfNew = (item: OnlineTrackIpc) => {
+    const normKey = `${item.title.toLowerCase().trim()}::${item.artistName.toLowerCase().trim()}`;
+    if (seenIds.has(item.id) || (item.isPreview && seenKeys.has(normKey))) return;
+    seenIds.add(item.id);
+    seenKeys.add(normKey);
+    merged.push(item);
+  };
+
+  for (const item of primary) pushIfNew(item);
+  for (const item of secondary) pushIfNew(item);
+
+  // Full tracks first (YouTube Official, Audius, Jamendo), then clearly labeled 30s Previews
+  const full = merged.filter((t) => !t.isPreview);
+  const previews = merged.filter((t) => t.isPreview);
+  return [...full, ...previews];
 }
 
 export async function resolveYouTubeForSong(
@@ -192,7 +275,7 @@ export async function resolveYouTubeForSong(
     }
   }
 
-  // Browser fallback when an official YouTube Data API v3 key is configured
+  // Browser / WebView fallback when an official YouTube Data API v3 key is configured
   if (apiKey) {
     try {
       const q = `${title} ${artist} official audio`.trim();
@@ -205,11 +288,13 @@ export async function resolveYouTubeForSong(
         q,
         key: apiKey,
       });
-      const resp = await fetch(`https://www.googleapis.com/youtube/v3/search?${params.toString()}`);
-      if (resp.ok) {
-        const json = (await resp.json()) as {
-          items?: Array<{ id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string } }>;
-        };
+      const json = (await fetchJsonWithTimeout(
+        `https://www.googleapis.com/youtube/v3/search?${params.toString()}`,
+        6000
+      )) as {
+        items?: Array<{ id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string } }>;
+      } | null;
+      if (json) {
         const ids = (json.items ?? [])
           .map((i) => i.id?.videoId ?? '')
           .filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id));
@@ -239,24 +324,22 @@ export async function searchJamendoCatalog(query: string, limit = 16): Promise<O
 
   if (tauriClient.isDesktop()) {
     const res = await tauriClient.jamendoSearchTracks({ clientId, query, limit });
-    return res.ok ? res.data : [];
+    if (res.ok && res.data.length > 0) return res.data;
   }
 
-  try {
-    const params = new URLSearchParams({
-      client_id: clientId,
-      format: 'json',
-      limit: String(limit),
-      audioformat: 'mp32',
-      order: 'popularity_total',
-    });
-    if (query.trim()) params.set('namesearch', query.trim());
-    const resp = await fetch(`https://api.jamendo.com/v3.0/tracks/?${params.toString()}`);
-    if (!resp.ok) return [];
-    return parseJamendoClientPayload(await resp.json());
-  } catch {
-    return [];
-  }
+  const params = new URLSearchParams({
+    client_id: clientId,
+    format: 'json',
+    limit: String(limit),
+    audioformat: 'mp32',
+    order: 'popularity_total',
+  });
+  if (query.trim()) params.set('namesearch', query.trim());
+  const json = await fetchJsonWithTimeout(
+    `https://api.jamendo.com/v3.0/tracks/?${params.toString()}`,
+    6000
+  );
+  return json ? parseJamendoClientPayload(json) : [];
 }
 
 export async function fetchGlobalTrending(genre = '', limit = 18): Promise<OnlineTrackIpc[]> {
@@ -266,78 +349,77 @@ export async function fetchGlobalTrending(genre = '', limit = 18): Promise<Onlin
     return cached.items;
   }
 
+  if (isTestEnv()) return [];
+
+  // Try Rust backend first on Desktop/Android, with automatic WebView fetch fallback
+  // (WebView uses Android's native system VPN/DNS/TLS stack when Rust reqwest cannot reach external hosts)
   if (tauriClient.isDesktop()) {
     const res = await tauriClient.globalTrendingTracks({
       genre: genre.trim() || undefined,
       limit,
     });
-    if (res.ok) {
+    if (res.ok && res.data.length > 0) {
       trendingCache.set(cacheKey, { ts: Date.now(), items: res.data });
       return res.data;
     }
-    return [];
   }
 
-  if (isTestEnv()) return [];
-
-  try {
-    const params = new URLSearchParams({
-      app_name: 'SONORA',
-      limit: String(limit),
-    });
-    if (genre.trim() && genre.trim().toLowerCase() !== 'all') {
-      params.set('genre', genre.trim());
-    }
-    const resp = await fetch(`https://api.audius.co/v1/tracks/trending?${params.toString()}`);
-    if (!resp.ok) return [];
-    const items = parseAudiusClientPayload(await resp.json());
+  const items = await fetchAudiusTrendingDirect(genre, limit);
+  if (items.length > 0) {
     trendingCache.set(cacheKey, { ts: Date.now(), items });
-    return items;
-  } catch {
-    return [];
   }
+  return items;
 }
 
-export async function searchGlobalCatalog(query: string, limit = 16): Promise<OnlineTrackIpc[]> {
+/**
+ * Dual-path global music search designed for instant reliability on Android, Windows, Linux, and Web:
+ * 1) Runs fast direct CORS WebView fetches (Audius + iTunes) so results appear in ~400ms even over mobile VPNs.
+ * 2) Concurrently queries the Rust backend (`global_search_music`) to upgrade mainstream songs to full-length
+ *    Official YouTube IFrame playback when available, merging & deduplicating cleanly.
+ */
+export async function searchGlobalCatalog(
+  query: string,
+  limit = 16,
+  onPreliminaryResults?: (items: OnlineTrackIpc[]) => void
+): Promise<OnlineTrackIpc[]> {
   const trimmed = query.trim();
   if (!trimmed) {
     return fetchGlobalTrending('', limit);
   }
 
-  const jamendoPromise = searchJamendoCatalog(trimmed, Math.min(10, limit));
-
-  if (tauriClient.isDesktop()) {
-    const [res, jamendo] = await Promise.all([
-      tauriClient.globalSearchMusic({ query: trimmed, limit }),
-      jamendoPromise,
-    ]);
-    const main = res.ok ? res.data : [];
-    return [...jamendo, ...main];
-  }
-
   if (isTestEnv()) return [];
 
-  const [audius, jamendo, itunes] = await Promise.all([
-    fetch(
-      `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(trimmed)}&app_name=SONORA&limit=${limit}`
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => (j ? parseAudiusClientPayload(j) : []))
-      .catch(() => [] as OnlineTrackIpc[]),
+  const jamendoPromise = searchJamendoCatalog(trimmed, Math.min(10, limit));
+  const webPromise = Promise.all([
+    fetchAudiusSearchDirect(trimmed, limit),
+    fetchItunesSearchDirect(trimmed, limit),
     jamendoPromise,
-    fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(trimmed)}&media=music&entity=song&limit=${limit}`
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => (j ? parseItunesClientPayload(j) : []))
-      .catch(() => [] as OnlineTrackIpc[]),
-  ]);
+  ]).then(([audius, itunes, jamendo]) => {
+    const combined = mergeDedupTracks([...audius, ...jamendo], itunes);
+    if (combined.length > 0) {
+      onPreliminaryResults?.(combined);
+    }
+    return combined;
+  });
+
+  if (tauriClient.isDesktop()) {
+    const rustPromise = tauriClient
+      .globalSearchMusic({ query: trimmed, limit })
+      .then((res) => (res.ok ? res.data : []))
+      .catch(() => [] as OnlineTrackIpc[]);
+
+    const [webItems, rustItems] = await Promise.all([webPromise, rustPromise]);
+    // Prefer Rust-resolved YouTube Full tracks first, then merge any extra WebView hits
+    return mergeDedupTracks(rustItems, webItems);
+  }
+
+  const webItems = await webPromise;
 
   // If YouTube Data API v3 key is configured in browser mode, upgrade top 3 catalog hits immediately
-  if (getStoredYouTubeApiKey() && itunes.length > 0) {
-    const top = itunes.slice(0, 3);
+  if (getStoredYouTubeApiKey() && webItems.length > 0) {
+    const previewCandidates = webItems.filter((t) => t.isPreview).slice(0, 3);
     await Promise.all(
-      top.map(async (item) => {
+      previewCandidates.map(async (item) => {
         const yt = await resolveYouTubeForSong(item.title, item.artistName);
         if (yt) {
           item.providerId = 'youtube';
@@ -352,7 +434,5 @@ export async function searchGlobalCatalog(query: string, limit = 16): Promise<On
     );
   }
 
-  const upgraded = itunes.filter((t) => !t.isPreview);
-  const previews = itunes.filter((t) => t.isPreview);
-  return [...upgraded, ...audius, ...jamendo, ...previews];
+  return mergeDedupTracks(webItems, []);
 }

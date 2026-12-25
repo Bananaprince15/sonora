@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { App } from '@/App';
 import { AudioVisualizer } from '@/components/media/AudioVisualizer';
 import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { MobileLayout } from '@/components/mobile/MobileLayout';
+import { searchGlobalCatalog } from '@/services/globalMusic';
+import { tauriClient } from '@/services/tauriClient';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { Track } from '@/types/domain';
@@ -127,7 +129,69 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Now Playing' }));
   });
 
-  it('renders App with MotionConfig and Spotlight/Quick-Pill Home layout', () => {
+  it('cycles AudioVisualizer through Spectrum, Waveform, and Orbital graphics modes on click', () => {
+    usePlayerStore.setState({ currentTrack: fullAudiusTrack, status: 'playing', durationMs: 214000 });
+    render(<AudioVisualizer height={52} bars={24} />);
+    const viz = screen.getByRole('button', { name: /visualizer/i });
+    expect(viz).toHaveAttribute('data-graphic-style', 'spectrum');
+    fireEvent.click(viz);
+    expect(viz).toHaveAttribute('data-graphic-style', 'waveform');
+    fireEvent.click(viz);
+    expect(viz).toHaveAttribute('data-graphic-style', 'orbital');
+  });
+
+  it('returns global search songs via WebView fetch even if Rust backend fails on Android', async () => {
+    const isDesktopSpy = vi.spyOn(tauriClient, 'isDesktop').mockReturnValue(true);
+    const rustSearchSpy = vi.spyOn(tauriClient, 'globalSearchMusic').mockResolvedValue({
+      ok: false,
+      error: { code: 'PROVIDER_UNAVAILABLE', message: 'Rust TLS unreachable' },
+    });
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('audius')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                id: 'aud-99',
+                title: 'Blinding Lights (Remix)',
+                duration: 200,
+                is_streamable: true,
+                user: { name: 'Synthwave Artist' },
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          results: [
+            {
+              trackId: 12345,
+              trackName: 'Blinding Lights',
+              artistName: 'The Weeknd',
+              collectionName: 'After Hours',
+              trackTimeMillis: 200040,
+              previewUrl: 'https://audio-ssl.itunes.apple.com/sample.m4a',
+            },
+          ],
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const results = await searchGlobalCatalog('Blinding Lights', 10);
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(results.some((r) => r.providerId === 'audius')).toBe(true);
+    expect(results.some((r) => r.title === 'Blinding Lights')).toBe(true);
+
+    isDesktopSpy.mockRestore();
+    rustSearchSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders App with MotionConfig and Quick-Pill Home layout', () => {
     render(<App />);
     expect(screen.getByRole('region', { name: 'Quick navigation shortcuts' })).toBeInTheDocument();
   });

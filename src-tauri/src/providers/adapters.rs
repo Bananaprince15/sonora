@@ -1676,7 +1676,7 @@ pub async fn search_global_music(query: &str, limit: usize) -> SonoraResult<Vec<
 
     let per_source = limit.clamp(4, 24);
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(6))
         .build()
         .map_err(|e| SonoraError::Internal(e.to_string()))?;
 

@@ -176,76 +176,110 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
           {subView === 'player' && (
             <>
-              {/* Shared-Element Album Artwork with Horizontal Swipe-to-Skip */}
+              {/* Shared-Element Album Artwork + Kinetic Spinning Vinyl Disc + Swipe-to-Skip */}
               <div className="sn-np-sheet__art-stage">
+                <motion.div
+                  aria-hidden="true"
+                  className={`sn-vinyl-disc ${isPlaying && motionSafe ? 'sn-vinyl-disc--spinning' : ''}`.trim()}
+                  animate={
+                    motionSafe
+                      ? { x: isPlaying ? 34 : 0, opacity: isPlaying ? 0.92 : 0.35 }
+                      : { x: 0, opacity: 0 }
+                  }
+                  transition={SONORA_SPRING_SHEET}
+                >
+                  <div className="sn-vinyl-disc__label" />
+                </motion.div>
+
                 <motion.div
                   layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
                   className="sn-np-sheet__art-card"
-                  animate={motionSafe ? { scale: isPlaying ? 1 : 0.93 } : undefined}
+                  animate={motionSafe ? { scale: isPlaying ? 1 : 0.94 } : undefined}
                   transition={SONORA_SPRING_SHEET}
                   drag={motionSafe ? 'x' : false}
                   dragConstraints={{ left: 0, right: 0 }}
-                  dragElastic={0.32}
+                  dragElastic={0.36}
+                  whileDrag={motionSafe ? { scale: 0.97 } : undefined}
                   onDragEnd={(_, info) => {
-                    if (info.offset.x < -68 || info.velocity.x < -500) {
+                    if (info.offset.x < -64 || info.velocity.x < -480) {
                       androidBridge.haptic();
                       nextTrack();
-                    } else if (info.offset.x > 68 || info.velocity.x > 500) {
+                    } else if (info.offset.x > 64 || info.velocity.x > 480) {
                       androidBridge.haptic();
                       previousTrack();
                     }
                   }}
                 >
-                  <Artwork
-                    src={currentTrack.artworkPath}
-                    alt={currentTrack.albumTitle}
-                    style={{ width: '100%', height: '100%', borderRadius: 22 }}
-                  />
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={currentTrack.id}
+                      initial={motionSafe ? { opacity: 0, scale: 0.96 } : undefined}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={motionSafe ? { opacity: 0, scale: 1.03 } : undefined}
+                      transition={SONORA_SPRING}
+                      style={{ width: '100%', height: '100%' }}
+                    >
+                      <Artwork
+                        src={currentTrack.artworkPath}
+                        alt={currentTrack.albumTitle}
+                        style={{ width: '100%', height: '100%', borderRadius: 12 }}
+                      />
+                    </motion.div>
+                  </AnimatePresence>
                 </motion.div>
               </div>
 
               {/* Title, Artist, Badge & Animated Like Button */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {isPlaying && motionSafe && (
-                      <span className="sn-eq-bars" aria-hidden="true">
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                      </span>
-                    )}
-                    <h2
-                      style={{
-                        fontSize: 24,
-                        fontWeight: 800,
-                        color: '#FFFFFF',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {currentTrack.title}
-                    </h2>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 }}>
-                    <button
-                      type="button"
-                      className="sn-link-btn"
-                      style={{ fontSize: 16, color: 'rgba(247,248,255,0.8)' }}
-                      onClick={() => {
-                        onClose();
-                        navigate('artist-detail', {
-                          entityId: currentTrack.artistId ?? currentTrack.artistName,
-                        });
-                      }}
-                    >
-                      {currentTrack.artistName}
-                    </button>
-                    {sourceBadge.tone === 'warning' && <Badge tone="warning">{sourceBadge.label}</Badge>}
-                  </div>
-                </div>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={currentTrack.id}
+                    initial={motionSafe ? { opacity: 0, y: 8 } : undefined}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={motionSafe ? { opacity: 0, y: -6 } : undefined}
+                    transition={SONORA_SPRING}
+                    style={{ minWidth: 0, flex: 1 }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {isPlaying && motionSafe && (
+                        <span className="sn-eq-bars" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                      )}
+                      <h2
+                        style={{
+                          fontSize: 23,
+                          fontWeight: 700,
+                          color: '#FFFFFF',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {currentTrack.title}
+                      </h2>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 }}>
+                      <button
+                        type="button"
+                        className="sn-link-btn"
+                        style={{ fontSize: 15.5, color: 'var(--text-secondary)' }}
+                        onClick={() => {
+                          onClose();
+                          navigate('artist-detail', {
+                            entityId: currentTrack.artistId ?? currentTrack.artistName,
+                          });
+                        }}
+                      >
+                        {currentTrack.artistName}
+                      </button>
+                      {sourceBadge.tone === 'warning' && <Badge tone="warning">{sourceBadge.label}</Badge>}
+                    </div>
+                  </motion.div>
+                </AnimatePresence>
 
                 <AnimatedLikeButton
                   liked={currentTrack.liked}

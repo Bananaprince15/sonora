@@ -53,12 +53,22 @@ export const SearchPage: React.FC = () => {
       void runSearch(query);
       if (trimmedQuery) {
         setSearchingOnline(true);
-        void searchGlobalCatalog(trimmedQuery, 18).then((items) => {
-          if (!cancelled) {
-            setOnlineTracks(items);
-            setSearchingOnline(false);
+        void searchGlobalCatalog(trimmedQuery, 18, (preliminary) => {
+          if (!cancelled && preliminary.length > 0) {
+            setOnlineTracks(preliminary);
           }
-        });
+        })
+          .then((items) => {
+            if (!cancelled) {
+              setOnlineTracks(items);
+              setSearchingOnline(false);
+            }
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setSearchingOnline(false);
+            }
+          });
       } else {
         setOnlineTracks([]);
         setSearchingOnline(false);

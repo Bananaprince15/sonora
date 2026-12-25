@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Clock,
   Compass,
@@ -22,6 +23,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import type { OnlineTrackIpc } from '@/types/ipc';
 import { resolveArtworkSrc } from '@/utils/artwork';
 import { getTimeGreeting } from '@/utils/format';
+import { STAGGER_CONTAINER, STAGGER_ITEM, useMotionSafe } from '@/utils/motion';
 
 type HomeFilter = 'all' | 'music' | 'podcasts';
 
@@ -42,6 +44,7 @@ export const HomePage: React.FC = () => {
   const [homeFilter, setHomeFilter] = useState<HomeFilter>('all');
   const [globalTrending, setGlobalTrending] = useState<OnlineTrackIpc[]>([]);
   const [loadingTrending, setLoadingTrending] = useState(true);
+  const motionSafe = useMotionSafe();
   const greeting = getTimeGreeting();
 
   useEffect(() => {
@@ -211,19 +214,25 @@ export const HomePage: React.FC = () => {
               ))}
             </div>
           ) : (
-            <div className="sn-shelf__grid">
+            <motion.div
+              className="sn-shelf__grid"
+              variants={motionSafe ? STAGGER_CONTAINER : undefined}
+              initial={motionSafe ? 'hidden' : undefined}
+              animate={motionSafe ? 'show' : undefined}
+            >
               {globalTrending.slice(0, 8).map((item, idx) => (
-                <MediaCard
-                  key={item.id}
-                  title={item.title}
-                  subtitle={`${item.artistName}${item.genre ? ` · ${item.genre}` : ''}`}
-                  artworkSrc={item.artworkUrl}
-                  fallbackKind="track"
-                  onClick={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
-                  onPlay={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
-                />
+                <motion.div key={item.id} variants={motionSafe ? STAGGER_ITEM : undefined}>
+                  <MediaCard
+                    title={item.title}
+                    subtitle={`${item.artistName}${item.genre ? ` · ${item.genre}` : ''}`}
+                    artworkSrc={item.artworkUrl}
+                    fallbackKind="track"
+                    onClick={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
+                    onPlay={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
+                  />
+                </motion.div>
               ))}
-            </div>
+            </motion.div>
           )}
         </ShelfSection>
       )}
