@@ -168,9 +168,25 @@
 }
 
 .sn-nav-item--active {
+  position: relative;
   color: var(--text-primary);
   background-color: var(--bg-surface-elevated);
   font-weight: 600;
+}
+
+.sn-nav-item--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--accent-primary);
+}
+
+.sn-nav-item--active svg {
+  color: var(--accent-primary);
 }
 
 .sn-nav-item--collapsed {

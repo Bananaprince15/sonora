@@ -130,24 +130,24 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
           const x = i * (barW + gap);
           const y = baseY - barH;
 
-          ctx.fillStyle = isPlaying ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.24)';
+          ctx.fillStyle = isPlaying ? 'rgba(245, 244, 240, 0.88)' : 'rgba(245, 244, 240, 0.24)';
           ctx.fillRect(x, y, barW, barH);
 
-          // Precision peak-hold dot
+          // Precision vermilion peak-hold dot
           if (isPlaying) {
             const peakY = Math.max(2, baseY - peak * maxH - 3);
-            ctx.fillStyle = '#e85d56';
-            ctx.fillRect(x, peakY, barW, 2);
+            ctx.fillStyle = '#fa2d48';
+            ctx.fillRect(x, peakY, barW, 2.5);
           }
         }
       } else if (mode === 'waveform') {
         const midY = cssHeight / 2;
         const amp = (cssHeight - 10) * 0.45;
 
-        // Secondary echo curve
+        // Secondary vermilion harmonic curve
         ctx.beginPath();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = isPlaying ? 'rgba(250, 45, 72, 0.65)' : 'rgba(250, 45, 72, 0.24)';
+        ctx.lineWidth = 1.5;
         for (let i = 0; i < bars; i++) {
           const x = (i / (bars - 1)) * cssWidth;
           const v = (smoothed[i] ?? 0.1) * Math.sin(t * 2.1 + i * 0.45);
@@ -157,9 +157,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         }
         ctx.stroke();
 
-        // Primary crisp oscilloscope wave
+        // Primary crisp alabaster oscilloscope wave
         ctx.beginPath();
-        ctx.strokeStyle = isPlaying ? '#ffffff' : 'rgba(255, 255, 255, 0.32)';
+        ctx.strokeStyle = isPlaying ? '#f5f4f0' : 'rgba(245, 244, 240, 0.32)';
         ctx.lineWidth = 2;
         for (let i = 0; i < bars; i++) {
           const x = (i / (bars - 1)) * cssWidth;
@@ -170,7 +170,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         }
         ctx.stroke();
 
-        // Center axis ticks
+        // Center axis hairline
         ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
         ctx.fillRect(0, midY, cssWidth, 1);
       } else {
@@ -189,7 +189,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
         ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
+        ctx.strokeStyle = isPlaying ? 'rgba(250, 45, 72, 0.45)' : 'rgba(255, 255, 255, 0.22)';
         ctx.beginPath();
         ctx.arc(cx, cy, baseR * (0.55 + avg * 0.45), 0, Math.PI * 2);
         ctx.stroke();
@@ -201,7 +201,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
           const e = smoothed[i] ?? 0.1;
           const r0 = baseR * 0.52;
           const r1 = r0 + e * (baseR * 0.95);
-          ctx.strokeStyle = i % 6 === 0 && isPlaying ? '#e85d56' : 'rgba(255, 255, 255, 0.82)';
+          ctx.strokeStyle = i % 6 === 0 && isPlaying ? '#fa2d48' : 'rgba(245, 244, 240, 0.84)';
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);

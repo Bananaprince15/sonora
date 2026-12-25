@@ -62,7 +62,8 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
       expect(css.toLowerCase()).not.toContain('linear-gradient');
       expect(css.toLowerCase()).not.toContain('radial-gradient');
     }
-    expect(tokensCss).toContain('#0a0b0e');
+    expect(tokensCss).toContain('#0d0e11');
+    expect(tokensCss).toContain('#fa2d48');
   });
 
   it('enforces >= 48px touch targets in mobile stylesheet', () => {

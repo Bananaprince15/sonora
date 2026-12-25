@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Info, Link2, Maximize2, Minimize2, Tv } from 'lucide-react';
+import { ExternalLink, Info, Link2, Maximize2, Minimize2, Tv, Volume2 } from 'lucide-react';
 import { youtubePlayer } from '@/services/youtubePlayer';
 import { extractTrackYouTubeId, isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
@@ -18,6 +18,7 @@ export const YouTubeStage: React.FC = () => {
   const youtubeTheaterOpen = usePlayerStore((s) => s.youtubeTheaterOpen);
   const setYoutubeTheaterOpen = usePlayerStore((s) => s.setYoutubeTheaterOpen);
   const bindCustomYouTubeVideo = usePlayerStore((s) => s.bindCustomYouTubeVideo);
+  const fallbackCurrentTrackToPreview = usePlayerStore((s) => s.fallbackCurrentTrackToPreview);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -26,6 +27,9 @@ export const YouTubeStage: React.FC = () => {
 
   const active = isYouTubeTrack(currentTrack);
   const videoId = extractTrackYouTubeId(currentTrack);
+  const hasPreviewFallback = Boolean(
+    currentTrack?.previewFallbackUri && currentTrack.previewFallbackUri.startsWith('https://')
+  );
 
   useEffect(() => {
     youtubePlayer.attachHost(hostRef.current);
@@ -61,11 +65,27 @@ export const YouTubeStage: React.FC = () => {
     >
       <div className="sn-yt-stage__header">
         <div className="sn-yt-stage__badge">
-          <Tv size={15} />
-          <span>YouTube Official</span>
+          <span className="sn-live-dot" aria-hidden="true" />
+          <Tv size={14} />
+          <span>Full Track · YouTube</span>
         </div>
 
         <div className="sn-yt-stage__actions">
+          {hasPreviewFallback && (
+            <button
+              type="button"
+              className="sn-yt-stage__btn"
+              aria-label="Switch to 30s audio preview"
+              title="Close video & play 30s audio preview"
+              onClick={() => {
+                fallbackCurrentTrackToPreview();
+                pushToast({ tone: 'info', title: 'Switched to 30s audio preview' });
+              }}
+            >
+              <Volume2 size={15} />
+            </button>
+          )}
+
           <button
             type="button"
             className="sn-yt-stage__btn"

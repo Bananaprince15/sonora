@@ -1285,6 +1285,7 @@ pub async fn resolve_youtube_video_candidates(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         )
         .header("Accept-Language", "en-US,en;q=0.9")
+        .header("Cookie", "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg")
         .query(&[("search_query", trimmed), ("sp", "EgIQAQ==")])
         .send()
         .await

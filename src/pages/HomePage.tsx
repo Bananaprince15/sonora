@@ -8,7 +8,9 @@ import {
   Heart,
   ListMusic,
   Mic2,
+  Play,
   RefreshCw,
+  Search,
 } from 'lucide-react';
 import {
   MediaCard,
@@ -22,14 +24,14 @@ import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { OnlineTrackIpc } from '@/types/ipc';
 import { resolveArtworkSrc } from '@/utils/artwork';
-import { getTimeGreeting } from '@/utils/format';
+import { formatDuration, getTimeGreeting } from '@/utils/format';
 import { STAGGER_CONTAINER, STAGGER_ITEM, useMotionSafe } from '@/utils/motion';
 
 type HomeFilter = 'all' | 'music' | 'podcasts';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue } = usePlayerStore();
+  const { setQueue, currentTrack, status } = usePlayerStore();
   const {
     tracks,
     albums,
@@ -69,6 +71,51 @@ export const HomePage: React.FC = () => {
     if (!recommendations) return [];
     return [...recommendations.dailyMixes, ...recommendations.moodMixes];
   }, [recommendations]);
+
+  const featuredHero = useMemo(() => {
+    if (currentTrack) {
+      return {
+        eyebrow: status === 'playing' ? 'NOW SPINNING' : 'READY TO RESUME',
+        title: currentTrack.title,
+        subtitle: `${currentTrack.artistName} · ${currentTrack.albumTitle}${currentTrack.durationMs > 0 ? ` · ${formatDuration(currentTrack.durationMs)}` : ''}`,
+        artworkSrc: currentTrack.artworkPath,
+        ctaLabel: status === 'playing' ? 'Open Queue' : 'Play Now',
+        onPrimary: () => {
+          if (status === 'playing') navigate('queue');
+          else usePlayerStore.getState().togglePlayPause();
+        },
+        onSecondary: () => navigate('lyrics'),
+        secondaryLabel: 'Synced Lyrics',
+      };
+    }
+    const top = globalTrending[0];
+    if (top) {
+      return {
+        eyebrow: `FEATURED · FULL TRACK${top.genre ? ` · ${top.genre.toUpperCase()}` : ''}`,
+        title: top.title,
+        subtitle: `${top.artistName}${top.durationMs > 0 ? ` · ${formatDuration(top.durationMs)}` : ''}`,
+        artworkSrc: top.artworkUrl,
+        ctaLabel: 'Play Featured',
+        onPrimary: () => setQueue(globalTrending.map(onlineTrackToDomain), 0, true),
+        onSecondary: () => navigate('search'),
+        secondaryLabel: 'Search Any Song',
+      };
+    }
+    const localFirst = tracks[0];
+    if (localFirst) {
+      return {
+        eyebrow: 'FROM YOUR LIBRARY',
+        title: localFirst.title,
+        subtitle: `${localFirst.artistName} · ${localFirst.albumTitle}`,
+        artworkSrc: localFirst.artworkPath,
+        ctaLabel: 'Play Track',
+        onPrimary: () => setQueue(tracks.map(toDomainTrack), 0, true),
+        onSecondary: () => navigate('search'),
+        secondaryLabel: 'Search Global',
+      };
+    }
+    return null;
+  }, [currentTrack, status, globalTrending, tracks, navigate, setQueue]);
 
   const quickPills = useMemo(() => {
     const items: {
@@ -126,9 +173,11 @@ export const HomePage: React.FC = () => {
     return items;
   }, [globalTrending, playlists, navigate]);
 
+  const featuredArtUrl = featuredHero ? resolveArtworkSrc(featuredHero.artworkSrc) : null;
+
   return (
     <div className="sn-page-container">
-      {/* Simple, Clean Greeting & Filter Bar */}
+      {/* Greeting & Filter Bar */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <h1 style={{ fontSize: 'clamp(26px, 2.8vw, 32px)', fontWeight: 700, letterSpacing: '-0.025em' }}>
@@ -168,7 +217,67 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Clean Quick Navigation Row */}
+        {/* Editorial Featured / Now Spinning Hi-Fi Hero */}
+        {showMusic && featuredHero && (
+          <motion.section
+            className="sn-editorial-hero"
+            aria-label="Featured spotlight"
+            initial={motionSafe ? { opacity: 0, y: 10 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}
+          >
+            <div className="sn-editorial-hero__art-wrap">
+              <div className="sn-editorial-hero__vinyl" aria-hidden="true" />
+              <div className="sn-editorial-hero__cover">
+                {featuredArtUrl ? (
+                  <img src={featuredArtUrl} alt={featuredHero.title} />
+                ) : (
+                  <div
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--text-tertiary)',
+                    }}
+                  >
+                    <Disc3 size={42} />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="sn-editorial-hero__body">
+              <div className="sn-editorial-hero__eyebrow">
+                <span className="sn-live-dot" aria-hidden="true" />
+                <span>{featuredHero.eyebrow}</span>
+              </div>
+              <h2 className="sn-editorial-hero__title">{featuredHero.title}</h2>
+              <p className="sn-editorial-hero__sub">{featuredHero.subtitle}</p>
+              <div className="sn-editorial-hero__actions">
+                <Button
+                  variant="primary"
+                  size="md"
+                  leftIcon={<Play size={15} fill="currentColor" />}
+                  onClick={featuredHero.onPrimary}
+                >
+                  {featuredHero.ctaLabel}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  leftIcon={<Search size={15} />}
+                  onClick={featuredHero.onSecondary}
+                >
+                  {featuredHero.secondaryLabel}
+                </Button>
+              </div>
+            </div>
+          </motion.section>
+        )}
+
+        {/* Quick Navigation Row */}
         <section className="sn-quick-rail" aria-label="Quick navigation shortcuts">
           {quickPills.map((item) => {
             const artUrl = resolveArtworkSrc(item.artworkSrc);
@@ -183,7 +292,7 @@ export const HomePage: React.FC = () => {
                   className="sn-quick-pill__orb"
                   style={
                     item.coralOrb
-                      ? { backgroundColor: 'var(--accent-coral)', color: '#FFFFFF' }
+                      ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
                       : undefined
                   }
                 >

@@ -73,7 +73,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const { status: lyricsStatus, record: lyricsRecord, syncedLines } = useLyricsStore();
 
   useEffect(() => {
-    androidBridge.setSystemBars('#0A0B0E', '#0A0B0E');
+    androidBridge.setSystemBars('#0D0E11', '#0D0E11');
     if (!open) {
       setSubView('player');
     }

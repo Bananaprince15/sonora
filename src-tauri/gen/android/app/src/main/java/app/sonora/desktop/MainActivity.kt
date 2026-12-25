@@ -25,7 +25,7 @@ class MainActivity : TauriActivity() {
     @SuppressLint("JavascriptInterface", "SetJavaScriptEnabled")
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
-        webView.setBackgroundColor(Color.parseColor("#0A0B0E"))
+        webView.setBackgroundColor(Color.parseColor("#0D0E11"))
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.allowContentAccess = true

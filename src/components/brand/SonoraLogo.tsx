@@ -28,20 +28,20 @@ export const SonoraLogo: React.FC<SonoraLogoProps> = ({
         fill="none"
         aria-hidden="true"
       >
-        <rect x="4" y="4" width="56" height="56" rx="14" fill="var(--text-primary)" />
+        <rect x="4" y="4" width="56" height="56" rx="14" fill="var(--accent-primary)" />
         <path
           d="M19 38C19 30.8203 24.8203 25 32 25C39.1797 25 45 30.8203 45 38"
-          stroke="var(--text-inverse)"
-          strokeWidth="4.2"
+          stroke="#FFFFFF"
+          strokeWidth="4.4"
           strokeLinecap="round"
         />
         <path
           d="M25 38C25 34.134 28.134 31 32 31C35.866 31 39 34.134 39 38"
-          stroke="var(--text-inverse)"
-          strokeWidth="4.2"
+          stroke="#FFFFFF"
+          strokeWidth="4.4"
           strokeLinecap="round"
         />
-        <circle cx="32" cy="40.5" r="3.8" fill="var(--text-inverse)" />
+        <circle cx="32" cy="40.5" r="3.8" fill="#FFFFFF" />
       </svg>
 
       {showWordmark && (
