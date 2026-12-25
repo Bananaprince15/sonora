@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
@@ -20,9 +20,10 @@ import { Artwork } from '@/components/media/MediaPrimitives';
 import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { Badge, Button } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
+import { youtubePlayer } from '@/services/youtubePlayer';
 import { useLyricsStore } from '@/stores/lyricsStore';
 import { useNavigationStore } from '@/stores/navigationStore';
-import { describeTrackSource, usePlayerStore } from '@/stores/playerStore';
+import { describeTrackSource, isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { AmbientPalette } from '@/utils/colorExtract';
 import { formatDuration } from '@/utils/format';
@@ -68,16 +69,28 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const navigate = useNavigationStore((s) => s.navigate);
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
+  const ytHostRef = useRef<HTMLDivElement | null>(null);
 
   const [subView, setSubView] = useState<'player' | 'queue' | 'lyrics'>('player');
   const { status: lyricsStatus, record: lyricsRecord, syncedLines } = useLyricsStore();
+  const isYtActive = isYouTubeTrack(currentTrack);
 
   useEffect(() => {
     androidBridge.setSystemBars('#0D0E11', '#0D0E11');
     if (!open) {
       setSubView('player');
+      // Per YouTube Terms of Service, keep playback visible: pause when sheet collapses
+      if (isYtActive) {
+        youtubePlayer.pause();
+      }
     }
-  }, [open]);
+  }, [open, isYtActive]);
+
+  useEffect(() => {
+    if (open && isYtActive && subView === 'player' && ytHostRef.current) {
+      youtubePlayer.attachHost(ytHostRef.current);
+    }
+  }, [open, isYtActive, subView, currentTrack?.id]);
 
   const activeLineIdx = useMemo(() => {
     if (syncedLines.length === 0) return -1;
@@ -177,58 +190,64 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
           {subView === 'player' && (
             <>
-              {/* Shared-Element Album Artwork + Kinetic Spinning Vinyl Disc + Swipe-to-Skip */}
-              <div className="sn-np-sheet__art-stage">
-                <motion.div
-                  aria-hidden="true"
-                  className={`sn-vinyl-disc ${isPlaying && motionSafe ? 'sn-vinyl-disc--spinning' : ''}`.trim()}
-                  animate={
-                    motionSafe
-                      ? { x: isPlaying ? 34 : 0, opacity: isPlaying ? 0.92 : 0.35 }
-                      : { x: 0, opacity: 0 }
-                  }
-                  transition={SONORA_SPRING_SHEET}
-                >
-                  <div className="sn-vinyl-disc__label" />
-                </motion.div>
-
-                <motion.div
-                  layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
-                  className="sn-np-sheet__art-card"
-                  animate={motionSafe ? { scale: isPlaying ? 1 : 0.94 } : undefined}
-                  transition={SONORA_SPRING_SHEET}
-                  drag={motionSafe ? 'x' : false}
-                  dragConstraints={{ left: 0, right: 0 }}
-                  dragElastic={0.36}
-                  whileDrag={motionSafe ? { scale: 0.97 } : undefined}
-                  onDragEnd={(_, info) => {
-                    if (info.offset.x < -64 || info.velocity.x < -480) {
-                      androidBridge.haptic();
-                      nextTrack();
-                    } else if (info.offset.x > 64 || info.velocity.x > 480) {
-                      androidBridge.haptic();
-                      previousTrack();
+              {/* Embedded YouTube Full-Track Stage OR Shared-Element Album Artwork */}
+              {isYtActive ? (
+                <div className="sn-np-yt-embed" aria-label="Embedded YouTube Full-Track Player">
+                  <div ref={ytHostRef} className="sn-np-yt-embed__host" />
+                </div>
+              ) : (
+                <div className="sn-np-sheet__art-stage">
+                  <motion.div
+                    aria-hidden="true"
+                    className={`sn-vinyl-disc ${isPlaying && motionSafe ? 'sn-vinyl-disc--spinning' : ''}`.trim()}
+                    animate={
+                      motionSafe
+                        ? { x: isPlaying ? 34 : 0, opacity: isPlaying ? 0.92 : 0.35 }
+                        : { x: 0, opacity: 0 }
                     }
-                  }}
-                >
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={currentTrack.id}
-                      initial={motionSafe ? { opacity: 0, scale: 0.96 } : undefined}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={motionSafe ? { opacity: 0, scale: 1.03 } : undefined}
-                      transition={SONORA_SPRING}
-                      style={{ width: '100%', height: '100%' }}
-                    >
-                      <Artwork
-                        src={currentTrack.artworkPath}
-                        alt={currentTrack.albumTitle}
-                        style={{ width: '100%', height: '100%', borderRadius: 12 }}
-                      />
-                    </motion.div>
-                  </AnimatePresence>
-                </motion.div>
-              </div>
+                    transition={SONORA_SPRING_SHEET}
+                  >
+                    <div className="sn-vinyl-disc__label" />
+                  </motion.div>
+
+                  <motion.div
+                    layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
+                    className="sn-np-sheet__art-card"
+                    animate={motionSafe ? { scale: isPlaying ? 1 : 0.94 } : undefined}
+                    transition={SONORA_SPRING_SHEET}
+                    drag={motionSafe ? 'x' : false}
+                    dragConstraints={{ left: 0, right: 0 }}
+                    dragElastic={0.36}
+                    whileDrag={motionSafe ? { scale: 0.97 } : undefined}
+                    onDragEnd={(_, info) => {
+                      if (info.offset.x < -64 || info.velocity.x < -480) {
+                        androidBridge.haptic();
+                        nextTrack();
+                      } else if (info.offset.x > 64 || info.velocity.x > 480) {
+                        androidBridge.haptic();
+                        previousTrack();
+                      }
+                    }}
+                  >
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div
+                        key={currentTrack.id}
+                        initial={motionSafe ? { opacity: 0, scale: 0.96 } : undefined}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={motionSafe ? { opacity: 0, scale: 1.03 } : undefined}
+                        transition={SONORA_SPRING}
+                        style={{ width: '100%', height: '100%' }}
+                      >
+                        <Artwork
+                          src={currentTrack.artworkPath}
+                          alt={currentTrack.albumTitle}
+                          style={{ width: '100%', height: '100%', borderRadius: 14 }}
+                        />
+                      </motion.div>
+                    </AnimatePresence>
+                  </motion.div>
+                </div>
+              )}
 
               {/* Title, Artist, Badge & Animated Like Button */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>

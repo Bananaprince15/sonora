@@ -122,6 +122,7 @@ class YouTubePlayerController {
   private desiredSpeed = 1.0;
   private progressTimer: number | null = null;
   private creating = false;
+  private playerContainer: HTMLDivElement | null = null;
 
   registerCallbacks(cb: YouTubePlayerCallbacks): void {
     this.callbacks = cb;
@@ -130,6 +131,11 @@ class YouTubePlayerController {
   attachHost(el: HTMLElement | null): void {
     if (this.hostElement === el) return;
     this.hostElement = el;
+    if (el && this.playerContainer) {
+      el.innerHTML = '';
+      el.appendChild(this.playerContainer);
+      return;
+    }
     if (el && this.currentVideoId && !this.player && !this.creating) {
       void this.ensurePlayerAndPlay(this.currentVideoId, this.desiredAutoPlay);
     }
@@ -183,29 +189,39 @@ class YouTubePlayerController {
     this.creating = true;
 
     this.hostElement.innerHTML = '';
-    const mountDiv = document.createElement('div');
-    this.hostElement.appendChild(mountDiv);
+    const wrapper = document.createElement('div');
+    wrapper.style.width = '100%';
+    wrapper.style.height = '100%';
 
-    const origin =
-      typeof window !== 'undefined' && window.location.origin.startsWith('http')
-        ? window.location.origin
-        : 'https://www.youtube.com';
+    const iframe = document.createElement('iframe');
+    iframe.id = 'sonora-yt-iframe-el';
+    iframe.style.width = '100%';
+    iframe.style.height = '100%';
+    iframe.style.border = '0';
+    iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    iframe.setAttribute(
+      'allow',
+      'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen'
+    );
+    iframe.setAttribute('allowfullscreen', 'true');
+    iframe.setAttribute('title', 'SONORA Official YouTube Player');
 
-    this.player = new window.YT.Player(mountDiv, {
-      width: '100%',
-      height: '100%',
-      videoId,
-      host: 'https://www.youtube.com',
-      playerVars: {
-        autoplay: autoPlay ? 1 : 0,
-        controls: 1,
-        playsinline: 1,
-        rel: 0,
-        modestbranding: 1,
-        iv_load_policy: 3,
-        enablejsapi: 1,
-        origin,
-      },
+    const params = new URLSearchParams({
+      enablejsapi: '1',
+      autoplay: autoPlay ? '1' : '0',
+      controls: '1',
+      playsinline: '1',
+      rel: '0',
+      modestbranding: '1',
+      iv_load_policy: '3',
+    });
+    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+
+    wrapper.appendChild(iframe);
+    this.playerContainer = wrapper;
+    this.hostElement.appendChild(wrapper);
+
+    this.player = new window.YT.Player(iframe, {
       events: {
         onReady: () => {
           this.creating = false;

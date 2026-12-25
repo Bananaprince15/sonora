@@ -1,19 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Info, Link2, Maximize2, Minimize2, Tv, Volume2 } from 'lucide-react';
+import { androidBridge } from '@/services/androidBridge';
 import { youtubePlayer } from '@/services/youtubePlayer';
 import { extractTrackYouTubeId, isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 
 /**
- * Visible Official YouTube IFrame Video Stage.
- *
- * Strictly complies with YouTube IFrame Player API Terms of Service:
- * - Always keeps the YouTube video player visible on screen (>= 256x144px 16:9 viewport)
- *   whenever a YouTube-sourced song is loaded.
- * - Never hides, masks, or overlays custom elements over the YouTube video surface or branding.
- * - Clearly discloses YouTube embed limits (pauses when screen locks / backgrounded).
+ * Visible Official YouTube IFrame Video Stage (Desktop floating dock).
+ * On mobile/Android, YouTube embeds directly inside Full-Screen Now Playing
+ * so a floating black popup NEVER covers Search or Home.
  */
 export const YouTubeStage: React.FC = () => {
+  const [isMobile, setIsMobile] = useState(
+    () =>
+      androidBridge.isAndroid() ||
+      (typeof window !== 'undefined' && window.innerWidth <= 820)
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsMobile(androidBridge.isAndroid() || window.innerWidth <= 820);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const youtubeTheaterOpen = usePlayerStore((s) => s.youtubeTheaterOpen);
   const setYoutubeTheaterOpen = usePlayerStore((s) => s.setYoutubeTheaterOpen);
@@ -25,18 +33,21 @@ export const YouTubeStage: React.FC = () => {
   const [customOpen, setCustomOpen] = useState(false);
   const [customInput, setCustomInput] = useState('');
 
-  const active = isYouTubeTrack(currentTrack);
+  const active = !isMobile && isYouTubeTrack(currentTrack);
   const videoId = extractTrackYouTubeId(currentTrack);
   const hasPreviewFallback = Boolean(
     currentTrack?.previewFallbackUri && currentTrack.previewFallbackUri.startsWith('https://')
   );
 
   useEffect(() => {
+    if (isMobile) return;
     youtubePlayer.attachHost(hostRef.current);
     return () => {
       youtubePlayer.attachHost(null);
     };
-  }, []);
+  }, [isMobile]);
+
+  if (isMobile) return null;
 
   const handleApplyCustom = (e: React.FormEvent) => {
     e.preventDefault();

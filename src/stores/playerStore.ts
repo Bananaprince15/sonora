@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { androidBridge } from '@/services/androidBridge';
+import { resolveYouTubeForSong } from '@/services/globalMusic';
 import { tauriClient } from '@/services/tauriClient';
 import { parseYouTubeVideoId, youtubePlayer } from '@/services/youtubePlayer';
 import type { PlaybackStatus, RepeatMode, Track } from '@/types/domain';
@@ -250,7 +251,7 @@ function dispatchTrackExclusive(
   idx: number,
   autoPlay: boolean,
   get: () => PlayerState,
-  _set: (partial: Partial<PlayerState> | ((state: PlayerState) => Partial<PlayerState>)) => void
+  set: (partial: Partial<PlayerState> | ((state: PlayerState) => Partial<PlayerState>)) => void
 ): void {
   const s = get();
   const ytId = extractTrackYouTubeId(track);
@@ -272,7 +273,40 @@ function dispatchTrackExclusive(
   // Always stop YouTube before starting any native or direct audio stream
   youtubePlayer.stop();
 
-  // Case 2: Android Media3 Foreground Service (local MediaStore/SAF + Audius/Jamendo/Podcasts/Audio)
+  // Case 2: Resolve full-length official YouTube track on-demand for catalog/chart songs
+  // so the user hears the full song seamlessly inside Now Playing instead of stopping at 30s.
+  if (track.isPreview && !track.youtubeTried) {
+    set((state) => ({
+      currentTrack: state.currentTrack?.id === track.id ? { ...state.currentTrack, youtubeTried: true } : state.currentTrack,
+      queue: state.queue.map((t) => (t.id === track.id ? { ...t, youtubeTried: true } : t)),
+    }));
+    void resolveYouTubeForSong(track.title, track.artistName).then((match) => {
+      if (!match) return;
+      const latest = get();
+      const upgradedTrack: Track = {
+        ...track,
+        providerId: 'youtube',
+        durationMs: track.fullDurationMs && track.fullDurationMs > 30_000 ? track.fullDurationMs : track.durationMs,
+        sourceUri: `youtube://${match.videoId}`,
+        youtubeVideoId: match.videoId,
+        youtubeCandidates: match.candidates,
+        previewFallbackUri: track.previewFallbackUri ?? track.sourceUri,
+        isPreview: false,
+        youtubeTried: true,
+      };
+      set((state) => ({
+        queue: state.queue.map((t) => (t.id === track.id ? upgradedTrack : t)),
+        currentTrack: state.currentTrack?.id === track.id ? upgradedTrack : state.currentTrack,
+        durationMs: state.currentTrack?.id === track.id ? upgradedTrack.durationMs : state.durationMs,
+      }));
+      if (latest.currentTrack?.id === track.id) {
+        const shouldPlay = latest.status === 'playing' || autoPlay;
+        dispatchTrackExclusive(upgradedTrack, get().queue, get().queueIndex, shouldPlay, get, set);
+      }
+    });
+  }
+
+  // Case 3: Android Media3 Foreground Service (local MediaStore/SAF + Audius/Jamendo/Podcasts/Audio)
   if (androidBridge.isAndroid()) {
     const safeQueue = queue.map((t) =>
       isYouTubeTrack(t) && t.previewFallbackUri ? { ...t, sourceUri: t.previewFallbackUri } : t

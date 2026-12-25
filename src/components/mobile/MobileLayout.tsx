@@ -25,13 +25,12 @@ import { SonoraLogo } from '@/components/brand/SonoraLogo';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { MobileNowPlayingSheet } from '@/components/mobile/MobileNowPlayingSheet';
-import { Input } from '@/components/ui';
 import { PageRouter } from '@/pages/PageRouter';
 import { androidBridge } from '@/services/androidBridge';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
-import { usePlayerStore } from '@/stores/playerStore';
+import { isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { AppRoute } from '@/types/domain';
@@ -123,6 +122,18 @@ export const MobileLayout: React.FC = () => {
       active = false;
     };
   }, [currentTrack]);
+
+  // Smoothly open Full-Screen Now Playing when a YouTube full-length track begins playing
+  // so the embedded 16:9 video player sits cleanly inside Now Playing (never floating over Search).
+  const lastAutoOpenedYtRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (currentTrack && isYouTubeTrack(currentTrack) && status === 'playing') {
+      if (lastAutoOpenedYtRef.current !== currentTrack.id) {
+        lastAutoOpenedYtRef.current = currentTrack.id;
+        setNowPlayingOpen(true);
+      }
+    }
+  }, [currentTrack, status]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -235,51 +246,6 @@ export const MobileLayout: React.FC = () => {
           </div>
         </header>
 
-        {/* Inline Mobile Search Bar when on Search tab */}
-        {current.route === 'search' && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              (document.activeElement as HTMLElement | null)?.blur?.();
-            }}
-            style={{ padding: '10px 16px 8px', flexShrink: 0, position: 'relative' }}
-          >
-            <Input
-              type="search"
-              enterKeyHint="search"
-              aria-label="Global search"
-              leadingIcon={<Search size={19} />}
-              placeholder="Search any song, artist, album…"
-              value={current.query ?? ''}
-              onChange={(e) => navigate('search', { query: e.target.value })}
-            />
-            {(current.query ?? '').length > 0 && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => navigate('search', { query: '' })}
-                style={{
-                  position: 'absolute',
-                  right: 22,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  width: 34,
-                  height: 34,
-                  borderRadius: '999px',
-                  border: 'none',
-                  background: 'var(--bg-surface-hover)',
-                  color: 'var(--text-primary)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                ×
-              </button>
-            )}
-          </form>
-        )}
-
         {/* Main Scrollable Page Content with Pull-to-Refresh */}
         <main
           ref={scrollRef}
@@ -296,7 +262,7 @@ export const MobileLayout: React.FC = () => {
           <PageRouter />
         </main>
 
-        {/* Flat Persistent Mini-Player + 5-Tab Mobile Bottom Bar */}
+        {/* Floating Artwork-Tinted Mini-Player + Clean 5-Tab Bottom Bar */}
         <div className="sn-mobile-chrome-dock">
           <AnimatePresence>
             {currentTrack && !nowPlayingOpen && (
@@ -305,6 +271,7 @@ export const MobileLayout: React.FC = () => {
                 role="region"
                 aria-label="Mini player"
                 className="sn-mobile-mini"
+                style={{ backgroundColor: palette.surfaceTint }}
                 initial={motionSafe ? { opacity: 0, y: 16 } : undefined}
                 animate={motionSafe ? { opacity: 1, y: 0 } : undefined}
                 exit={motionSafe ? { opacity: 0, y: 12 } : undefined}

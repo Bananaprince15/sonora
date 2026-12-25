@@ -7,7 +7,7 @@ import {
   ShelfSection,
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
-import { Badge, Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
+import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
 import { onlineTrackToDomain, searchGlobalCatalog } from '@/services/globalMusic';
 import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
@@ -300,13 +300,8 @@ export const SearchPage: React.FC = () => {
                           </div>
                           <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <strong style={{ color: 'var(--text-primary)' }}>{topOnline.artistName}</strong>
-                            <Badge tone={topOnline.isPreview ? 'warning' : 'accent'}>
-                              {topOnline.isPreview
-                                ? '30s Preview Only'
-                                : topOnline.youtubeVideoId
-                                  ? 'YouTube Full'
-                                  : `${topOnline.providerName} Full`}
-                            </Badge>
+                            <span>·</span>
+                            <span>{topOnline.albumTitle || 'Song'}</span>
                           </div>
                         </div>
                         <PlayFab

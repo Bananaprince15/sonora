@@ -3,6 +3,7 @@ package app.sonora.desktop
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.Bundle
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -31,6 +32,7 @@ class MainActivity : TauriActivity() {
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.allowContentAccess = true
         webView.settings.allowFileAccess = true
+        webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
 
         val bridge = SonoraAndroidBridge(this, webView)
         androidBridge = bridge

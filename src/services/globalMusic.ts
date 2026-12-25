@@ -235,7 +235,91 @@ async function fetchItunesSearchDirect(trimmed: string, limit: number): Promise<
   return json ? parseItunesClientPayload(json) : [];
 }
 
-function mergeDedupTracks(primary: OnlineTrackIpc[], secondary: OnlineTrackIpc[]): OnlineTrackIpc[] {
+const NON_ORIGINAL_TAGS = [
+  'remix',
+  'karaoke',
+  'instrumental',
+  'slowed',
+  'reverb',
+  '8d',
+  'cover',
+  'tribute',
+  'lullaby',
+  'ringtone',
+  'sped up',
+  'nightcore',
+  'mashup',
+  'medley',
+  'acoustic version',
+  'live at',
+  'live from',
+  'piano version',
+  'orchestral',
+  'karaoke version',
+];
+
+function normalizeForRank(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\(\)\[\]\-–—_.,!?'":]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreTrackRelevance(item: OnlineTrackIpc, query: string): number {
+  const qNorm = normalizeForRank(query);
+  if (!qNorm) return item.providerId === 'itunes_preview' ? 20 : 0;
+
+  const titleRaw = item.title.toLowerCase();
+  const titleNorm = normalizeForRank(item.title);
+  const artistNorm = normalizeForRank(item.artistName);
+  const albumLower = item.albumTitle.toLowerCase();
+
+  let score = 0;
+
+  // Strong boost for original catalog tracks
+  if (item.providerId === 'itunes_preview') score += 30;
+
+  // Exact or prefix title matches
+  if (titleNorm === qNorm) score += 140;
+  else if (titleNorm.startsWith(`${qNorm} `) || titleNorm.startsWith(qNorm)) score += 85;
+  else if (titleNorm.includes(qNorm)) score += 50;
+
+  // Artist match boost
+  if (artistNorm === qNorm) score += 60;
+  else if (artistNorm.includes(qNorm)) score += 30;
+
+  // Token overlap bonus
+  const qTokens = qNorm.split(' ').filter((w) => w.length >= 2);
+  let matchedTokens = 0;
+  for (const tok of qTokens) {
+    if (titleNorm.includes(tok) || artistNorm.includes(tok)) matchedTokens += 1;
+  }
+  if (qTokens.length > 0) {
+    score += Math.round((matchedTokens / qTokens.length) * 35);
+  }
+
+  // Penalize remixes, karaoke, covers, slowed/reverb UNLESS user asked for them
+  for (const tag of NON_ORIGINAL_TAGS) {
+    if (!qNorm.includes(tag) && (titleRaw.includes(tag) || albumLower.includes(tag))) {
+      score -= 95;
+      break;
+    }
+  }
+
+  // Slight preference for cleaner, shorter original titles (fewer extra parentheticals)
+  if (!titleRaw.includes('(') && !titleRaw.includes('[')) {
+    score += 12;
+  }
+
+  return score;
+}
+
+function mergeDedupTracks(
+  primary: OnlineTrackIpc[],
+  secondary: OnlineTrackIpc[],
+  query = ''
+): OnlineTrackIpc[] {
   const seenIds = new Set<string>();
   const seenKeys = new Set<string>();
   const merged: OnlineTrackIpc[] = [];
@@ -251,7 +335,13 @@ function mergeDedupTracks(primary: OnlineTrackIpc[], secondary: OnlineTrackIpc[]
   for (const item of primary) pushIfNew(item);
   for (const item of secondary) pushIfNew(item);
 
-  // Keep original catalog tracks first in search results, followed by Audius & Jamendo
+  if (query.trim()) {
+    return merged
+      .map((item, idx) => ({ item, idx, score: scoreTrackRelevance(item, query) }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((x) => x.item);
+  }
+
   const originals = merged.filter((t) => t.providerId === 'itunes_preview');
   const others = merged.filter((t) => t.providerId !== 'itunes_preview');
   return [...originals, ...others];
@@ -407,7 +497,7 @@ export async function searchGlobalCatalog(
 
   const emitProgress = () => {
     if (signal?.aborted) return;
-    const merged = mergeDedupTracks(latestItunes, [...latestAudius, ...latestJamendo]);
+    const merged = mergeDedupTracks(latestItunes, [...latestAudius, ...latestJamendo], trimmed);
     if (merged.length > 0) {
       onPreliminaryResults?.(merged);
     }
@@ -432,7 +522,7 @@ export async function searchGlobalCatalog(
   });
 
   const webPromise = Promise.all([itunesPromise, audiusPromise, jamendoPromise]).then(
-    ([itunes, audius, jamendo]) => mergeDedupTracks(itunes, [...audius, ...jamendo])
+    ([itunes, audius, jamendo]) => mergeDedupTracks(itunes, [...audius, ...jamendo], trimmed)
   );
 
   if (tauriClient.isDesktop()) {
@@ -442,7 +532,7 @@ export async function searchGlobalCatalog(
       .catch(() => [] as OnlineTrackIpc[]);
 
     const [webItems, rustItems] = await Promise.all([webPromise, rustPromise]);
-    const finalMerged = mergeDedupTracks(webItems, rustItems);
+    const finalMerged = mergeDedupTracks(webItems, rustItems, trimmed);
     if (finalMerged.length > 0 && !signal?.aborted) {
       searchCache.set(cacheKey, { ts: Date.now(), items: finalMerged });
     }
