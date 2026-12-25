@@ -13,6 +13,7 @@ export interface ArtworkProps {
   size?: number | string;
   circle?: boolean;
   sharp?: boolean;
+  eager?: boolean;
   fallbackKind?: ArtworkFallbackKind;
   fallbackIcon?: React.ReactNode;
   className?: string;
@@ -25,6 +26,7 @@ export const Artwork: React.FC<ArtworkProps> = ({
   size,
   circle = false,
   sharp = false,
+  eager = false,
   fallbackKind = 'track',
   fallbackIcon,
   className = '',
@@ -34,7 +36,19 @@ export const Artwork: React.FC<ArtworkProps> = ({
   useEffect(() => {
     setFailed(false);
   }, [src]);
-  const resolved = resolveArtworkSrc(src);
+
+  const sizeHint =
+    typeof size === 'number'
+      ? size <= 80
+        ? 'thumb'
+        : size >= 220
+          ? 'full'
+          : 'card'
+      : size === '100%'
+        ? 'full'
+        : 'card';
+
+  const resolved = resolveArtworkSrc(src, sizeHint);
   const iconSize = typeof size === 'number' ? Math.max(16, Math.round(size * 0.4)) : 32;
 
   const renderFallback = () => {
@@ -67,7 +81,13 @@ export const Artwork: React.FC<ArtworkProps> = ({
       }}
     >
       {resolved && !failed ? (
-        <img src={resolved} alt={alt} loading="lazy" onError={() => setFailed(true)} />
+        <img
+          src={resolved}
+          alt={alt}
+          loading={eager || sizeHint === 'thumb' ? 'eager' : 'lazy'}
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
       ) : (
         renderFallback()
       )}

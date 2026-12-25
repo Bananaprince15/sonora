@@ -70,7 +70,7 @@ describe('SONORA Android Mobile & Global Streaming', () => {
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Discover' }));
-    expect(await screen.findByText(/Discover & Global Streaming/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Top 100 Global/i)).toBeInTheDocument();
   });
 
   it('routes playback and DSP settings through native Android Media3 bridge', () => {

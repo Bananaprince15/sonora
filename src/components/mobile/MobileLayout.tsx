@@ -46,7 +46,7 @@ const ROOT_MOBILE_ROUTES = new Set<AppRoute>(['home', 'search', 'library', 'disc
 
 const ROUTE_TITLES: Partial<Record<AppRoute, string>> = {
   library: 'Your Library',
-  discover: 'Discover & Live Radio',
+  discover: 'Top Charts',
   'liked-songs': 'Liked Songs',
   'recently-played': 'Recently Played',
   albums: 'Albums',

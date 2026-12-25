@@ -2,30 +2,36 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Clock,
-  Compass,
   Disc3,
   FolderOpen,
   Heart,
   ListMusic,
   Mic2,
-  Play,
   RefreshCw,
-  Search,
+  TrendingUp,
 } from 'lucide-react';
 import {
+  Artwork,
   MediaCard,
   ShelfSection,
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Skeleton } from '@/components/ui';
-import { fetchGlobalTrending, onlineTrackToDomain } from '@/services/globalMusic';
+import {
+  chartSongToDomain,
+  fetchFullLengthChart,
+  fetchTop100Songs,
+  fetchTopAlbums,
+  type ChartAlbum,
+  type ChartSong,
+} from '@/services/chartsService';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import type { OnlineTrackIpc } from '@/types/ipc';
+import type { Track } from '@/types/domain';
 import { resolveArtworkSrc } from '@/utils/artwork';
 import { formatDuration, getTimeGreeting } from '@/utils/format';
-import { STAGGER_CONTAINER, STAGGER_ITEM, useMotionSafe } from '@/utils/motion';
+import { SONORA_SPRING_SNAPPY, STAGGER_CONTAINER, STAGGER_ITEM, useMotionSafe } from '@/utils/motion';
 
 type HomeFilter = 'all' | 'music' | 'podcasts';
 
@@ -44,20 +50,29 @@ export const HomePage: React.FC = () => {
   } = useLibraryStore();
 
   const [homeFilter, setHomeFilter] = useState<HomeFilter>('all');
-  const [globalTrending, setGlobalTrending] = useState<OnlineTrackIpc[]>([]);
-  const [loadingTrending, setLoadingTrending] = useState(true);
+  const [top100, setTop100] = useState<ChartSong[]>([]);
+  const [topAlbums, setTopAlbums] = useState<ChartAlbum[]>([]);
+  const [fullTrending, setFullTrending] = useState<Track[]>([]);
+  const [loadingCharts, setLoadingCharts] = useState(true);
   const motionSafe = useMotionSafe();
   const greeting = getTimeGreeting();
 
   useEffect(() => {
     let active = true;
-    setLoadingTrending(true);
-    void fetchGlobalTrending('', 12)
-      .then((items) => {
-        if (active) setGlobalTrending(items);
+    setLoadingCharts(true);
+    void Promise.all([
+      fetchTop100Songs('us', 20),
+      fetchTopAlbums('us', 12),
+      fetchFullLengthChart('', 10),
+    ])
+      .then(([songs, chartAlbums, full]) => {
+        if (!active) return;
+        setTop100(songs);
+        setTopAlbums(chartAlbums);
+        setFullTrending(full);
       })
       .finally(() => {
-        if (active) setLoadingTrending(false);
+        if (active) setLoadingCharts(false);
       });
     return () => {
       active = false;
@@ -72,115 +87,81 @@ export const HomePage: React.FC = () => {
     return [...recommendations.dailyMixes, ...recommendations.moodMixes];
   }, [recommendations]);
 
-  const featuredHero = useMemo(() => {
-    if (currentTrack) {
-      return {
-        eyebrow: status === 'playing' ? 'NOW SPINNING' : 'READY TO RESUME',
-        title: currentTrack.title,
-        subtitle: `${currentTrack.artistName} · ${currentTrack.albumTitle}${currentTrack.durationMs > 0 ? ` · ${formatDuration(currentTrack.durationMs)}` : ''}`,
-        artworkSrc: currentTrack.artworkPath,
-        ctaLabel: status === 'playing' ? 'Open Queue' : 'Play Now',
-        onPrimary: () => {
-          if (status === 'playing') navigate('queue');
-          else usePlayerStore.getState().togglePlayPause();
-        },
-        onSecondary: () => navigate('lyrics'),
-        secondaryLabel: 'Synced Lyrics',
-      };
-    }
-    const top = globalTrending[0];
-    if (top) {
-      return {
-        eyebrow: `FEATURED · FULL TRACK${top.genre ? ` · ${top.genre.toUpperCase()}` : ''}`,
-        title: top.title,
-        subtitle: `${top.artistName}${top.durationMs > 0 ? ` · ${formatDuration(top.durationMs)}` : ''}`,
-        artworkSrc: top.artworkUrl,
-        ctaLabel: 'Play Featured',
-        onPrimary: () => setQueue(globalTrending.map(onlineTrackToDomain), 0, true),
-        onSecondary: () => navigate('search'),
-        secondaryLabel: 'Search Any Song',
-      };
-    }
-    const localFirst = tracks[0];
-    if (localFirst) {
-      return {
-        eyebrow: 'FROM YOUR LIBRARY',
-        title: localFirst.title,
-        subtitle: `${localFirst.artistName} · ${localFirst.albumTitle}`,
-        artworkSrc: localFirst.artworkPath,
-        ctaLabel: 'Play Track',
-        onPrimary: () => setQueue(tracks.map(toDomainTrack), 0, true),
-        onSecondary: () => navigate('search'),
-        secondaryLabel: 'Search Global',
-      };
-    }
-    return null;
-  }, [currentTrack, status, globalTrending, tracks, navigate, setQueue]);
-
-  const quickPills = useMemo(() => {
+  const quickGrid = useMemo(() => {
     const items: {
       key: string;
       title: string;
       artworkSrc?: string | null;
       icon: React.ReactNode;
-      coralOrb?: boolean;
+      accent?: boolean;
       onClick: () => void;
     }[] = [
       {
         key: 'liked',
         title: 'Liked Songs',
-        icon: <Heart size={16} fill="currentColor" />,
-        coralOrb: true,
+        icon: <Heart size={18} fill="currentColor" />,
+        accent: true,
         onClick: () => navigate('liked-songs'),
       },
       {
-        key: 'discover',
-        title: 'Global Trending',
-        artworkSrc: globalTrending[0]?.artworkUrl ?? null,
-        icon: <Compass size={16} />,
+        key: 'top100',
+        title: 'Top 100 Global',
+        artworkSrc: top100[0]?.artworkThumb ?? null,
+        icon: <TrendingUp size={18} />,
         onClick: () => navigate('discover'),
       },
       {
         key: 'recent',
         title: 'Recently Played',
-        icon: <Clock size={16} />,
+        artworkSrc: recentlyPlayed[0]?.artworkPath ?? null,
+        icon: <Clock size={18} />,
         onClick: () => navigate('recently-played'),
       },
       {
         key: 'local',
         title: 'Local Files',
-        icon: <FolderOpen size={16} />,
+        icon: <FolderOpen size={18} />,
         onClick: () => navigate('local-files'),
-      },
-      {
-        key: 'podcasts',
-        title: 'Podcasts',
-        icon: <Mic2 size={16} />,
-        onClick: () => navigate('podcasts'),
       },
     ];
 
-    for (const pl of playlists.slice(0, 4)) {
+    for (const pl of playlists.slice(0, 2)) {
       items.push({
         key: `pl-${pl.id}`,
         title: pl.name,
         artworkSrc: pl.artworkPath,
-        icon: <ListMusic size={16} />,
+        icon: <ListMusic size={18} />,
         onClick: () => navigate('playlist-detail', { entityId: pl.id }),
       });
     }
 
-    return items;
-  }, [globalTrending, playlists, navigate]);
+    if (items.length < 6) {
+      items.push({
+        key: 'top-albums',
+        title: 'Top Albums',
+        artworkSrc: topAlbums[0]?.artworkThumb ?? null,
+        icon: <Disc3 size={18} />,
+        onClick: () => navigate('discover'),
+      });
+    }
+    if (items.length < 6) {
+      items.push({
+        key: 'podcasts',
+        title: 'Podcasts',
+        icon: <Mic2 size={18} />,
+        onClick: () => navigate('podcasts'),
+      });
+    }
 
-  const featuredArtUrl = featuredHero ? resolveArtworkSrc(featuredHero.artworkSrc) : null;
+    return items.slice(0, 6);
+  }, [top100, topAlbums, recentlyPlayed, playlists, navigate]);
 
   return (
     <div className="sn-page-container">
       {/* Greeting & Filter Bar */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <h1 style={{ fontSize: 'clamp(26px, 2.8vw, 32px)', fontWeight: 700, letterSpacing: '-0.025em' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <h1 style={{ fontSize: 'clamp(25px, 2.8vw, 31px)', fontWeight: 700, letterSpacing: '-0.025em' }}>
             {greeting}
           </h1>
 
@@ -217,132 +198,147 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Editorial Featured / Now Spinning Hi-Fi Hero */}
-        {showMusic && featuredHero && (
-          <motion.section
-            className="sn-editorial-hero"
-            aria-label="Featured spotlight"
-            initial={motionSafe ? { opacity: 0, y: 10 } : false}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}
-          >
-            <div className="sn-editorial-hero__art-wrap">
-              <div className="sn-editorial-hero__vinyl" aria-hidden="true" />
-              <div className="sn-editorial-hero__cover">
-                {featuredArtUrl ? (
-                  <img src={featuredArtUrl} alt={featuredHero.title} />
-                ) : (
-                  <div
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: 'var(--text-tertiary)',
-                    }}
-                  >
-                    <Disc3 size={42} />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="sn-editorial-hero__body">
-              <div className="sn-editorial-hero__eyebrow">
-                <span className="sn-live-dot" aria-hidden="true" />
-                <span>{featuredHero.eyebrow}</span>
-              </div>
-              <h2 className="sn-editorial-hero__title">{featuredHero.title}</h2>
-              <p className="sn-editorial-hero__sub">{featuredHero.subtitle}</p>
-              <div className="sn-editorial-hero__actions">
-                <Button
-                  variant="primary"
-                  size="md"
-                  leftIcon={<Play size={15} fill="currentColor" />}
-                  onClick={featuredHero.onPrimary}
-                >
-                  {featuredHero.ctaLabel}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="md"
-                  leftIcon={<Search size={15} />}
-                  onClick={featuredHero.onSecondary}
-                >
-                  {featuredHero.secondaryLabel}
-                </Button>
-              </div>
-            </div>
-          </motion.section>
-        )}
-
-        {/* Quick Navigation Row */}
-        <section className="sn-quick-rail" aria-label="Quick navigation shortcuts">
-          {quickPills.map((item) => {
-            const artUrl = resolveArtworkSrc(item.artworkSrc);
+        {/* Compact 2-Column Flagship Quick-Access Grid */}
+        <section className="sn-home-quick-grid" aria-label="Quick navigation shortcuts">
+          {quickGrid.map((item) => {
+            const artUrl = resolveArtworkSrc(item.artworkSrc, 'thumb');
             return (
-              <button
+              <motion.button
                 key={item.key}
                 type="button"
-                className="sn-quick-pill"
+                whileTap={motionSafe ? { scale: 0.97 } : undefined}
+                transition={SONORA_SPRING_SNAPPY}
+                className="sn-home-quick-tile"
                 onClick={item.onClick}
               >
                 <span
-                  className="sn-quick-pill__orb"
+                  className="sn-home-quick-tile__art"
                   style={
-                    item.coralOrb
+                    item.accent
                       ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
                       : undefined
                   }
                 >
-                  {artUrl ? <img src={artUrl} alt={item.title} loading="lazy" /> : item.icon}
+                  {artUrl ? <img src={artUrl} alt={item.title} decoding="async" /> : item.icon}
                 </span>
-                <span>{item.title}</span>
-              </button>
+                <span className="sn-home-quick-tile__label">{item.title}</span>
+              </motion.button>
             );
           })}
         </section>
       </div>
 
-      {/* Trending Worldwide */}
-      {showMusic && (loadingTrending || globalTrending.length > 0) && (
+      {/* Real Top 100 Global Chart Preview */}
+      {showMusic && (loadingCharts || top100.length > 0) && (
         <ShelfSection
-          title="Trending"
-          actionLabel="See all"
+          title="Top 100 Global"
+          actionLabel="See all 100"
           onAction={() => navigate('discover')}
         >
-          {loadingTrending && globalTrending.length === 0 ? (
-            <div className="sn-shelf__grid" aria-label="Loading trending tracks">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="sn-media-card" style={{ pointerEvents: 'none' }}>
-                  <Skeleton height={160} />
-                  <Skeleton height={15} width="76%" />
-                  <Skeleton height={13} width="54%" />
+          {loadingCharts && top100.length === 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Loading Top 100">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <Skeleton width={24} height={16} />
+                  <Skeleton width={46} height={46} />
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <Skeleton width="55%" height={14} />
+                    <Skeleton width="35%" height={12} />
+                  </div>
                 </div>
               ))}
             </div>
           ) : (
             <motion.div
-              className="sn-shelf__grid"
+              className="sn-chart-preview-grid"
               variants={motionSafe ? STAGGER_CONTAINER : undefined}
               initial={motionSafe ? 'hidden' : undefined}
               animate={motionSafe ? 'show' : undefined}
             >
-              {globalTrending.slice(0, 8).map((item, idx) => (
-                <motion.div key={item.id} variants={motionSafe ? STAGGER_ITEM : undefined}>
-                  <MediaCard
-                    title={item.title}
-                    subtitle={`${item.artistName}${item.genre ? ` · ${item.genre}` : ''}`}
-                    artworkSrc={item.artworkUrl}
-                    fallbackKind="track"
-                    onClick={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
-                    onPlay={() => setQueue(globalTrending.map(onlineTrackToDomain), idx, true)}
-                  />
-                </motion.div>
-              ))}
+              {top100.slice(0, 8).map((song, idx) => {
+                const isActive = currentTrack?.id === song.id;
+                return (
+                  <motion.button
+                    key={song.id}
+                    type="button"
+                    variants={motionSafe ? STAGGER_ITEM : undefined}
+                    whileTap={motionSafe ? { scale: 0.98 } : undefined}
+                    transition={SONORA_SPRING_SNAPPY}
+                    className={`sn-chart-row ${isActive ? 'sn-chart-row--active' : ''}`.trim()}
+                    onClick={() => setQueue(top100.map(chartSongToDomain), idx, true)}
+                  >
+                    <span className={`sn-chart-row__rank ${song.rank <= 3 ? 'sn-chart-row__rank--top' : ''}`.trim()}>
+                      {String(song.rank).padStart(2, '0')}
+                    </span>
+                    <Artwork src={song.artworkThumb} alt={song.title} size={46} sharp eager={idx < 8} />
+                    <div className="sn-chart-row__meta">
+                      <span className="sn-chart-row__title">{song.title}</span>
+                      <span className="sn-chart-row__sub">{song.artistName}</span>
+                    </div>
+                    {isActive && status === 'playing' && (
+                      <span className="sn-eq-bars" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                    )}
+                  </motion.button>
+                );
+              })}
             </motion.div>
           )}
+        </ShelfSection>
+      )}
+
+      {/* Top Albums Chart */}
+      {showMusic && topAlbums.length > 0 && (
+        <ShelfSection
+          title="Top Albums"
+          actionLabel="See all"
+          onAction={() => navigate('discover')}
+        >
+          <motion.div
+            className="sn-shelf__grid"
+            variants={motionSafe ? STAGGER_CONTAINER : undefined}
+            initial={motionSafe ? 'hidden' : undefined}
+            animate={motionSafe ? 'show' : undefined}
+          >
+            {topAlbums.slice(0, 8).map((al) => (
+              <motion.div key={al.id} variants={motionSafe ? STAGGER_ITEM : undefined}>
+                <MediaCard
+                  title={al.title}
+                  subtitle={`#${al.rank} · ${al.artistName}`}
+                  artworkSrc={al.artworkThumb}
+                  fallbackKind="album"
+                  onClick={() => navigate('search', { query: `${al.title} ${al.artistName}` })}
+                  onPlay={() => navigate('search', { query: `${al.title} ${al.artistName}` })}
+                />
+              </motion.div>
+            ))}
+          </motion.div>
+        </ShelfSection>
+      )}
+
+      {/* Full-Length Trending (Audius 320kbps) */}
+      {showMusic && fullTrending.length > 0 && (
+        <ShelfSection
+          title="Full-Length Trending"
+          actionLabel="See all"
+          onAction={() => navigate('discover')}
+        >
+          <div className="sn-shelf__grid">
+            {fullTrending.slice(0, 8).map((item, idx) => (
+              <MediaCard
+                key={item.id}
+                title={item.title}
+                subtitle={`${item.artistName}${item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}`}
+                artworkSrc={item.artworkPath}
+                fallbackKind="track"
+                onClick={() => setQueue(fullTrending, idx, true)}
+                onPlay={() => setQueue(fullTrending, idx, true)}
+              />
+            ))}
+          </div>
         </ShelfSection>
       )}
 
@@ -391,7 +387,7 @@ export const HomePage: React.FC = () => {
       {/* Albums */}
       {showMusic && albums.length > 0 && (
         <ShelfSection
-          title="Albums"
+          title="Your Albums"
           actionLabel="See all"
           onAction={() => navigate('albums')}
         >
@@ -478,13 +474,6 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Recommended Tracks */}
-      {showMusic && recommendations && recommendations.discoverTracks.length > 0 && (
-        <ShelfSection title="Recommended">
-          <TrackList tracks={recommendations.discoverTracks.slice(0, 6)} showHeader={false} />
-        </ShelfSection>
-      )}
-
       {/* Podcasts */}
       {showPodcasts && podcasts.length > 0 && (
         <ShelfSection
@@ -507,46 +496,19 @@ export const HomePage: React.FC = () => {
         </ShelfSection>
       )}
 
-      {/* Quiet Empty / Local Library Prompt */}
-      {!loadingTrending && tracks.length === 0 && podcasts.length === 0 && globalTrending.length === 0 ? (
+      {/* Quiet Empty Prompt when completely offline with zero library */}
+      {!loadingCharts && tracks.length === 0 && podcasts.length === 0 && top100.length === 0 && fullTrending.length === 0 && (
         <EmptyState
           icon={<Disc3 size={30} />}
           title="Your library is empty"
-          description="Stream full tracks in Discover, search global music, or scan your local audio files."
+          description="Connect to the internet for Top 100 charts, or scan your local music folders."
           action={
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <Button variant="primary" size="md" leftIcon={<Compass size={15} />} onClick={() => navigate('discover')}>
-                Discover music
-              </Button>
-              <Button variant="secondary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => navigate('local-files')}>
-                Add local files
-              </Button>
-            </div>
+            <Button variant="primary" size="md" leftIcon={<FolderOpen size={15} />} onClick={() => navigate('local-files')}>
+              Add local files
+            </Button>
           }
         />
-      ) : tracks.length === 0 ? (
-        <section
-          className="sn-card"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            padding: '14px 18px',
-          }}
-        >
-          <div>
-            <div style={{ fontSize: 14.5, fontWeight: 600 }}>Add local music</div>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-              Scan MP3, FLAC, WAV, OGG, or M4A folders on your device.
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" leftIcon={<FolderOpen size={14} />} onClick={() => navigate('local-files')}>
-            Local files
-          </Button>
-        </section>
-      ) : null}
+      )}
     </div>
   );
 };

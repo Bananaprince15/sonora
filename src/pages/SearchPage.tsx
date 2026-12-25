@@ -21,7 +21,7 @@ import { formatDuration } from '@/utils/format';
 type SearchFilter = 'all' | 'online' | 'tracks' | 'artists' | 'albums' | 'playlists';
 
 const BROWSE_CATEGORIES: { label: string; color: string; route?: AppRoute; query?: string }[] = [
-  { label: 'Trending Global', color: '#1E6B52', route: 'discover' },
+  { label: 'Top 100 Charts', color: '#C81E3A', route: 'discover' },
   { label: 'Pop', color: '#2B4C7E', query: 'pop' },
   { label: 'Hip-Hop', color: '#7B341E', query: 'hip hop' },
   { label: 'Electronic', color: '#285E61', query: 'electronic' },
@@ -47,25 +47,31 @@ export const SearchPage: React.FC = () => {
   const [searchingOnline, setSearchingOnline] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const trimmedQuery = query.trim();
     const timer = window.setTimeout(() => {
       void runSearch(query);
       if (trimmedQuery) {
         setSearchingOnline(true);
-        void searchGlobalCatalog(trimmedQuery, 18, (preliminary) => {
-          if (!cancelled && preliminary.length > 0) {
-            setOnlineTracks(preliminary);
-          }
-        })
+        void searchGlobalCatalog(
+          trimmedQuery,
+          18,
+          (preliminary) => {
+            if (!controller.signal.aborted && preliminary.length > 0) {
+              setOnlineTracks(preliminary);
+              setSearchingOnline(false);
+            }
+          },
+          controller.signal
+        )
           .then((items) => {
-            if (!cancelled) {
+            if (!controller.signal.aborted) {
               setOnlineTracks(items);
               setSearchingOnline(false);
             }
           })
           .catch(() => {
-            if (!cancelled) {
+            if (!controller.signal.aborted) {
               setSearchingOnline(false);
             }
           });
@@ -73,9 +79,9 @@ export const SearchPage: React.FC = () => {
         setOnlineTracks([]);
         setSearchingOnline(false);
       }
-    }, 180);
+    }, 130);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [query, runSearch]);

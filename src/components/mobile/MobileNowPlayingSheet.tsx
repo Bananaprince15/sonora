@@ -129,6 +129,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
               '--np-primary': palette.primaryHex,
               '--np-deep': palette.deepHex,
               '--np-glow': palette.glowRgba,
+              backgroundImage: `linear-gradient(180deg, ${palette.primaryHex} 0%, ${palette.deepHex} 54%, #0D0E11 100%)`,
             } as React.CSSProperties
           }
           initial={motionSafe ? { opacity: 0, y: 40 } : { opacity: 1 }}

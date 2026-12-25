@@ -14,8 +14,9 @@ class MainActivity : TauriActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.statusBarColor = Color.parseColor("#0D0E11")
+        window.navigationBarColor = Color.parseColor("#090A0D")
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -35,22 +36,17 @@ class MainActivity : TauriActivity() {
         androidBridge = bridge
         webView.addJavascriptInterface(bridge, "__SONORA_ANDROID__")
 
-        // Apply system window insets cleanly as CSS custom properties so bottom nav & header
-        // respect Android status bars, camera cutouts, and gesture navigation bars.
+        // Apply Android system bar + display cutout insets natively on the WebView container
+        // so the header NEVER overlaps the status bar clock, timer pill, or battery icons
+        // across Android 11 through Android 15+ edge-to-edge enforcement.
         ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val density = resources.displayMetrics.density.coerceAtLeast(1f)
-            val topCss = (bars.top / density).toInt()
-            val bottomCss = (bars.bottom / density).toInt()
-            v.post {
-                webView.evaluateJavascript(
-                    "document.documentElement.style.setProperty('--android-inset-top','${topCss}px');" +
-                        "document.documentElement.style.setProperty('--android-inset-bottom','${bottomCss}px');",
-                    null
-                )
-            }
-            insets
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
         }
+        ViewCompat.requestApplyInsets(webView)
     }
 
     override fun onDestroy() {
