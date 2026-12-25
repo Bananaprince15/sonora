@@ -183,8 +183,9 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
 
     const results = await searchGlobalCatalog('Blinding Lights', 10);
     expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(results[0]?.title).toBe('Blinding Lights');
+    expect(results[0]?.providerId).toBe('itunes_preview');
     expect(results.some((r) => r.providerId === 'audius')).toBe(true);
-    expect(results.some((r) => r.title === 'Blinding Lights')).toBe(true);
 
     isDesktopSpy.mockRestore();
     rustSearchSpy.mockRestore();

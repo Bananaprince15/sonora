@@ -241,8 +241,8 @@ function mergeDedupTracks(primary: OnlineTrackIpc[], secondary: OnlineTrackIpc[]
   const merged: OnlineTrackIpc[] = [];
 
   const pushIfNew = (item: OnlineTrackIpc) => {
-    const normKey = `${item.title.toLowerCase().trim()}::${item.artistName.toLowerCase().trim()}`;
-    if (seenIds.has(item.id) || (item.isPreview && seenKeys.has(normKey))) return;
+    const normKey = `${item.title.toLowerCase().trim()}::${item.artistName.toLowerCase().trim()}::${item.providerId}`;
+    if (seenIds.has(item.id) || seenKeys.has(normKey)) return;
     seenIds.add(item.id);
     seenKeys.add(normKey);
     merged.push(item);
@@ -251,10 +251,10 @@ function mergeDedupTracks(primary: OnlineTrackIpc[], secondary: OnlineTrackIpc[]
   for (const item of primary) pushIfNew(item);
   for (const item of secondary) pushIfNew(item);
 
-  // Full tracks first (YouTube Official, Audius, Jamendo), then clearly labeled 30s Previews
-  const full = merged.filter((t) => !t.isPreview);
-  const previews = merged.filter((t) => t.isPreview);
-  return [...full, ...previews];
+  // Keep original catalog tracks first in search results, followed by Audius & Jamendo
+  const originals = merged.filter((t) => t.providerId === 'itunes_preview');
+  const others = merged.filter((t) => t.providerId !== 'itunes_preview');
+  return [...originals, ...others];
 }
 
 export async function resolveYouTubeForSong(
@@ -391,11 +391,11 @@ export async function searchGlobalCatalog(
 
   const jamendoPromise = searchJamendoCatalog(trimmed, Math.min(10, limit));
   const webPromise = Promise.all([
-    fetchAudiusSearchDirect(trimmed, limit),
     fetchItunesSearchDirect(trimmed, limit),
+    fetchAudiusSearchDirect(trimmed, limit),
     jamendoPromise,
-  ]).then(([audius, itunes, jamendo]) => {
-    const combined = mergeDedupTracks([...audius, ...jamendo], itunes);
+  ]).then(([itunes, audius, jamendo]) => {
+    const combined = mergeDedupTracks(itunes, [...audius, ...jamendo]);
     if (combined.length > 0) {
       onPreliminaryResults?.(combined);
     }
@@ -409,30 +409,8 @@ export async function searchGlobalCatalog(
       .catch(() => [] as OnlineTrackIpc[]);
 
     const [webItems, rustItems] = await Promise.all([webPromise, rustPromise]);
-    // Prefer Rust-resolved YouTube Full tracks first, then merge any extra WebView hits
-    return mergeDedupTracks(rustItems, webItems);
+    return mergeDedupTracks(webItems, rustItems);
   }
 
-  const webItems = await webPromise;
-
-  // If YouTube Data API v3 key is configured in browser mode, upgrade top 3 catalog hits immediately
-  if (getStoredYouTubeApiKey() && webItems.length > 0) {
-    const previewCandidates = webItems.filter((t) => t.isPreview).slice(0, 3);
-    await Promise.all(
-      previewCandidates.map(async (item) => {
-        const yt = await resolveYouTubeForSong(item.title, item.artistName);
-        if (yt) {
-          item.providerId = 'youtube';
-          item.providerName = 'YouTube Official';
-          item.durationMs = item.fullDurationMs ?? item.durationMs;
-          item.streamUrl = `youtube://${yt.videoId}`;
-          item.youtubeVideoId = yt.videoId;
-          item.youtubeCandidates = yt.candidates;
-          item.isPreview = false;
-        }
-      })
-    );
-  }
-
-  return mergeDedupTracks(webItems, []);
+  return await webPromise;
 }

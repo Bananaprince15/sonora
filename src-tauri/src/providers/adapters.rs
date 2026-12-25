@@ -1719,15 +1719,8 @@ pub async fn search_global_music(query: &str, limit: usize) -> SonoraResult<Vec<
         Some(parse_itunes_tracks_json(&json))
     };
 
-    let yt_direct_fut = async {
-        resolve_youtube_video_candidates(&format!("{trimmed} official audio"), None, 4)
-            .await
-            .ok()
-            .flatten()
-    };
-
-    let (audius_res, itunes_res, yt_direct) = tokio::join!(audius_fut, itunes_fut, yt_direct_fut);
-    if audius_res.is_none() && itunes_res.is_none() && yt_direct.is_none() {
+    let (audius_res, itunes_res) = tokio::join!(audius_fut, itunes_fut);
+    if audius_res.is_none() && itunes_res.is_none() {
         return Err(SonoraError::ProviderUnavailable(
             "Global music providers are unreachable. Check your internet connection.".into(),
         ));
@@ -1735,66 +1728,13 @@ pub async fn search_global_music(query: &str, limit: usize) -> SonoraResult<Vec<
 
     let mut combined = Vec::new();
 
-    // Upgrade the top mainstream catalog matches with embed-verified YouTube full playback
-    if let Some(mut catalog_tracks) = itunes_res {
-        // Resolve official YouTube video IDs concurrently for the top 3 mainstream catalog tracks
-        let top_count = catalog_tracks.len().min(3);
-        let mut resolve_futs = Vec::with_capacity(top_count);
-        for item in catalog_tracks.iter().take(top_count) {
-            let lookup_q = format!("{} {} official audio", item.title, item.artist_name);
-            resolve_futs.push(async move {
-                resolve_youtube_video_candidates(&lookup_q, None, 3)
-                    .await
-                    .ok()
-                    .flatten()
-            });
-        }
-        let resolved_matches = futures_util::future::join_all(resolve_futs).await;
-        for (idx, maybe_yt) in resolved_matches.into_iter().enumerate() {
-            if let (Some(track), Some(yt)) = (catalog_tracks.get_mut(idx), maybe_yt) {
-                track.provider_id = "youtube".into();
-                track.provider_name = "YouTube Official".into();
-                track.duration_ms = track.full_duration_ms;
-                track.stream_url = format!("youtube://{}", yt.video_id);
-                track.youtube_video_id = Some(yt.video_id);
-                track.youtube_candidates = yt.candidates;
-                track.is_preview = false;
-            }
-        }
-
-        // Put upgraded full-song mainstream hits first, followed by Audius free full tracks,
-        // and any remaining catalog tracks (which resolve YouTube on-demand when clicked or label clearly if preview-only).
-        let (upgraded, remaining): (Vec<_>, Vec<_>) =
-            catalog_tracks.into_iter().partition(|t| !t.is_preview);
-        combined.extend(upgraded);
-        if let Some(full_audius) = audius_res {
-            combined.extend(full_audius);
-        }
-        combined.extend(remaining);
-    } else {
-        if let Some(yt) = yt_direct {
-            combined.push(OnlineTrackRecord {
-                id: format!("youtube:{}", yt.video_id),
-                provider_id: "youtube".into(),
-                provider_name: "YouTube Official".into(),
-                title: yt.title,
-                artist_name: yt.channel_title,
-                album_title: "YouTube Official Video".into(),
-                duration_ms: 0,
-                full_duration_ms: 0,
-                artwork_url: Some(yt.thumbnail_url),
-                stream_url: format!("youtube://{}", yt.video_id),
-                preview_url: None,
-                youtube_video_id: Some(yt.video_id),
-                youtube_candidates: yt.candidates,
-                genre: None,
-                is_preview: false,
-                downloadable: false,
-            });
-        }
-        if let Some(full_audius) = audius_res {
-            combined.extend(full_audius);
-        }
+    // Put original mainstream catalog songs first, followed by Audius free full tracks.
+    // Do not auto-convert search results to YouTube video playback.
+    if let Some(catalog_tracks) = itunes_res {
+        combined.extend(catalog_tracks);
+    }
+    if let Some(full_audius) = audius_res {
+        combined.extend(full_audius);
     }
 
     Ok(combined)
