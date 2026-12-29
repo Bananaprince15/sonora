@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { FileUp, MicVocal, PenLine, RefreshCw } from 'lucide-react';
+import { FileUp, Languages, MicVocal, PenLine, RefreshCw } from 'lucide-react';
 import { Button, Skeleton } from '@/components/ui';
 import { useLyricsStore } from '@/stores/lyricsStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import { formatDuration } from '@/utils/format';
+import { containsNonLatinScript, transliterateLyricLine } from '@/utils/lyricsTransliterate';
 
 interface LyricsViewProps {
   compact?: boolean;
@@ -15,7 +16,9 @@ interface LyricsViewProps {
 /**
  * Shared auto-loading synced & plain lyrics experience:
  * - Automatically loads LRCLIB (cleaned title/artist + full duration + search fallback) on track start.
+ * - Cached locally in Android Room DB / SQLite / localStorage for offline playback.
  * - Highlights active synced line and auto-scrolls smoothly; tap any line to seek immediately.
+ * - Includes Translate / Romanise toggle showing transliterated lines below foreign-language lyrics.
  * - When unavailable, displays "No lyrics found" and lets the user paste text/LRC or import a `.lrc` file.
  */
 export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekLine }) => {
@@ -23,6 +26,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekL
   const positionMs = usePlayerStore((s) => s.positionMs);
   const seek = usePlayerStore((s) => s.seek);
   const animationsEnabled = useUiStore((s) => s.animationsEnabled);
+  const romaniseLyrics = useUiStore((s) => s.romaniseLyrics);
+  const updateUiPrefs = useUiStore((s) => s.updateUiPrefs);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const { trackId, status, record, syncedLines, loadForTrack, saveCustomLyrics } = useLyricsStore();
@@ -30,9 +35,14 @@ export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekL
   const [editorOpen, setEditorOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showTranslation, setShowTranslation] = useState<boolean>(romaniseLyrics);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const userScrolledAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    setShowTranslation(romaniseLyrics);
+  }, [romaniseLyrics]);
 
   // Ensure lyrics are loaded whenever this view mounts or track changes
   useEffect(() => {
@@ -52,6 +62,11 @@ export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekL
     }
     return active;
   }, [syncedLines, positionMs]);
+
+  const hasForeignLyrics = useMemo(() => {
+    if (syncedLines.some((l) => containsNonLatinScript(l.text))) return true;
+    return record?.plainLyrics ? containsNonLatinScript(record.plainLyrics) : false;
+  }, [syncedLines, record]);
 
   useEffect(() => {
     if (activeLineIdx < 0) return;
@@ -145,6 +160,27 @@ export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekL
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <Button
+            variant={showTranslation ? 'primary' : 'ghost'}
+            size="sm"
+            aria-pressed={showTranslation}
+            aria-label="Toggle transliteration and translation"
+            leftIcon={<Languages size={14} />}
+            onClick={() => {
+              const next = !showTranslation;
+              setShowTranslation(next);
+              updateUiPrefs({ romaniseLyrics: next });
+              if (next && !hasForeignLyrics) {
+                pushToast({
+                  tone: 'info',
+                  title: 'Latin script detected',
+                  description: 'Transliterated lines appear automatically beneath foreign-language lyrics.',
+                });
+              }
+            }}
+          >
+            {showTranslation ? 'Translit On' : 'Translate'}
+          </Button>
+          <Button
             variant="ghost"
             size="sm"
             leftIcon={<RefreshCw size={14} />}
@@ -233,6 +269,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekL
           {syncedLines.map((line, idx) => {
             const isActive = idx === activeLineIdx;
             const isPast = idx < activeLineIdx;
+            const romanLine = showTranslation ? transliterateLyricLine(line.text) : null;
             return (
               <motion.button
                 key={`${line.timeMs}-${idx}`}
@@ -255,7 +292,21 @@ export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekL
                   onSeekLine?.();
                 }}
               >
-                <span className="sn-lyric-line__text">{line.text || '♪'}</span>
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start', textAlign: 'left', flex: 1 }}>
+                  <span className="sn-lyric-line__text">{line.text || '♪'}</span>
+                  {romanLine && (
+                    <span
+                      style={{
+                        fontSize: compact ? 13 : 14.5,
+                        fontWeight: 500,
+                        color: isActive ? 'rgba(255,255,255,0.84)' : 'var(--text-secondary)',
+                        letterSpacing: '0.01em',
+                      }}
+                    >
+                      {romanLine}
+                    </span>
+                  )}
+                </span>
                 <span className="sn-lyric-line__time tabular-nums">{formatDuration(line.timeMs)}</span>
               </motion.button>
             );
@@ -265,9 +316,23 @@ export const LyricsView: React.FC<LyricsViewProps> = ({ compact = false, onSeekL
 
       {/* Plain Lyrics Fallback */}
       {syncedLines.length === 0 && record?.plainLyrics && (
-        <pre className={`sn-lyrics-plain ${compact ? 'sn-lyrics-plain--compact' : ''}`.trim()}>
-          {record.plainLyrics}
-        </pre>
+        <div className={`sn-lyrics-plain ${compact ? 'sn-lyrics-plain--compact' : ''}`.trim()}>
+          {showTranslation
+            ? record.plainLyrics.split(/\r?\n/).map((plainLine, i) => {
+                const tr = transliterateLyricLine(plainLine);
+                return (
+                  <div key={i} style={{ marginBottom: tr ? 10 : 4 }}>
+                    <div>{plainLine || '\u00A0'}</div>
+                    {tr && (
+                      <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginTop: 1 }}>
+                        {tr}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            : record.plainLyrics}
+        </div>
       )}
 
       {/* Honest "No lyrics found" State with Paste & Import .lrc */}

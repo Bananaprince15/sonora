@@ -11,6 +11,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * Thrown when the user has not configured a REST API Server URL in Settings yet.
@@ -19,14 +20,26 @@ class ServerUrlNotConfiguredException :
     IllegalStateException("No Server URL configured. Open Settings to enter your API server URL.")
 
 /**
- * Persistent SharedPreferences store for the user-configurable REST API Server URL.
+ * Persistent SharedPreferences store for the primary REST API Server URL and optional backup URLs.
+ * Automatically prepends `https://` when a scheme is omitted.
  */
 object RemoteServerPrefs {
     private const val PREFS_NAME = "sonora_remote_api_prefs"
     private const val KEY_SERVER_URL = "server_base_url"
+    private const val KEY_BACKUP_URLS = "backup_server_urls_json"
 
     fun normalizeUrl(raw: String): String {
-        return raw.trim().trimEnd('/')
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        val withScheme = if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        return withScheme.trimEnd('/')
     }
 
     fun getServerUrl(context: Context): String {
@@ -47,7 +60,65 @@ object RemoteServerPrefs {
         }
         return normalized
     }
+
+    fun getBackupServerUrls(context: Context): List<String> {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_BACKUP_URLS, "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val u = normalizeUrl(arr.optString(i, ""))
+                if (u.isNotEmpty() && !out.contains(u)) {
+                    out.add(u)
+                }
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun setBackupServerUrls(context: Context, rawUrls: List<String>): List<String> {
+        val clean = rawUrls.map { normalizeUrl(it) }.filter { it.isNotEmpty() }.distinct()
+        try {
+            val arr = JSONArray()
+            clean.forEach { arr.put(it) }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(KEY_BACKUP_URLS, arr.toString()).apply()
+        } catch (_: Throwable) {
+        }
+        return clean
+    }
+
+    fun getAllConfiguredServers(context: Context): List<String> {
+        val all = mutableListOf<String>()
+        val primary = getServerUrl(context)
+        if (primary.isNotEmpty()) all.add(primary)
+        for (backup in getBackupServerUrls(context)) {
+            if (!all.contains(backup)) all.add(backup)
+        }
+        return all
+    }
 }
+
+data class ItunesCatalogTrack(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val artworkUrl: String?,
+    val releaseYear: Int?,
+    val genre: String?,
+    val previewUrl: String?
+)
+
+data class ItunesSearchOutcome(
+    val ok: Boolean,
+    val tracks: List<ItunesCatalogTrack> = emptyList(),
+    val errorMessage: String? = null
+)
 
 /**
  * Structured response envelope used by the WebView JS bridge for clean error & retry UI.
@@ -56,12 +127,29 @@ data class RemoteSearchOutcome(
     val ok: Boolean,
     val tracks: List<AudioTrack> = emptyList(),
     val errorCode: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val usedServerUrl: String? = null
+)
+
+data class RemoteServerCheck(
+    val url: String,
+    val ok: Boolean,
+    val message: String
 )
 
 data class RemoteTestOutcome(
     val ok: Boolean,
-    val message: String
+    val message: String,
+    val checks: List<RemoteServerCheck> = emptyList()
+)
+
+data class ResolvedOfficialTrack(
+    val matchedTrackId: String,
+    val matchedTitle: String,
+    val matchedChannel: String,
+    val serverUrl: String,
+    val serverIndex: Int,
+    val stream: AudioStream
 )
 
 private data class HttpResponsePayload(
@@ -70,9 +158,12 @@ private data class HttpResponsePayload(
 )
 
 /**
- * Implementation of [AudioSourceRepository] backed by OkHttp and a user-configurable REST API server
- * supporting both Piped (`/search`, `/streams/{id}`) and Invidious (`/api/v1/search`, `/api/v1/videos/{id}`)
- * API formats with automatic fallback.
+ * Implementation of [AudioSourceRepository] backed by OkHttp with:
+ * - Official iTunes Search API catalog lookup (clean metadata + 600x600 artwork)
+ * - Smart anti-remix official-track matching (`- Topic`, `VEVO`, artist match, ±15s duration)
+ * - Both Piped (`/search`, `/streams/{id}`) and Invidious (`/api/v1/search`, `/api/v1/videos/{id}`) support
+ * - Multi-server failover & 1x automatic retry on HTTP 403/404 or 12s timeout
+ * - Instant offline playback lookup from Room DB
  */
 class RemoteAudioSourceRepository(
     private val context: Context
@@ -81,12 +172,26 @@ class RemoteAudioSourceRepository(
     companion object {
         private const val MOBILE_USER_AGENT = "Mozilla/5.0 (Android 14; Mobile)"
 
+        private val BANNED_MODIFIERS = listOf(
+            "remix" to Regex("\\bremix\\b", RegexOption.IGNORE_CASE),
+            "slowed" to Regex("\\bslowed\\b", RegexOption.IGNORE_CASE),
+            "reverb" to Regex("\\breverb\\b", RegexOption.IGNORE_CASE),
+            "sped up" to Regex("\\bsped\\s*up\\b", RegexOption.IGNORE_CASE),
+            "nightcore" to Regex("\\bnightcore\\b", RegexOption.IGNORE_CASE),
+            "8d" to Regex("\\b8d\\b", RegexOption.IGNORE_CASE),
+            "cover" to Regex("\\bcover\\b", RegexOption.IGNORE_CASE),
+            "karaoke" to Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE),
+            "instrumental" to Regex("\\binstrumental\\b", RegexOption.IGNORE_CASE),
+            "mashup" to Regex("\\bmashup\\b", RegexOption.IGNORE_CASE),
+            "live" to Regex("\\blive\\b", RegexOption.IGNORE_CASE)
+        )
+
         private val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
                 .writeTimeout(12, TimeUnit.SECONDS)
-                .callTimeout(16, TimeUnit.SECONDS)
+                .callTimeout(15, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
@@ -105,100 +210,279 @@ class RemoteAudioSourceRepository(
             }
             return trimmed.substringAfterLast('/').substringBefore('?').trim()
         }
+
+        private fun normalizeText(raw: String): String {
+            return raw.lowercase()
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        /**
+         * Scores a candidate stream item against an official track's metadata.
+         * Returns `Int.MIN_VALUE` if the candidate contains a banned modifier (remix, slowed, reverb,
+         * sped up, nightcore, 8d, cover, karaoke, instrumental, mashup, live) absent from the official title.
+         */
+        fun scoreOfficialAudioCandidate(
+            candidateTitle: String,
+            candidateChannel: String,
+            candidateDurationMs: Long,
+            officialTitle: String,
+            officialArtist: String,
+            officialDurationMs: Long
+        ): Int {
+            val officialTitleLower = officialTitle.lowercase()
+            val candidateTitleLower = candidateTitle.lowercase()
+
+            for ((_, regex) in BANNED_MODIFIERS) {
+                if (regex.containsMatchIn(candidateTitleLower) && !regex.containsMatchIn(officialTitleLower)) {
+                    return Int.MIN_VALUE
+                }
+            }
+
+            var score = 0
+            val candTitleNorm = normalizeText(candidateTitle)
+            val candChanNorm = normalizeText(candidateChannel)
+            val offTitleNorm = normalizeText(officialTitle)
+            val offArtistNorm = normalizeText(officialArtist)
+            val rawChanTrim = candidateChannel.trim()
+
+            // Prioritize official label/artist channels
+            when {
+                rawChanTrim.endsWith(" - Topic", ignoreCase = true) -> score += 120
+                rawChanTrim.contains("VEVO", ignoreCase = true) -> score += 100
+                offArtistNorm.isNotEmpty() && candChanNorm == offArtistNorm -> score += 90
+                offArtistNorm.isNotEmpty() && candChanNorm.contains(offArtistNorm) -> score += 55
+            }
+
+            // Title match quality
+            when {
+                offTitleNorm.isNotEmpty() && candTitleNorm == offTitleNorm -> score += 80
+                offTitleNorm.isNotEmpty() && candTitleNorm.contains(offTitleNorm) -> score += 60
+            }
+
+            if (candidateTitleLower.contains("official audio")) {
+                score += 30
+            } else if (candidateTitleLower.contains("official video") || candidateTitleLower.contains("music video")) {
+                score += 8
+            }
+
+            // Duration proximity (±15s preferred)
+            if (officialDurationMs > 0L && candidateDurationMs > 0L) {
+                val diffSec = abs(candidateDurationMs - officialDurationMs) / 1000L
+                score += when {
+                    diffSec <= 5L -> 100
+                    diffSec <= 15L -> 80
+                    diffSec <= 30L -> 20
+                    diffSec <= 90L -> -45
+                    else -> -100
+                }
+            }
+
+            return score
+        }
+
+        private fun isRetryableStatus(code: Int): Boolean {
+            return code == 403 || code == 404 || code == 408 || code == 429 || code in 500..504
+        }
     }
 
+    suspend fun searchItunesCatalog(query: String, limit: Int = 25): ItunesSearchOutcome =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.isEmpty()) return@withContext ItunesSearchOutcome(ok = true, tracks = emptyList())
+
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val url = "https://itunes.apple.com/search?term=$encoded&media=music&entity=song&limit=$limit"
+            val result = executeGet(url)
+            val payload = result.getOrElse { err ->
+                return@withContext ItunesSearchOutcome(
+                    ok = false,
+                    errorMessage = if (err is SocketTimeoutException) {
+                        "iTunes catalog search timed out after 12s."
+                    } else {
+                        err.localizedMessage ?: "Failed to search official music catalog."
+                    }
+                )
+            }
+            if (payload.statusCode != 200) {
+                return@withContext ItunesSearchOutcome(
+                    ok = false,
+                    errorMessage = "iTunes Search returned HTTP ${payload.statusCode}"
+                )
+            }
+
+            try {
+                val root = JSONObject(payload.body)
+                val results = root.optJSONArray("results") ?: JSONArray()
+                val tracks = mutableListOf<ItunesCatalogTrack>()
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val rawId = item.optLong("trackId", 0L)
+                    if (rawId <= 0L) continue
+                    val title = item.optString("trackName", "").trim()
+                    val artist = item.optString("artistName", "").trim()
+                    if (title.isEmpty() || artist.isEmpty()) continue
+                    val album = item.optString("collectionName", "Single").ifBlank { "Single" }
+                    val durMs = item.optLong("trackTimeMillis", 0L).coerceAtLeast(0L)
+                    val artRaw = item.optString("artworkUrl100", "").trim()
+                    val art600 = artRaw
+                        .replace("100x100bb", "600x600bb")
+                        .replace("100x100", "600x600")
+                        .takeIf { it.isNotBlank() && it != "null" }
+                    val releaseDate = item.optString("releaseDate", "")
+                    val releaseYear = releaseDate.take(4).toIntOrNull()
+                    val genre = item.optString("primaryGenreName", "").takeIf { it.isNotBlank() && it != "null" }
+                    val previewUrl = item.optString("previewUrl", "").takeIf { it.isNotBlank() && it != "null" }
+
+                    tracks.add(
+                        ItunesCatalogTrack(
+                            id = "itunes:$rawId",
+                            title = title,
+                            artist = artist,
+                            album = album,
+                            durationMs = durMs,
+                            artworkUrl = art600,
+                            releaseYear = releaseYear,
+                            genre = genre,
+                            previewUrl = previewUrl
+                        )
+                    )
+                }
+                ItunesSearchOutcome(ok = true, tracks = tracks)
+            } catch (err: Throwable) {
+                ItunesSearchOutcome(ok = false, errorMessage = "Invalid iTunes Search JSON: ${err.localizedMessage}")
+            }
+        }
+
     suspend fun testConnection(): RemoteTestOutcome = withContext(Dispatchers.IO) {
-        val baseUrl = RemoteServerPrefs.getServerUrl(context)
-        if (baseUrl.isBlank()) {
+        val servers = RemoteServerPrefs.getAllConfiguredServers(context)
+        if (servers.isEmpty()) {
             return@withContext RemoteTestOutcome(
                 ok = false,
                 message = "No Server URL saved. Enter a URL and tap Save Server URL first."
             )
         }
 
+        val checks = servers.map { baseUrl -> checkSingleServer(baseUrl) }
+        val connectedCount = checks.count { it.ok }
+        val summary = if (checks.size == 1) {
+            checks[0].message
+        } else {
+            checks.mapIndexed { idx, c ->
+                val label = if (idx == 0) "Primary" else "Backup $idx"
+                "$label (${c.url}): ${c.message}"
+            }.joinToString(" | ")
+        }
+
+        RemoteTestOutcome(
+            ok = connectedCount > 0,
+            message = if (connectedCount > 0 && checks.size == 1) "Connected" else summary,
+            checks = checks
+        )
+    }
+
+    private fun checkSingleServer(baseUrl: String): RemoteServerCheck {
         val pipedRes = executeGet("$baseUrl/search?q=test&filter=music_songs")
         pipedRes.onSuccess { payload ->
             if (payload.statusCode == 200) {
-                return@withContext RemoteTestOutcome(ok = true, message = "Connected")
+                return RemoteServerCheck(url = baseUrl, ok = true, message = "Connected")
             }
             if (payload.statusCode == 404) {
                 val invidiousRes = executeGet("$baseUrl/api/v1/search?q=test&type=video")
                 invidiousRes.onSuccess { invPayload ->
-                    return@withContext if (invPayload.statusCode == 200) {
-                        RemoteTestOutcome(ok = true, message = "Connected")
+                    return if (invPayload.statusCode == 200) {
+                        RemoteServerCheck(url = baseUrl, ok = true, message = "Connected")
                     } else {
-                        RemoteTestOutcome(
+                        RemoteServerCheck(
+                            url = baseUrl,
                             ok = false,
-                            message = "HTTP ${invPayload.statusCode} from $baseUrl/api/v1/search"
+                            message = "HTTP ${invPayload.statusCode} from /api/v1/search"
                         )
                     }
                 }.onFailure { err ->
-                    return@withContext RemoteTestOutcome(
+                    return RemoteServerCheck(
+                        url = baseUrl,
                         ok = false,
-                        message = err.localizedMessage ?: err.javaClass.simpleName
+                        message = if (err is SocketTimeoutException) "Timed out (12s)" else (err.localizedMessage ?: err.javaClass.simpleName)
                     )
                 }
             }
-            return@withContext RemoteTestOutcome(
-                ok = false,
-                message = "HTTP ${payload.statusCode} from $baseUrl"
-            )
+            return RemoteServerCheck(url = baseUrl, ok = false, message = "HTTP ${payload.statusCode}")
         }.onFailure { err ->
-            return@withContext RemoteTestOutcome(
+            return RemoteServerCheck(
+                url = baseUrl,
                 ok = false,
-                message = err.localizedMessage ?: err.javaClass.simpleName
+                message = if (err is SocketTimeoutException) "Timed out (12s)" else (err.localizedMessage ?: err.javaClass.simpleName)
             )
         }
-
-        RemoteTestOutcome(ok = false, message = "Connection failed")
+        return RemoteServerCheck(url = baseUrl, ok = false, message = "Connection failed")
     }
 
     override suspend fun searchTracks(query: String): List<AudioTrack> {
         return searchTracksDetailed(query).tracks
     }
 
-    suspend fun searchTracksDetailed(query: String): RemoteSearchOutcome = withContext(Dispatchers.IO) {
-        val baseUrl = RemoteServerPrefs.getServerUrl(context)
-        if (baseUrl.isBlank()) {
-            return@withContext RemoteSearchOutcome(
+    suspend fun searchTracksDetailed(query: String, startServerIndex: Int = 0): RemoteSearchOutcome =
+        withContext(Dispatchers.IO) {
+            val servers = RemoteServerPrefs.getAllConfiguredServers(context)
+            if (servers.isEmpty()) {
+                return@withContext RemoteSearchOutcome(
+                    ok = false,
+                    errorCode = "no_server_url",
+                    errorMessage = "No Server URL configured. Open Settings to enter your server URL."
+                )
+            }
+
+            val cleanQuery = query.trim()
+            if (cleanQuery.isEmpty()) {
+                return@withContext RemoteSearchOutcome(ok = true, tracks = emptyList())
+            }
+
+            val errors = mutableListOf<String>()
+            var lastCode = "network_error"
+
+            for (i in startServerIndex.coerceIn(0, servers.size - 1) until servers.size) {
+                val baseUrl = servers[i]
+                val outcome = searchOnSingleServer(baseUrl, cleanQuery)
+                if (outcome.ok) {
+                    return@withContext outcome.copy(usedServerUrl = baseUrl)
+                }
+                lastCode = outcome.errorCode ?: lastCode
+                errors.add("$baseUrl → ${outcome.errorMessage ?: "error"}")
+            }
+
+            RemoteSearchOutcome(
                 ok = false,
-                errorCode = "no_server_url",
-                errorMessage = "No Server URL configured. Open Settings to enter your server URL."
+                errorCode = lastCode,
+                errorMessage = errors.joinToString("; ")
             )
         }
 
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty()) {
-            return@withContext RemoteSearchOutcome(ok = true, tracks = emptyList())
-        }
-
+    private fun searchOnSingleServer(baseUrl: String, cleanQuery: String): RemoteSearchOutcome {
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
         val pipedUrl = "$baseUrl/search?q=$encoded&filter=music_songs"
 
         val pipedResult = executeGet(pipedUrl)
         val pipedPayload = pipedResult.getOrElse { err ->
             val code = if (err is SocketTimeoutException) "timeout" else "network_error"
-            return@withContext RemoteSearchOutcome(
-                ok = false,
-                errorCode = code,
-                errorMessage = err.localizedMessage ?: "Failed to connect to server"
-            )
+            val msg = if (err is SocketTimeoutException) "Timed out after 12s" else (err.localizedMessage ?: "Failed to connect")
+            return RemoteSearchOutcome(ok = false, errorCode = code, errorMessage = msg)
         }
 
         if (pipedPayload.statusCode == 200) {
             val parsed = parsePipedSearchJson(pipedPayload.body)
             if (parsed != null) {
-                return@withContext RemoteSearchOutcome(ok = true, tracks = parsed)
+                return RemoteSearchOutcome(ok = true, tracks = parsed, usedServerUrl = baseUrl)
             }
-            // Failed to parse Piped JSON -> fall back to Invidious search endpoint
-            return@withContext searchInvidiousFallback(baseUrl, encoded, "Invalid Piped search JSON")
+            return searchInvidiousFallback(baseUrl, encoded, "Invalid Piped search JSON")
         }
 
         if (pipedPayload.statusCode == 404) {
-            return@withContext searchInvidiousFallback(baseUrl, encoded, "HTTP 404 on /search")
+            return searchInvidiousFallback(baseUrl, encoded, "HTTP 404 on /search")
         }
 
-        RemoteSearchOutcome(
+        return RemoteSearchOutcome(
             ok = false,
             errorCode = "http_error",
             errorMessage = "HTTP ${pipedPayload.statusCode} from /search"
@@ -231,13 +515,212 @@ class RemoteAudioSourceRepository(
 
         val parsed = parseInvidiousSearchJson(invPayload.body)
         return if (parsed != null) {
-            RemoteSearchOutcome(ok = true, tracks = parsed)
+            RemoteSearchOutcome(ok = true, tracks = parsed, usedServerUrl = baseUrl)
         } else {
             RemoteSearchOutcome(
                 ok = false,
                 errorCode = "parse_error",
                 errorMessage = "Invalid JSON from /api/v1/search"
             )
+        }
+    }
+
+    suspend fun matchAndResolveOfficialTrack(
+        officialTrackId: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        startServerIndex: Int = 0
+    ): Result<AudioStream> {
+        return matchAndResolveOfficialTrackDetailed(
+            officialTrackId = officialTrackId,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            startServerIndex = startServerIndex
+        ).map { it.stream }
+    }
+
+    suspend fun matchAndResolveOfficialTrackDetailed(
+        officialTrackId: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        startServerIndex: Int = 0
+    ): Result<ResolvedOfficialTrack> = withContext(Dispatchers.IO) {
+        // 1) Check offline local Room cache first for instant playback
+        OfflineDownloadManager.getLocalAudioUri(context, officialTrackId)?.let { localUri ->
+            return@withContext Result.success(
+                ResolvedOfficialTrack(
+                    matchedTrackId = officialTrackId,
+                    matchedTitle = title,
+                    matchedChannel = "Offline Cache",
+                    serverUrl = "local://offline",
+                    serverIndex = -1,
+                    stream = AudioStream(url = localUri, mimeType = null, bitrateKbps = null, sampleRateHz = null)
+                )
+            )
+        }
+
+        val servers = RemoteServerPrefs.getAllConfiguredServers(context)
+        if (servers.isEmpty()) {
+            return@withContext Result.failure(ServerUrlNotConfiguredException())
+        }
+
+        val queryPrimary = "$title $artist official audio".trim()
+        val queryTopic = "$title $artist - Topic".trim()
+        val errors = mutableListOf<String>()
+
+        val safeStart = startServerIndex.coerceIn(0, servers.size - 1)
+        for (idx in safeStart until servers.size) {
+            val baseUrl = servers[idx]
+            val queries = listOf(queryPrimary, queryTopic)
+            for (q in queries) {
+                val searchRes = searchOnSingleServer(baseUrl, q)
+                if (!searchRes.ok) {
+                    errors.add("$baseUrl ($q): ${searchRes.errorMessage}")
+                    continue
+                }
+                val best = searchRes.tracks
+                    .map { candidate ->
+                        candidate to scoreOfficialAudioCandidate(
+                            candidateTitle = candidate.title,
+                            candidateChannel = candidate.artist,
+                            candidateDurationMs = candidate.durationMs,
+                            officialTitle = title,
+                            officialArtist = artist,
+                            officialDurationMs = durationMs
+                        )
+                    }
+                    .filter { it.second != Int.MIN_VALUE }
+                    .sortedByDescending { it.second }
+                    .map { it.first }
+
+                if (best.isEmpty()) {
+                    errors.add("$baseUrl ($q): no non-remix official match found")
+                    continue
+                }
+
+                // Try top match (with 1x retry on retryable errors inside resolveOnSingleServerWithRetry)
+                for (candidate in best.take(2)) {
+                    val resolved = resolveOnSingleServerWithRetry(baseUrl, candidate.id)
+                    if (resolved.isSuccess) {
+                        return@withContext Result.success(
+                            ResolvedOfficialTrack(
+                                matchedTrackId = candidate.id,
+                                matchedTitle = candidate.title,
+                                matchedChannel = candidate.artist,
+                                serverUrl = baseUrl,
+                                serverIndex = idx,
+                                stream = resolved.getOrThrow()
+                            )
+                        )
+                    } else {
+                        errors.add("$baseUrl stream ${candidate.id}: ${resolved.exceptionOrNull()?.localizedMessage}")
+                    }
+                }
+            }
+        }
+
+        Result.failure(
+            IOException(
+                if (errors.isEmpty()) {
+                    "No official audio stream found for '$title — $artist'."
+                } else {
+                    errors.takeLast(3).joinToString(" | ")
+                }
+            )
+        )
+    }
+
+    override suspend fun resolveStreamUrl(trackId: String): Result<AudioStream> {
+        return resolveStreamUrl(trackId, startServerIndex = 0)
+    }
+
+    suspend fun resolveStreamUrl(trackId: String, startServerIndex: Int = 0): Result<AudioStream> =
+        withContext(Dispatchers.IO) {
+            OfflineDownloadManager.getLocalAudioUri(context, trackId)?.let { localUri ->
+                return@withContext Result.success(
+                    AudioStream(url = localUri, mimeType = null, bitrateKbps = null, sampleRateHz = null)
+                )
+            }
+
+            val servers = RemoteServerPrefs.getAllConfiguredServers(context)
+            if (servers.isEmpty()) {
+                return@withContext Result.failure(ServerUrlNotConfiguredException())
+            }
+
+            val cleanId = trackId.removePrefix("remote:").trim()
+            if (cleanId.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Empty trackId"))
+            }
+
+            val errors = mutableListOf<String>()
+            val safeStart = startServerIndex.coerceIn(0, servers.size - 1)
+            for (idx in safeStart until servers.size) {
+                val baseUrl = servers[idx]
+                val res = resolveOnSingleServerWithRetry(baseUrl, cleanId)
+                if (res.isSuccess) {
+                    return@withContext res
+                }
+                errors.add("$baseUrl → ${res.exceptionOrNull()?.localizedMessage ?: "failed"}")
+            }
+
+            Result.failure(IOException(errors.joinToString(" | ")))
+        }
+
+    private fun resolveOnSingleServerWithRetry(baseUrl: String, cleanId: String): Result<AudioStream> {
+        var lastError: Throwable? = null
+        for (attempt in 0..1) {
+            val res = resolveOnSingleServer(baseUrl, cleanId)
+            if (res.isSuccess) return res
+            lastError = res.exceptionOrNull()
+            val msg = lastError?.message.orEmpty()
+            val retryable = lastError is SocketTimeoutException ||
+                msg.contains("403") || msg.contains("404") || msg.contains("50") || msg.contains("Timed out")
+            if (!retryable || attempt == 1) break
+        }
+        return Result.failure(lastError ?: IOException("Stream resolution failed on $baseUrl"))
+    }
+
+    private fun resolveOnSingleServer(baseUrl: String, cleanId: String): Result<AudioStream> {
+        val encodedId = URLEncoder.encode(cleanId, "UTF-8")
+        val pipedUrl = "$baseUrl/streams/$encodedId"
+
+        val pipedResult = executeGet(pipedUrl)
+        pipedResult.onSuccess { payload ->
+            if (payload.statusCode == 200) {
+                parsePipedStreamsJson(payload.body)?.let { stream ->
+                    return Result.success(stream)
+                }
+            }
+        }
+
+        // Fallback to Invidious /api/v1/videos/{trackId}
+        val invidiousUrl = "$baseUrl/api/v1/videos/$encodedId"
+        val invResult = executeGet(invidiousUrl)
+        val invPayload = invResult.getOrElse { err ->
+            val pipedErr = pipedResult.exceptionOrNull()?.let {
+                if (it is SocketTimeoutException) "Timed out (12s)" else it.localizedMessage
+            } ?: pipedResult.getOrNull()?.let { "HTTP ${it.statusCode}" } ?: "unknown error"
+            val invErr = if (err is SocketTimeoutException) "Timed out (12s)" else (err.localizedMessage ?: err.javaClass.simpleName)
+            return Result.failure(IOException("Piped ($pipedErr) & Invidious ($invErr) failed."))
+        }
+
+        if (invPayload.statusCode != 200) {
+            val pipedStatus = pipedResult.getOrNull()?.statusCode?.let { "Piped HTTP $it" }
+                ?: (pipedResult.exceptionOrNull()?.localizedMessage ?: "Piped failed")
+            val codeNote = if (isRetryableStatus(invPayload.statusCode)) "HTTP ${invPayload.statusCode}" else "HTTP ${invPayload.statusCode}"
+            return Result.failure(
+                IOException("$pipedStatus; Invidious /api/v1/videos/$cleanId returned $codeNote")
+            )
+        }
+
+        val invStream = parseInvidiousStreamsJson(invPayload.body)
+        return if (invStream != null) {
+            Result.success(invStream)
+        } else {
+            Result.failure(IOException("No playable audio streams found in /streams or /api/v1/videos for '$cleanId'."))
         }
     }
 
@@ -310,57 +793,6 @@ class RemoteAudioSourceRepository(
             tracks
         } catch (_: Throwable) {
             null
-        }
-    }
-
-    override suspend fun resolveStreamUrl(trackId: String): Result<AudioStream> = withContext(Dispatchers.IO) {
-        val baseUrl = RemoteServerPrefs.getServerUrl(context)
-        if (baseUrl.isBlank()) {
-            return@withContext Result.failure(ServerUrlNotConfiguredException())
-        }
-
-        val cleanId = trackId.removePrefix("remote:").trim()
-        if (cleanId.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("Empty trackId"))
-        }
-
-        val encodedId = URLEncoder.encode(cleanId, "UTF-8")
-        val pipedUrl = "$baseUrl/streams/$encodedId"
-
-        val pipedResult = executeGet(pipedUrl)
-        pipedResult.onSuccess { payload ->
-            if (payload.statusCode == 200) {
-                parsePipedStreamsJson(payload.body)?.let { stream ->
-                    return@withContext Result.success(stream)
-                }
-            }
-        }
-
-        // Fallback to Invidious /api/v1/videos/{trackId}
-        val invidiousUrl = "$baseUrl/api/v1/videos/$encodedId"
-        val invResult = executeGet(invidiousUrl)
-        val invPayload = invResult.getOrElse { err ->
-            val pipedErr = pipedResult.exceptionOrNull()?.localizedMessage
-                ?: pipedResult.getOrNull()?.let { "HTTP ${it.statusCode}" }
-                ?: "unknown error"
-            return@withContext Result.failure(
-                IOException("Piped ($pipedErr) & Invidious (${err.localizedMessage ?: err.javaClass.simpleName}) both failed.")
-            )
-        }
-
-        if (invPayload.statusCode != 200) {
-            val pipedStatus = pipedResult.getOrNull()?.statusCode?.let { "Piped HTTP $it" }
-                ?: (pipedResult.exceptionOrNull()?.localizedMessage ?: "Piped failed")
-            return@withContext Result.failure(
-                IOException("$pipedStatus; Invidious /api/v1/videos/$cleanId returned HTTP ${invPayload.statusCode}")
-            )
-        }
-
-        val invStream = parseInvidiousStreamsJson(invPayload.body)
-        if (invStream != null) {
-            Result.success(invStream)
-        } else {
-            Result.failure(IOException("No playable audio streams found in /streams or /api/v1/videos for '$cleanId'."))
         }
     }
 

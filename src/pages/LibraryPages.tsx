@@ -4,6 +4,8 @@ import {
   Clock,
   Disc3,
   Download,
+  Folder,
+  FolderPlus,
   Grid,
   Heart,
   History,
@@ -12,11 +14,13 @@ import {
   ListPlus,
   Mic2,
   Music2,
+  Pin,
   Plus,
   Search,
   Shuffle,
   Smartphone,
   Sparkles,
+  Trash2,
   Upload,
   User,
 } from 'lucide-react';
@@ -32,6 +36,7 @@ import { ContextMenu } from '@/components/ui/ContextMenu';
 import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import { useLayoutStore } from '@/stores/layoutStore';
+import { MAX_PINNED_FAVORITES, useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore, type ContextMenuEntry } from '@/stores/playerStore';
@@ -46,10 +51,14 @@ export const LibraryPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
   const [sortBy, setSortBy] = useState<SortKey>('title');
   const [filterQuery, setFilterQuery] = useState('');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
 
   const { tracks, albums, artists, playlists, refreshTracks } = useLibraryStore();
+  const { pinned, folders, togglePin, createFolder, deleteFolder } = useLibraryOrgStore();
   const navigate = useNavigationStore((s) => s.navigate);
   const setCreatePlaylistModalOpen = useLayoutStore((s) => s.setCreatePlaylistModalOpen);
+  const pushToast = useUiStore((s) => s.pushToast);
 
   const likedCount = useMemo(() => tracks.filter((t) => t.liked).length, [tracks]);
 
@@ -92,7 +101,7 @@ export const LibraryPage: React.FC = () => {
 
   return (
     <div className="sn-oled-page">
-      {/* Large Library Header + Profile Avatar (Screenshot 3) */}
+      {/* Large Library Header + Profile Avatar */}
       <div className="sn-oled-hero-header">
         <h1 className="sn-oled-display-title">Library</h1>
         <button
@@ -108,7 +117,153 @@ export const LibraryPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Exact 9-Row Full-Bleed OLED Library List with Accent Outline Icons & Chevrons (Screenshot 3) */}
+      {/* Pinned Favorites (up to 6 playlists, albums, or artists) */}
+      {pinned.length > 0 && (
+        <section className="sn-oled-section" aria-label="Pinned Favorites">
+          <div className="sn-oled-section__row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Pin size={14} style={{ color: 'var(--accent-primary)' }} />
+              <h2 className="sn-oled-section__title">Pinned ({pinned.length}/{MAX_PINNED_FAVORITES})</h2>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+            {pinned.map((item) => (
+              <div
+                key={`${item.kind}:${item.id}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: 8,
+                  borderRadius: 12,
+                  backgroundColor: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                }}
+              >
+                <button
+                  type="button"
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, border: 'none', background: 'transparent', textAlign: 'left', padding: 0, cursor: 'pointer' }}
+                  onClick={() => {
+                    const route =
+                      item.kind === 'playlist'
+                        ? 'playlist-detail'
+                        : item.kind === 'album'
+                          ? 'album-detail'
+                          : 'artist-detail';
+                    navigate(route, { entityId: item.id });
+                  }}
+                >
+                  <Artwork
+                    src={item.artworkPath}
+                    alt={item.title}
+                    size={42}
+                    circle={item.kind === 'artist'}
+                    fallbackKind={item.kind}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: '#FFFFFF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.title}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.subtitle}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Unpin ${item.title}`}
+                  onClick={() => {
+                    togglePin(item);
+                    pushToast({ tone: 'info', title: `Unpinned "${item.title}"` });
+                  }}
+                  style={{ border: 'none', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', padding: 4 }}
+                >
+                  <Pin size={14} fill="currentColor" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Playlist Folders Strip */}
+      <section className="sn-oled-section" aria-label="Playlist Folders">
+        <div className="sn-oled-section__row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Folder size={15} style={{ color: 'var(--accent-primary)' }} />
+            <h2 className="sn-oled-section__title">Folders</h2>
+          </div>
+          <button
+            type="button"
+            className="sn-oled-clear-link"
+            onClick={() => setFolderModalOpen(true)}
+          >
+            <FolderPlus size={14} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+            New Folder
+          </button>
+        </div>
+        {folders.length === 0 ? (
+          <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+            Organize custom playlists into folders like Gym, Road Trip, or Chill.
+          </p>
+        ) : (
+          <div className="sn-chip-rail">
+            {folders.map((f) => (
+              <div
+                key={f.id}
+                className="sn-chip"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Folder size={13} />
+                <span>{f.name} ({f.playlistIds.length})</span>
+                <button
+                  type="button"
+                  aria-label={`Delete folder ${f.name}`}
+                  style={{ border: 'none', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                  onClick={() => deleteFolder(f.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <Modal
+        open={folderModalOpen}
+        title="New Playlist Folder"
+        onClose={() => setFolderModalOpen(false)}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setFolderModalOpen(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                const created = createFolder(newFolderName);
+                if (created) {
+                  setNewFolderName('');
+                  setFolderModalOpen(false);
+                  pushToast({ tone: 'success', title: `Folder "${created.name}" created` });
+                }
+              }}
+            >
+              Create
+            </Button>
+          </>
+        }
+      >
+        <Input
+          label="Folder Name"
+          placeholder="Road Trip, Gym, Study…"
+          value={newFolderName}
+          onChange={(e) => setNewFolderName(e.target.value)}
+          autoFocus
+        />
+      </Modal>
+
+      {/* Library Menu Rows */}
       <nav className="sn-oled-lib-menu" aria-label="Library sections">
         {libraryRows.map((row) => (
           <button
@@ -452,11 +607,31 @@ const PlaylistsSection: React.FC<{
 
   const openPlaylistMenu = (e: React.MouseEvent, id: string, name: string) => {
     e.preventDefault();
+    const org = useLibraryOrgStore.getState();
+    const alreadyPinned = org.isPinned(id, 'playlist');
     setMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
         { id: 'open', label: 'Open playlist', onSelect: () => navigate('playlist-detail', { entityId: id }) },
+        {
+          id: 'pin',
+          label: alreadyPinned ? 'Unpin from Library' : 'Pin to Library',
+          onSelect: () => {
+            const pl = playlists.find((p) => p.id === id);
+            const res = org.togglePin({
+              id,
+              kind: 'playlist',
+              title: name,
+              subtitle: `${pl?.trackCount ?? 0} songs`,
+              artworkPath: pl?.artworkPath,
+            });
+            pushToast({
+              tone: res.ok ? 'success' : 'warning',
+              title: res.ok ? (res.pinned ? `Pinned "${name}"` : `Unpinned "${name}"`) : (res.message ?? 'Cannot pin'),
+            });
+          },
+        },
         {
           id: 'dup',
           label: 'Duplicate',

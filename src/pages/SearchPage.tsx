@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Clock,
   Cloud,
   Download,
   Globe,
   Link2,
+  ListPlus,
+  ListStart,
+  Loader2,
   Play,
-  Plus,
   RefreshCw,
   Search as SearchIcon,
   User,
@@ -21,25 +24,26 @@ import {
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
-import { onlineTrackToDomain, searchGlobalCatalog } from '@/services/globalMusic';
+import { onlineTrackToDomain } from '@/services/globalMusic';
+import {
+  searchOfficialItunesCatalog,
+  type OfficialCatalogTrack,
+} from '@/services/itunesCatalog';
 import { importPlaylistOrStreamFromLink } from '@/services/personalCloud';
 import {
-  getConfiguredServerUrl,
-  remoteTrackToDomain,
-  resolveRemoteApiStream,
-  searchRemoteApiTracks,
-  type RemoteApiTrack,
+  getAllConfiguredServerUrls,
+  matchAndResolveOfficialTrack,
+  officialTrackToDomain,
 } from '@/services/remoteApi';
-import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
-import type { AppRoute } from '@/types/domain';
-import type { OnlineTrackIpc } from '@/types/ipc';
+import type { AppRoute, Track } from '@/types/domain';
 import { formatDuration } from '@/utils/format';
 
-type SearchFilter = 'all' | 'online' | 'tracks' | 'artists' | 'albums' | 'playlists';
+type SearchFilter = 'all' | 'catalog' | 'tracks' | 'artists' | 'albums';
 
 const BROWSE_CATEGORIES: {
   label: string;
@@ -48,13 +52,13 @@ const BROWSE_CATEGORIES: {
   route?: AppRoute;
   query?: string;
 }[] = [
-  { label: 'Chill', bgHex: '#23498D', pattern: 'rings', query: 'chill lofi' },
-  { label: 'Commute', bgHex: '#8C7A2B', pattern: 'arc', query: 'pop upbeat' },
+  { label: 'Chill', bgHex: '#23498D', pattern: 'rings', query: 'chill acoustic' },
+  { label: 'Commute', bgHex: '#8C7A2B', pattern: 'arc', query: 'pop hits' },
   { label: 'Workout', bgHex: '#8E6D24', pattern: 'bars', query: 'workout electronic' },
   { label: 'Party', bgHex: '#1F7A2E', pattern: 'bars', query: 'dance club' },
   { label: 'Sinhala & South Asian', bgHex: '#7F1D3A', pattern: 'rings', query: 'sinhala' },
   { label: 'Hindi Hits', bgHex: '#8A3B1E', pattern: 'arc', query: 'hindi' },
-  { label: 'Hip-Hop', bgHex: '#4C2882', pattern: 'rings', query: 'hip hop' },
+  { label: 'Hip-Hop', bgHex: '#2F3640', pattern: 'rings', query: 'hip hop' },
   { label: 'Focus', bgHex: '#1D5B6B', pattern: 'arc', query: 'ambient piano' },
   { label: 'Rock & Indie', bgHex: '#7A2424', pattern: 'bars', query: 'indie rock' },
   { label: 'On this phone', bgHex: '#27364B', pattern: 'rings', route: 'local-files' },
@@ -62,6 +66,27 @@ const BROWSE_CATEGORIES: {
 
 function isDirectUrl(raw: string): boolean {
   return /^https?:\/\/\S+$/i.test(raw.trim());
+}
+
+function catalogPreviewTrack(item: OfficialCatalogTrack): Track {
+  return {
+    id: item.id,
+    providerId: 'remote_api',
+    title: item.title,
+    artistName: item.artist,
+    albumTitle: item.album,
+    discNumber: 1,
+    durationMs: item.durationMs,
+    fullDurationMs: item.durationMs,
+    releaseYear: item.releaseYear,
+    genre: item.genre,
+    artworkPath: item.artworkUrl,
+    sourceUri: item.id,
+    previewFallbackUri: item.previewUrl,
+    liked: false,
+    playCount: 0,
+    dateAdded: new Date().toISOString(),
+  };
 }
 
 export const SearchPage: React.FC = () => {
@@ -74,23 +99,23 @@ export const SearchPage: React.FC = () => {
     clearSearchHistory,
     removeSearchHistoryItem,
   } = useLibraryStore();
-  const { setQueue, addToQueue, currentTrack, status } = usePlayerStore();
+  const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore();
+  const { downloadTrack, isDownloaded, progressById } = useOfflineCacheStore();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [inputValue, setInputValue] = useState(query);
   const lastDispatchedRef = useRef(query);
 
   const [filter, setFilter] = useState<SearchFilter>('all');
-  const [onlineTracks, setOnlineTracks] = useState<OnlineTrackIpc[]>([]);
-  const [searchingOnline, setSearchingOnline] = useState(false);
-
-  const [remoteTracks, setRemoteTracks] = useState<RemoteApiTrack[]>([]);
-  const [remoteLoading, setRemoteLoading] = useState(false);
-  const [remoteError, setRemoteError] = useState<string | null>(null);
-  const [resolvingTrackId, setResolvingTrackId] = useState<string | null>(null);
+  const [catalogTracks, setCatalogTracks] = useState<OfficialCatalogTrack[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
 
-  const configuredServerUrl = getConfiguredServerUrl();
+  const configuredServers = getAllConfiguredServerUrls();
+  const hasServer = configuredServers.length > 0;
 
   useEffect(() => {
     if (query !== lastDispatchedRef.current) {
@@ -104,74 +129,53 @@ export const SearchPage: React.FC = () => {
     const timer = window.setTimeout(() => {
       lastDispatchedRef.current = inputValue;
       navigate('search', { query: inputValue, replace: true });
-    }, 150);
+    }, 180);
     return () => window.clearTimeout(timer);
   }, [inputValue, navigate]);
 
   const activeQuery = inputValue.trim();
 
+  // Official iTunes Search API catalog lookup (Audius intentionally hidden from main search)
   useEffect(() => {
     const controller = new AbortController();
     if (!activeQuery || isDirectUrl(activeQuery)) {
       void runSearch('');
-      setOnlineTracks([]);
-      setSearchingOnline(false);
-      setRemoteTracks([]);
-      setRemoteLoading(false);
-      setRemoteError(null);
+      setCatalogTracks([]);
+      setCatalogLoading(false);
+      setCatalogError(null);
+      setStreamError(null);
       return () => controller.abort();
     }
 
-    setSearchingOnline(true);
-    const hasServer = Boolean(getConfiguredServerUrl());
-    if (hasServer) {
-      setRemoteLoading(true);
-      setRemoteError(null);
-    } else {
-      setRemoteTracks([]);
-      setRemoteLoading(false);
-      setRemoteError(null);
-    }
+    setCatalogLoading(true);
+    setCatalogError(null);
+    setStreamError(null);
 
     const timer = window.setTimeout(() => {
       void runSearch(activeQuery);
 
-      if (hasServer) {
-        void searchRemoteApiTracks(activeQuery, controller.signal).then((res) => {
+      void (async () => {
+        try {
+          const res = await searchOfficialItunesCatalog(activeQuery, 25, controller.signal);
           if (controller.signal.aborted) return;
-          setRemoteLoading(false);
           if (res.ok) {
-            setRemoteTracks(res.tracks);
-            setRemoteError(null);
+            setCatalogTracks(res.tracks);
+            setCatalogError(null);
           } else {
-            setRemoteTracks([]);
-            setRemoteError(res.error ?? 'Failed to search your configured server.');
+            setCatalogTracks([]);
+            setCatalogError(res.error ?? 'Failed to load official catalog.');
           }
-        });
-      }
-
-      void searchGlobalCatalog(
-        activeQuery,
-        24,
-        (preliminary) => {
-          if (!controller.signal.aborted && preliminary.length > 0) {
-            setOnlineTracks(preliminary);
-            setSearchingOnline(false);
-          }
-        },
-        controller.signal
-      )
-        .then((items) => {
+        } catch (err) {
           if (!controller.signal.aborted) {
-            setOnlineTracks(items);
-            setSearchingOnline(false);
+            setCatalogTracks([]);
+            setCatalogError(err instanceof Error ? err.message : 'Catalog search failed.');
           }
-        })
-        .catch(() => {
+        } finally {
           if (!controller.signal.aborted) {
-            setSearchingOnline(false);
+            setCatalogLoading(false);
           }
-        });
+        }
+      })();
     }, 110);
 
     return () => {
@@ -180,21 +184,59 @@ export const SearchPage: React.FC = () => {
     };
   }, [activeQuery, runSearch, retryCounter]);
 
-  const playRemoteTrack = async (track: RemoteApiTrack) => {
+  const resolveAndPlayOfficial = async (
+    item: OfficialCatalogTrack,
+    mode: 'play' | 'next' | 'queue' = 'play'
+  ) => {
     androidBridge.haptic();
-    setResolvingTrackId(track.id);
-    const res = await resolveRemoteApiStream(track.id);
-    setResolvingTrackId(null);
-    if (!res.ok || !res.stream) {
-      pushToast({
-        tone: 'warning',
-        title: 'Stream unavailable',
-        description: res.error ?? 'Could not resolve a direct audio stream for this track.',
-      });
-      return;
+    setStreamError(null);
+    setResolvingId(item.id);
+    try {
+      const res = await matchAndResolveOfficialTrack(item);
+      if (!res.ok || !res.stream) {
+        const msg = res.error ?? 'Could not match an official audio stream for this track.';
+        setStreamError(`${item.title}: ${msg}`);
+        pushToast({
+          tone: res.errorCode === 'no_server_url' ? 'warning' : 'error',
+          title: res.errorCode === 'no_server_url' ? 'Server URL required' : 'Official stream unavailable',
+          description: msg,
+        });
+        return;
+      }
+
+      const domainTrack = officialTrackToDomain(item, res.stream, res.matchedTrackId);
+      if (mode === 'next') {
+        playNextInQueue(domainTrack);
+        pushToast({ tone: 'success', title: 'Playing next', description: item.title });
+      } else if (mode === 'queue') {
+        addToQueue(domainTrack);
+        pushToast({ tone: 'info', title: 'Added to queue', description: item.title });
+      } else {
+        setQueue([domainTrack], 0, true);
+        if (res.matchedChannel && res.matchedChannel !== 'Offline Cache') {
+          pushToast({
+            tone: 'success',
+            title: item.title,
+            description: `Matched ${res.matchedChannel}${res.stream.bitrateKbps ? ` · ${res.stream.bitrateKbps} kbps` : ''}`,
+          });
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected playback error.';
+      setStreamError(`${item.title}: ${msg}`);
+    } finally {
+      setResolvingId(null);
     }
-    const domainTrack = remoteTrackToDomain(track, res.stream);
-    setQueue([domainTrack], 0, true);
+  };
+
+  const handleDownloadOfficial = async (item: OfficialCatalogTrack) => {
+    androidBridge.haptic();
+    const res = await downloadTrack(catalogPreviewTrack(item));
+    pushToast({
+      tone: res.ok ? 'info' : 'warning',
+      title: res.ok ? 'Offline download started' : 'Download unavailable',
+      description: res.message,
+    });
   };
 
   const applyInstantQuery = (nextQuery: string) => {
@@ -215,24 +257,18 @@ export const SearchPage: React.FC = () => {
     }
   };
 
-  const playOnlineIndex = (idx: number) => {
-    androidBridge.haptic();
-    setQueue(onlineTracks.map(onlineTrackToDomain), idx, true);
-  };
-
   const localHits = searchResults
     ? searchResults.tracks.length +
       searchResults.albums.length +
-      searchResults.artists.length +
-      searchResults.playlists.length
+      searchResults.artists.length
     : 0;
-  const totalHits = localHits + onlineTracks.length;
+  const totalHits = localHits + catalogTracks.length;
   const topTrack = searchResults?.tracks[0] ?? null;
-  const topOnline = onlineTracks[0] ?? null;
+  const topCatalog = catalogTracks[0] ?? null;
 
   return (
     <div className="sn-oled-page">
-      {/* Large Search Title + Profile Avatar (Screenshot 4) */}
+      {/* Large Search Title + Profile Avatar */}
       <div className="sn-oled-hero-header">
         <h1 className="sn-oled-display-title">Search</h1>
         <button
@@ -248,7 +284,7 @@ export const SearchPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Rounded Dark #1C1C1E Search Input (Screenshot 4) */}
+      {/* Rounded Dark Frosted Search Input */}
       <form
         className="sn-oled-search-box"
         role="search"
@@ -283,7 +319,7 @@ export const SearchPage: React.FC = () => {
       </form>
 
       {/* Clean prompt directing user to Settings when no Server URL is configured */}
-      {!configuredServerUrl && (
+      {!hasServer && (
         <section className="sn-oled-banner-card" aria-label="Configure Server URL">
           <div className="sn-oled-banner-card__top">
             <span className="sn-oled-banner-card__badge" aria-hidden="true">
@@ -292,9 +328,9 @@ export const SearchPage: React.FC = () => {
               </span>
             </span>
             <div className="sn-oled-banner-card__text">
-              <div className="sn-oled-banner-card__title">No API Server URL set</div>
+              <div className="sn-oled-banner-card__title">Add a Server URL for full audio</div>
               <div className="sn-oled-banner-card__desc">
-                Add your REST API Server URL in Settings to search tracks and stream highest-bitrate audio directly in the background.
+                Catalog search works immediately. Add your primary (and optional backup) Server URL in Settings so tapping any song matches official studio audio.
               </div>
             </div>
           </div>
@@ -307,108 +343,6 @@ export const SearchPage: React.FC = () => {
               Open Settings
             </button>
           </div>
-        </section>
-      )}
-
-      {/* Remote Server API Results (with loading, error, empty & Retry button) */}
-      {activeQuery && !isDirectUrl(activeQuery) && configuredServerUrl && (
-        <section className="sn-oled-section" aria-label="Server API results">
-          <div className="sn-oled-section__row">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Cloud size={16} style={{ color: 'var(--accent-primary)' }} />
-              <h2 className="sn-oled-section__title">Server API Results</h2>
-            </div>
-            <button
-              type="button"
-              className="sn-oled-clear-link"
-              onClick={() => setRetryCounter((n) => n + 1)}
-            >
-              <RefreshCw size={14} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-              Retry
-            </button>
-          </div>
-
-          {!remoteLoading && remoteError && (
-            <div
-              role="alert"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                padding: '10px 14px',
-                borderRadius: 12,
-                backgroundColor: 'var(--status-danger-soft)',
-                border: '1px solid var(--status-danger)',
-                color: '#FFFFFF',
-                fontSize: 13.5,
-              }}
-            >
-              <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{remoteError}</span>
-              <Button variant="primary" size="sm" onClick={() => setRetryCounter((n) => n + 1)}>
-                Retry
-              </Button>
-            </div>
-          )}
-
-          {remoteLoading ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <Skeleton width={52} height={52} />
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <Skeleton width="58%" height={15} />
-                    <Skeleton width="34%" height={12} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : remoteError ? (
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <Button variant="secondary" size="sm" onClick={() => navigate('settings-general')}>
-                Edit Server URL in Settings
-              </Button>
-            </div>
-          ) : remoteTracks.length === 0 ? (
-            <EmptyState
-              icon={<SearchIcon size={24} />}
-              title={`No server tracks for "${activeQuery}"`}
-              description="Try another search query or retry against your server."
-              action={
-                <Button variant="secondary" size="sm" onClick={() => setRetryCounter((n) => n + 1)}>
-                  Retry
-                </Button>
-              }
-            />
-          ) : (
-            <div className="sn-oled-track-list">
-              {remoteTracks.map((item) => {
-                const active = currentTrack?.id === `remote:${item.id}`;
-                const busy = resolvingTrackId === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={`sn-song-mix-row ${active ? 'sn-song-mix-row--active' : ''}`.trim()}
-                  >
-                    <button
-                      type="button"
-                      className="sn-song-mix-row__main"
-                      disabled={busy}
-                      onClick={() => void playRemoteTrack(item)}
-                    >
-                      <Artwork src={item.artworkUrl} alt={item.title} size={52} />
-                      <div className="sn-song-mix-row__meta">
-                        <span className="sn-song-mix-row__title">{item.title}</span>
-                        <span className="sn-song-mix-row__artist">
-                          {busy ? 'Resolving highest-bitrate stream…' : `${item.artist}${item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}`}
-                        </span>
-                      </div>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </section>
       )}
 
@@ -442,7 +376,6 @@ export const SearchPage: React.FC = () => {
 
       {!activeQuery ? (
         <>
-          {/* Vertical Recent Searches List with Clock Icon & Individual X (Screenshot 4) */}
           {searchHistory.length > 0 && (
             <section className="sn-oled-section">
               <div className="sn-oled-section__row">
@@ -481,7 +414,6 @@ export const SearchPage: React.FC = () => {
             </section>
           )}
 
-          {/* Browse categories 2-Column Colored Tiles with Geometric Line-Art Watermarks (Screenshot 4) */}
           <section className="sn-oled-section">
             <h2 className="sn-oled-section__title">Browse categories</h2>
             <div className="sn-cat-cards-grid">
@@ -535,37 +467,85 @@ export const SearchPage: React.FC = () => {
             ariaLabel="Search result categories"
             options={[
               { id: 'all', label: 'All' },
-              { id: 'online', label: `Full Songs (${onlineTracks.length})` },
+              { id: 'catalog', label: `Songs (${catalogTracks.length})` },
               { id: 'tracks', label: `On Phone (${searchResults?.tracks.length ?? 0})` },
               { id: 'artists', label: 'Artists' },
               { id: 'albums', label: 'Albums' },
             ]}
           />
 
-          {searchingOnline && totalHits === 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Searching global music">
+          {/* Clear Stream Resolution / Failover Error Alert */}
+          {streamError && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 12,
+                backgroundColor: 'var(--status-danger-soft)',
+                border: '1px solid var(--status-danger)',
+                color: '#FFFFFF',
+                fontSize: 13.5,
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{streamError}</span>
+              <Button variant="secondary" size="sm" onClick={() => setStreamError(null)}>
+                Dismiss
+              </Button>
+            </div>
+          )}
+
+          {/* Catalog Error Banner */}
+          {!catalogLoading && catalogError && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 12,
+                backgroundColor: 'var(--status-danger-soft)',
+                border: '1px solid var(--status-danger)',
+                color: '#FFFFFF',
+                fontSize: 13.5,
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0 }}>{catalogError}</span>
+              <Button variant="primary" size="sm" leftIcon={<RefreshCw size={13} />} onClick={() => setRetryCounter((n) => n + 1)}>
+                Retry
+              </Button>
+            </div>
+          )}
+
+          {catalogLoading && totalHits === 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Searching official music catalog">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '6px 4px' }}>
-                  <Skeleton width={52} height={52} />
+                  <Skeleton width={56} height={56} />
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <Skeleton width="48%" height={16} />
-                    <Skeleton width="30%" height={13} />
+                    <Skeleton width="52%" height={16} />
+                    <Skeleton width="34%" height={13} />
                   </div>
                 </div>
               ))}
             </div>
-          ) : totalHits === 0 && !searchingOnline ? (
+          ) : totalHits === 0 && !catalogLoading && !catalogError ? (
             <EmptyState
               icon={<SearchIcon size={28} />}
               title={`No songs matched "${activeQuery}"`}
-              description="Try another artist or song name, connect your Personal Cloud in Settings, or import audio files stored on this phone."
+              description="Try another artist or track name, or scan audio files stored on this phone."
               action={
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-                  <Button variant="primary" size="sm" onClick={() => navigate('settings-general')}>
-                    Personal Cloud &amp; Links
+                  <Button variant="secondary" size="sm" onClick={() => setRetryCounter((n) => n + 1)}>
+                    Retry
                   </Button>
                   <Button
-                    variant="secondary"
+                    variant="primary"
                     size="sm"
                     onClick={() => {
                       if (androidBridge.isAndroid()) androidBridge.pickSafAudioFiles();
@@ -579,7 +559,7 @@ export const SearchPage: React.FC = () => {
             />
           ) : (
             <>
-              {filter === 'all' && (topTrack || topOnline) && (
+              {filter === 'all' && (topTrack || topCatalog) && (
                 <section className="sn-oled-section">
                   <h2 className="sn-oled-section__title">Top result</h2>
                   {topTrack ? (
@@ -613,36 +593,38 @@ export const SearchPage: React.FC = () => {
                       />
                     </div>
                   ) : (
-                    topOnline && (
+                    topCatalog && (
                       <div
                         role="button"
                         tabIndex={0}
                         className="sn-top-match-card"
-                        onClick={() => playOnlineIndex(0)}
+                        onClick={() => void resolveAndPlayOfficial(topCatalog, 'play')}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            playOnlineIndex(0);
+                            void resolveAndPlayOfficial(topCatalog, 'play');
                           }
                         }}
                       >
-                        <Artwork src={topOnline.artworkUrl} alt={topOnline.title} size={76} />
+                        <Artwork src={topCatalog.artworkUrl} alt={topCatalog.title} size={76} />
                         <div className="sn-top-match-card__meta">
                           <span className="sn-eyebrow-mono">
-                            FULL SONG · {topOnline.providerName.toUpperCase()}
+                            {isDownloaded(topCatalog.id)
+                              ? 'OFFLINE READY · OFFICIAL RELEASE'
+                              : `OFFICIAL RELEASE · ${topCatalog.releaseYear ?? 'CATALOG'}`}
                           </span>
-                          <div className="sn-top-match-card__title">{topOnline.title}</div>
+                          <div className="sn-top-match-card__title">{topCatalog.title}</div>
                           <div className="sn-top-match-card__sub">
-                            {topOnline.artistName}
-                            {topOnline.durationMs > 0 ? ` · ${formatDuration(topOnline.durationMs)}` : ''}
+                            {topCatalog.artist} · {topCatalog.album}
+                            {topCatalog.durationMs > 0 ? ` · ${formatDuration(topCatalog.durationMs)}` : ''}
                           </div>
                         </div>
                         <PlayFab
                           size="md"
-                          aria-label={`Play ${topOnline.title}`}
+                          aria-label={`Play ${topCatalog.title}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            playOnlineIndex(0);
+                            void resolveAndPlayOfficial(topCatalog, 'play');
                           }}
                         />
                       </div>
@@ -651,8 +633,8 @@ export const SearchPage: React.FC = () => {
                 </section>
               )}
 
-              {(filter === 'all' || filter === 'online') && onlineTracks.length > 0 && (
-                <section className="sn-oled-section">
+              {(filter === 'all' || filter === 'catalog') && catalogTracks.length > 0 && (
+                <section className="sn-oled-section" aria-label="Official catalog results">
                   <div className="sn-oled-section__row">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <Globe size={16} style={{ color: 'var(--accent-primary)' }} />
@@ -661,16 +643,21 @@ export const SearchPage: React.FC = () => {
                     <button
                       type="button"
                       className="sn-oled-clear-link"
-                      onClick={() => playOnlineIndex(0)}
+                      onClick={() => setRetryCounter((n) => n + 1)}
                     >
-                      Play all
+                      Refresh
                     </button>
                   </div>
 
                   <div className="sn-oled-track-list">
-                    {onlineTracks.map((item, idx) => {
+                    {catalogTracks.map((item) => {
                       const active = currentTrack?.id === item.id;
                       const playingThis = active && status === 'playing';
+                      const busy = resolvingId === item.id;
+                      const cached = isDownloaded(item.id);
+                      const dlProgress = progressById[item.id];
+                      const dlBusy = dlProgress?.status === 'resolving' || dlProgress?.status === 'downloading';
+
                       return (
                         <div
                           key={item.id}
@@ -679,9 +666,10 @@ export const SearchPage: React.FC = () => {
                           <button
                             type="button"
                             className="sn-song-mix-row__main"
-                            onClick={() => playOnlineIndex(idx)}
+                            disabled={busy}
+                            onClick={() => void resolveAndPlayOfficial(item, 'play')}
                           >
-                            <Artwork src={item.artworkUrl} alt={item.title} size={52} />
+                            <Artwork src={item.artworkUrl} alt={item.title} size={56} />
                             <div className="sn-song-mix-row__meta">
                               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                                 {playingThis && (
@@ -695,50 +683,52 @@ export const SearchPage: React.FC = () => {
                                 <span className="sn-song-mix-row__title">{item.title}</span>
                               </div>
                               <span className="sn-song-mix-row__artist">
-                                {item.artistName} · {item.providerName}
-                                {item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}
+                                {busy
+                                  ? 'Matching official studio audio…'
+                                  : `${item.artist} · ${item.album}${item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}`}
                               </span>
                             </div>
                           </button>
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                            <button
-                              type="button"
-                              className="sn-more-pill"
-                              aria-label={`Add ${item.title} to queue`}
-                              onClick={() => {
-                                androidBridge.haptic();
-                                addToQueue(onlineTrackToDomain(item));
-                                pushToast({ tone: 'info', title: 'Added to queue', description: item.title });
-                              }}
-                            >
-                              <Plus size={15} />
-                            </button>
-                            {item.downloadable && (
-                              <button
-                                type="button"
-                                className="sn-more-pill"
-                                aria-label={`Download ${item.title}`}
-                                onClick={() => {
-                                  void tauriClient
-                                    .downloadStart({
-                                      entityType: 'track',
-                                      entityId: item.id,
-                                      sourceUrl: item.streamUrl,
-                                    })
-                                    .then((r) => {
-                                      if (r.ok) {
-                                        pushToast({
-                                          tone: 'success',
-                                          title: 'Saved to Downloads',
-                                          description: item.title,
-                                        });
-                                      }
-                                    });
-                                }}
-                              >
-                                <Download size={14} />
-                              </button>
+                            {busy ? (
+                              <Loader2 size={16} className="sn-spin" style={{ color: 'var(--accent-primary)', marginRight: 6 }} />
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="sn-more-pill"
+                                  aria-label={`Play ${item.title} next`}
+                                  title="Play Next"
+                                  onClick={() => void resolveAndPlayOfficial(item, 'next')}
+                                >
+                                  <ListStart size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sn-more-pill"
+                                  aria-label={`Add ${item.title} to queue`}
+                                  title="Add to Queue"
+                                  onClick={() => void resolveAndPlayOfficial(item, 'queue')}
+                                >
+                                  <ListPlus size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sn-more-pill"
+                                  aria-label={cached ? `${item.title} saved offline` : `Download ${item.title}`}
+                                  title={cached ? 'Saved Offline' : 'Download Offline'}
+                                  onClick={() => void handleDownloadOfficial(item)}
+                                >
+                                  {cached ? (
+                                    <CheckCircle2 size={14} style={{ color: 'var(--status-success)' }} />
+                                  ) : dlBusy ? (
+                                    <Loader2 size={14} className="sn-spin" />
+                                  ) : (
+                                    <Download size={14} />
+                                  )}
+                                </button>
+                              </>
                             )}
                           </div>
                         </div>

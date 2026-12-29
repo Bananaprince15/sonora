@@ -198,7 +198,11 @@ describe('Remote REST API AudioSourceRepository Client', () => {
     vi.stubGlobal('fetch', okFetch);
 
     const okRes = await testRemoteServerConnection();
-    expect(okRes).toEqual({ ok: true, message: 'Connected' });
+    expect(okRes).toMatchObject({
+      ok: true,
+      message: 'Connected',
+      checks: [{ url: 'https://my-api.example.com', ok: true, message: 'Connected' }],
+    });
 
     const failFetch = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'Internal Server Error' });
     vi.stubGlobal('fetch', failFetch);

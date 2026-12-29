@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.google.devtools.ksp")
     id("rust")
 }
 
@@ -29,8 +30,8 @@ android {
         applicationId = "app.sonora.desktop"
         minSdk = 30
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "420").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.4.2")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "500").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.5.0")
     }
 
     signingConfigs {
@@ -107,6 +108,11 @@ dependencies {
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Room local persistence (offline lyrics cache, listening stats / Mini-Wrapped, offline downloads)
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
 
     // Native Android Background Audio, Foreground Service, Lock-Screen & Bluetooth MediaSession
     implementation("androidx.media3:media3-exoplayer:1.4.1")

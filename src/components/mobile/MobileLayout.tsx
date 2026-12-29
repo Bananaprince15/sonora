@@ -69,6 +69,7 @@ export const MobileLayout: React.FC = () => {
   const {
     currentTrack,
     status,
+    nativePalette,
     togglePlayPause,
     nextTrack,
     previousTrack,
@@ -97,6 +98,15 @@ export const MobileLayout: React.FC = () => {
   }, [current.route, current.entityId]);
 
   useEffect(() => {
+    if (nativePalette) {
+      setPalette((prev) => ({
+        ...prev,
+        primaryHex: nativePalette.dominantHex,
+        deepHex: nativePalette.darkMutedHex,
+        accentHex: nativePalette.vibrantHex,
+      }));
+      return;
+    }
     if (!currentTrack) {
       setPalette(DEFAULT_SONORA_PALETTE);
       return;
@@ -111,7 +121,7 @@ export const MobileLayout: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [currentTrack]);
+  }, [currentTrack, nativePalette]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -237,7 +247,7 @@ export const MobileLayout: React.FC = () => {
         {/* Morphing iOS 26 Liquid Glass Bottom Chrome */}
         <div className="sn-lg-dock-host">
           {compactDock ? (
-            /* COMPACT DOCK: [Home Orb] + [Compact Mini-Player Pill] + [Search Orb] (Screenshots 2, 5, 6, 8, 10) */
+            /* COMPACT DOCK: [Home Orb] + [Compact Mini-Player Pill] + [Search Orb] */
             <nav className="sn-lg-compact-bar" aria-label="Mobile navigation">
               <button
                 type="button"
@@ -252,11 +262,23 @@ export const MobileLayout: React.FC = () => {
               </button>
 
               {currentTrack && !nowPlayingOpen ? (
-                <div
+                <motion.div
                   role="region"
                   aria-label="Mini player"
                   className="sn-lg-mini-compact"
                   style={{ backgroundColor: palette.surfaceTint || undefined }}
+                  drag={motionSafe ? 'x' : false}
+                  dragConstraints={{ left: 0, right: 0 }}
+                  dragElastic={0.22}
+                  onDragEnd={(_, info) => {
+                    if (info.offset.x < -56 || info.velocity.x < -420) {
+                      androidBridge.haptic();
+                      nextTrack();
+                    } else if (info.offset.x > 56 || info.velocity.x > 420) {
+                      androidBridge.haptic();
+                      previousTrack();
+                    }
+                  }}
                   onClick={() => {
                     androidBridge.haptic();
                     setNowPlayingOpen(true);
@@ -286,7 +308,7 @@ export const MobileLayout: React.FC = () => {
                       <Play size={20} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
                     )}
                   </button>
-                </div>
+                </motion.div>
               ) : (
                 <button
                   type="button"

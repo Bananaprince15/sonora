@@ -16,7 +16,22 @@ export interface AndroidPlaybackSnapshot {
   audioQualityLabel?: string | null;
   bitrateKbps?: number | null;
   sampleRateHz?: number | null;
+  sleepTimerEndOfTrack?: boolean;
+  palette?: {
+    dominantHex: string;
+    darkMutedHex: string;
+    vibrantHex: string;
+  } | null;
   error: string | null;
+}
+
+export interface AndroidDownloadProgressEvent {
+  trackId: string;
+  pct: number;
+  bytesDownloaded?: number;
+  totalBytes?: number;
+  status: 'resolving' | 'downloading' | 'completed' | 'failed';
+  error?: string | null;
 }
 
 export interface AndroidScannedTrackPayload {
@@ -58,6 +73,7 @@ interface NativeAndroidInterface {
   setVolume: (volume: number, muted: boolean) => void;
   setSpeed: (speed: number) => void;
   setShuffleRepeat: (shuffle: boolean, repeatMode: string) => void;
+  setSleepTimerEndOfTrack?: (enabled: boolean) => void;
   setDsp: (dspJson: string) => void;
   getSnapshotJson: () => string;
   scanDeviceMusic: () => void;
@@ -67,9 +83,20 @@ interface NativeAndroidInterface {
   setSystemBarColors: (statusHex: string, navHex: string) => void;
   getRemoteServerUrl?: () => string;
   setRemoteServerUrl?: (url: string) => void;
+  getBackupServerUrlsJson?: () => string;
+  setBackupServerUrlsJson?: (json: string) => void;
   testRemoteServerConnection?: (requestId: string) => void;
+  searchItunesCatalog?: (requestId: string, query: string) => void;
+  matchAndResolveOfficialTrack?: (requestId: string, trackJson: string) => void;
   searchRemoteApi?: (requestId: string, query: string) => void;
   resolveRemoteStream?: (requestId: string, trackId: string) => void;
+  loadNativeLyrics?: (requestId: string, title: string, artist: string, durationMs: number, forceRefresh: boolean) => void;
+  downloadTrackOffline?: (trackJson: string) => void;
+  listOfflineDownloadsJson?: () => string;
+  removeOfflineDownload?: (trackId: string) => void;
+  getOfflineAudioPath?: (trackId: string) => string;
+  getListeningStatsJson?: () => string;
+  recordListeningEvent?: (eventJson: string) => void;
 }
 
 declare global {
@@ -256,6 +283,10 @@ export const androidBridge = {
     getNativeBridge()?.setShuffleRepeat(shuffle, repeatMode);
   },
 
+  setSleepTimerEndOfTrack(enabled: boolean): void {
+    getNativeBridge()?.setSleepTimerEndOfTrack?.(enabled);
+  },
+
   setDsp(dsp: DspSettingsIpc): void {
     getNativeBridge()?.setDsp(JSON.stringify(dsp));
   },
@@ -288,10 +319,46 @@ export const androidBridge = {
     }
   },
 
+  getBackupServerUrls(): string[] {
+    try {
+      const raw = getNativeBridge()?.getBackupServerUrlsJson?.();
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  },
+
+  setBackupServerUrls(urls: string[]): void {
+    try {
+      getNativeBridge()?.setBackupServerUrlsJson?.(JSON.stringify(urls));
+    } catch {
+      // ignore if older bridge
+    }
+  },
+
   testRemoteServerConnection(requestId: string): boolean {
     const fn = getNativeBridge()?.testRemoteServerConnection;
     if (!fn) return false;
     fn(requestId);
+    return true;
+  },
+
+  searchItunesCatalog(requestId: string, query: string): boolean {
+    const fn = getNativeBridge()?.searchItunesCatalog;
+    if (!fn) return false;
+    fn(requestId, query);
+    return true;
+  },
+
+  matchAndResolveOfficialTrack(
+    requestId: string,
+    payload: { id: string; title: string; artist: string; durationMs: number }
+  ): boolean {
+    const fn = getNativeBridge()?.matchAndResolveOfficialTrack;
+    if (!fn) return false;
+    fn(requestId, JSON.stringify(payload));
     return true;
   },
 
@@ -307,6 +374,136 @@ export const androidBridge = {
     if (!fn) return false;
     fn(requestId, trackId);
     return true;
+  },
+
+  loadNativeLyrics(
+    requestId: string,
+    title: string,
+    artist: string,
+    durationMs: number,
+    forceRefresh: boolean
+  ): boolean {
+    const fn = getNativeBridge()?.loadNativeLyrics;
+    if (!fn) return false;
+    fn(requestId, title, artist, Math.round(durationMs || 0), forceRefresh);
+    return true;
+  },
+
+  downloadTrackOffline(track: Track): boolean {
+    const fn = getNativeBridge()?.downloadTrackOffline;
+    if (!fn) return false;
+    fn(
+      JSON.stringify({
+        id: track.id,
+        title: track.title,
+        artistName: track.artistName,
+        albumTitle: track.albumTitle,
+        durationMs: Math.round(track.durationMs || 0),
+        sourceUri: track.sourceUri,
+        artworkPath: track.artworkPath ?? '',
+        codec: track.codec ?? '',
+        bitrateKbps: track.bitrateKbps ?? 0,
+      })
+    );
+    return true;
+  },
+
+  listOfflineDownloads(): {
+    items: Array<{
+      trackId: string;
+      title: string;
+      artistName: string;
+      albumTitle: string;
+      durationMs: number;
+      localAudioPath: string;
+      localArtworkPath?: string | null;
+      remoteArtworkUrl?: string | null;
+      mimeType?: string | null;
+      bitrateKbps?: number | null;
+      fileSizeBytes: number;
+      downloadedAtMs: number;
+    }>;
+    totalBytes: number;
+  } {
+    try {
+      const raw = getNativeBridge()?.listOfflineDownloadsJson?.();
+      if (!raw) return { items: [], totalBytes: 0 };
+      const parsed = JSON.parse(raw);
+      return {
+        items: Array.isArray(parsed.items) ? parsed.items : [],
+        totalBytes: Number(parsed.totalBytes ?? 0),
+      };
+    } catch {
+      return { items: [], totalBytes: 0 };
+    }
+  },
+
+  removeOfflineDownload(trackId: string): void {
+    try {
+      getNativeBridge()?.removeOfflineDownload?.(trackId);
+    } catch {
+      // ignore
+    }
+  },
+
+  getOfflineAudioPath(trackId: string): string {
+    try {
+      return getNativeBridge()?.getOfflineAudioPath?.(trackId) ?? '';
+    } catch {
+      return '';
+    }
+  },
+
+  getListeningStats(): {
+    totalPlays: number;
+    totalListenedMs: number;
+    topTracks: Array<{
+      trackId: string;
+      title: string;
+      artistName: string;
+      albumTitle: string;
+      artworkUrl?: string | null;
+      playCount: number;
+      totalListenedMs: number;
+    }>;
+    topArtists: Array<{
+      artistName: string;
+      artworkUrl?: string | null;
+      playCount: number;
+      totalListenedMs: number;
+    }>;
+    recentEvents: Array<{
+      trackId: string;
+      title: string;
+      artistName: string;
+      albumTitle: string;
+      artworkUrl?: string | null;
+      durationListenedMs: number;
+      playedAtMs: number;
+    }>;
+  } | null {
+    try {
+      const raw = getNativeBridge()?.getListeningStatsJson?.();
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+
+  recordListeningEvent(event: {
+    trackId: string;
+    title: string;
+    artistName: string;
+    albumTitle: string;
+    artworkUrl?: string | null;
+    durationListenedMs: number;
+  }): void {
+    try {
+      getNativeBridge()?.recordListeningEvent?.(JSON.stringify(event));
+    } catch {
+      // ignore
+    }
   },
 
   playDesktopStreamUrl(url: string, volume: number, muted: boolean, speed: number, autoPlay: boolean): void {

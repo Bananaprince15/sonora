@@ -7,6 +7,7 @@ import {
   Heart,
   ListMusic,
   Music2,
+  Pin,
   Plus,
   Save,
   Share2,
@@ -23,8 +24,10 @@ import {
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Input, Modal, Switch } from '@/components/ui';
 import { tauriClient } from '@/services/tauriClient';
+import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { SmartRuleIpc, TrackRecordIpc } from '@/types/ipc';
@@ -34,6 +37,8 @@ export const PlaylistDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
   const navigate = useNavigationStore((s) => s.navigate);
   const { playlists, currentUser, refreshPlaylists, duplicatePlaylist, deletePlaylist } = useLibraryStore();
+  const { isPinned, togglePin, folders, movePlaylistToFolder } = useLibraryOrgStore();
+  const { downloadPlaylist } = useOfflineCacheStore();
   const { setQueue, toggleShuffle } = usePlayerStore();
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -76,6 +81,8 @@ export const PlaylistDetailPage: React.FC = () => {
   }
 
   const totalDuration = tracks.reduce((a, t) => a + t.durationMs, 0);
+  const pinnedHere = isPinned(playlist.id, 'playlist');
+  const assignedFolder = folders.find((f) => f.playlistIds.includes(playlist.id))?.id ?? '';
 
   const handleSaveMeta = async () => {
     const res = await tauriClient.playlistUpdate({
@@ -133,7 +140,7 @@ export const PlaylistDetailPage: React.FC = () => {
         }
       />
 
-      <div className="sn-action-bar">
+      <div className="sn-action-bar" style={{ flexWrap: 'wrap' }}>
         <PlayFab
           size="lg"
           aria-label={`Play ${playlist.name}`}
@@ -153,6 +160,56 @@ export const PlaylistDetailPage: React.FC = () => {
         >
           <Shuffle size={20} />
         </Button>
+        <Button
+          variant={pinnedHere ? 'primary' : 'secondary'}
+          size="sm"
+          leftIcon={<Pin size={14} />}
+          onClick={() => {
+            const res = togglePin({
+              id: playlist.id,
+              kind: 'playlist',
+              title: playlist.name,
+              subtitle: `${tracks.length} songs`,
+              artworkPath: playlist.artworkPath ?? tracks[0]?.artworkPath,
+            });
+            pushToast({
+              tone: res.ok ? 'success' : 'warning',
+              title: res.ok ? (res.pinned ? 'Pinned to Library' : 'Unpinned') : (res.message ?? 'Cannot pin'),
+            });
+          }}
+        >
+          {pinnedHere ? 'Pinned' : 'Pin'}
+        </Button>
+        {tracks.length > 0 && (
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Download size={14} />}
+            onClick={() => {
+              void downloadPlaylist(tracks.map(toDomainTrack)).then((res) => {
+                pushToast({ tone: 'info', title: `Queued ${res.count} tracks for offline cache` });
+              });
+            }}
+          >
+            Download Playlist
+          </Button>
+        )}
+        {folders.length > 0 && (
+          <select
+            aria-label="Move playlist to folder"
+            className="sn-select"
+            value={assignedFolder}
+            onChange={(e) => {
+              movePlaylistToFolder(playlist.id, e.target.value || null);
+              pushToast({ tone: 'success', title: 'Updated folder assignment' });
+            }}
+          >
+            <option value="">No folder</option>
+            {folders.map((f) => (
+              <option key={f.id} value={f.id}>{f.name}</option>
+            ))}
+          </select>
+        )}
         <Button variant="secondary" size="sm" leftIcon={<Edit3 size={14} />} onClick={() => setEditOpen(true)}>
           Edit details
         </Button>
@@ -314,6 +371,7 @@ export const ArtistDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
   const navigate = useNavigationStore((s) => s.navigate);
   const { artists, albums, toggleFollowArtist } = useLibraryStore();
+  const { isPinned, togglePin } = useLibraryOrgStore();
   const { setQueue } = usePlayerStore();
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
   const [discFilter, setDiscFilter] = useState<'all' | 'album' | 'single'>('all');
@@ -351,6 +409,8 @@ export const ArtistDetailPage: React.FC = () => {
     );
   }
 
+  const artistPinned = isPinned(artist.id, 'artist');
+
   return (
     <div className="sn-page-container">
       <EntityHeader
@@ -387,6 +447,22 @@ export const ArtistDetailPage: React.FC = () => {
           onClick={() => void toggleFollowArtist(artist.id)}
         >
           {artist.followed ? 'Following' : 'Follow'}
+        </Button>
+        <Button
+          variant={artistPinned ? 'primary' : 'ghost'}
+          size="sm"
+          leftIcon={<Pin size={14} />}
+          onClick={() => {
+            togglePin({
+              id: artist.id,
+              kind: 'artist',
+              title: artist.name,
+              subtitle: 'Artist',
+              artworkPath: artist.artworkPath,
+            });
+          }}
+        >
+          {artistPinned ? 'Pinned' : 'Pin'}
         </Button>
       </div>
 
@@ -447,6 +523,7 @@ export const AlbumDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
   const navigate = useNavigationStore((s) => s.navigate);
   const { albums, toggleSaveAlbum } = useLibraryStore();
+  const { isPinned, togglePin } = useLibraryOrgStore();
   const { setQueue, toggleShuffle } = usePlayerStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
@@ -473,6 +550,8 @@ export const AlbumDetailPage: React.FC = () => {
       </div>
     );
   }
+
+  const albumPinned = isPinned(album.id, 'album');
 
   return (
     <div className="sn-page-container">
@@ -522,6 +601,26 @@ export const AlbumDetailPage: React.FC = () => {
           }}
         >
           <Shuffle size={20} />
+        </Button>
+        <Button
+          variant={albumPinned ? 'primary' : 'ghost'}
+          size="sm"
+          leftIcon={<Pin size={14} />}
+          onClick={() => {
+            const res = togglePin({
+              id: album.id,
+              kind: 'album',
+              title: album.title,
+              subtitle: album.artistName,
+              artworkPath: album.artworkPath,
+            });
+            pushToast({
+              tone: res.ok ? 'success' : 'warning',
+              title: res.ok ? (res.pinned ? 'Pinned to Library' : 'Unpinned') : (res.message ?? 'Cannot pin'),
+            });
+          }}
+        >
+          {albumPinned ? 'Pinned' : 'Pin'}
         </Button>
         <Button
           variant="ghost"

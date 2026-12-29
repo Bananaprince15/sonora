@@ -37,9 +37,12 @@ import {
   testPersonalCloudConnection,
 } from '@/services/personalCloud';
 import {
+  getBackupServerUrls,
   getConfiguredServerUrl,
+  saveBackupServerUrls,
   saveConfiguredServerUrl,
   testRemoteServerConnection,
+  type RemoteServerCheck,
 } from '@/services/remoteApi';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
@@ -107,8 +110,14 @@ export const GeneralSettingsPage: React.FC = () => {
   const initialCloud = getPersonalCloudConfig();
   const [apiServerUrl, setApiServerUrl] = useState(() => getConfiguredServerUrl());
   const [savedServerUrl, setSavedServerUrl] = useState(() => getConfiguredServerUrl());
+  const [backupServers, setBackupServers] = useState<string[]>(() => getBackupServerUrls());
+  const [newBackupUrl, setNewBackupUrl] = useState('');
   const [testingServer, setTestingServer] = useState(false);
-  const [serverTestResult, setServerTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [serverTestResult, setServerTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    checks?: RemoteServerCheck[];
+  } | null>(null);
   const [cloudPanelOpen, setCloudPanelOpen] = useState(false);
   const [cloudUrl, setCloudUrl] = useState(initialCloud.serverUrl);
   const [cloudUser, setCloudUser] = useState(initialCloud.username);
@@ -127,52 +136,83 @@ export const GeneralSettingsPage: React.FC = () => {
     setServerTestResult(null);
     pushToast({
       tone: saved ? 'success' : 'info',
-      title: saved ? 'Server URL saved' : 'Server URL cleared',
-      description: saved || 'Enter a REST API base URL anytime to enable remote search.',
+      title: saved ? 'Primary Server URL saved' : 'Server URL cleared',
+      description: saved || 'Enter a REST API base URL anytime to enable official track matching.',
     });
+  };
+
+  const handleAddBackupServer = () => {
+    const trimmed = newBackupUrl.trim();
+    if (!trimmed) return;
+    androidBridge.haptic();
+    const next = saveBackupServerUrls([...backupServers, trimmed]);
+    setBackupServers(next);
+    setNewBackupUrl('');
+    setServerTestResult(null);
+    pushToast({ tone: 'success', title: 'Backup server added', description: next[next.length - 1] });
+  };
+
+  const handleRemoveBackupServer = (urlToRemove: string) => {
+    const next = saveBackupServerUrls(backupServers.filter((u) => u !== urlToRemove));
+    setBackupServers(next);
+    setServerTestResult(null);
   };
 
   const handleTestServerConnection = async () => {
     androidBridge.haptic();
     setTestingServer(true);
     setServerTestResult(null);
-    const res = await testRemoteServerConnection();
-    setTestingServer(false);
-    setServerTestResult(res);
+    try {
+      const res = await testRemoteServerConnection();
+      setServerTestResult(res);
+    } catch (err) {
+      setServerTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Connection test failed.',
+      });
+    } finally {
+      setTestingServer(false);
+    }
   };
 
   const handleSaveCloud = async () => {
     setTestingCloud(true);
-    const nextCfg = {
-      enabled: Boolean(cloudUrl.trim() && cloudUser.trim()),
-      serverUrl: cloudUrl.trim(),
-      username: cloudUser.trim(),
-      passwordOrToken: cloudPass,
-    };
-    const res = await testPersonalCloudConnection(nextCfg);
-    setTestingCloud(false);
-    if (res.ok) {
-      savePersonalCloudConfig(nextCfg);
-      pushToast({ tone: 'success', title: 'Personal Hi-Fi Cloud connected', description: nextCfg.serverUrl });
-      setCloudPanelOpen(false);
-    } else {
-      savePersonalCloudConfig({ ...nextCfg, enabled: false });
-      pushToast({ tone: 'warning', title: 'Connection failed', description: res.message });
+    try {
+      const nextCfg = {
+        enabled: Boolean(cloudUrl.trim() && cloudUser.trim()),
+        serverUrl: cloudUrl.trim(),
+        username: cloudUser.trim(),
+        passwordOrToken: cloudPass,
+      };
+      const res = await testPersonalCloudConnection(nextCfg);
+      if (res.ok) {
+        savePersonalCloudConfig(nextCfg);
+        pushToast({ tone: 'success', title: 'Personal Hi-Fi Cloud connected', description: nextCfg.serverUrl });
+        setCloudPanelOpen(false);
+      } else {
+        savePersonalCloudConfig({ ...nextCfg, enabled: false });
+        pushToast({ tone: 'warning', title: 'Connection failed', description: res.message });
+      }
+    } finally {
+      setTestingCloud(false);
     }
   };
 
   const handleImportPlaylistLink = async () => {
     if (!playlistLink.trim()) return;
     setImportingLink(true);
-    const res = await importPlaylistOrStreamFromLink(playlistLink);
-    setImportingLink(false);
-    if (res.ok && res.tracks.length > 0) {
-      setQueue(res.tracks.map(onlineTrackToDomain), 0, true);
-      pushToast({ tone: 'success', title: res.message });
-      setPlaylistLink('');
-      setLinkPanelOpen(false);
-    } else {
-      pushToast({ tone: 'warning', title: 'Import failed', description: res.message });
+    try {
+      const res = await importPlaylistOrStreamFromLink(playlistLink);
+      if (res.ok && res.tracks.length > 0) {
+        setQueue(res.tracks.map(onlineTrackToDomain), 0, true);
+        pushToast({ tone: 'success', title: res.message });
+        setPlaylistLink('');
+        setLinkPanelOpen(false);
+      } else {
+        pushToast({ tone: 'warning', title: 'Import failed', description: res.message });
+      }
+    } finally {
+      setImportingLink(false);
     }
   };
 
@@ -197,7 +237,7 @@ export const GeneralSettingsPage: React.FC = () => {
       <div className="sn-settings-col">
         <h1 className="sn-oled-display-title">Settings</h1>
 
-        {/* Account Sign-In Card (Screenshot 7 Top) */}
+        {/* Account Sign-In Card */}
         <section className="sn-ios-card">
           <button
             type="button"
@@ -219,9 +259,9 @@ export const GeneralSettingsPage: React.FC = () => {
           </button>
         </section>
 
-        {/* PERSONAL HI-FI CLOUD, SERVER URL & PLAYLISTS */}
+        {/* PRIMARY & BACKUP API SERVERS */}
         <div className="sn-ios-group">
-          <span className="sn-ios-group__label">MUSIC SOURCES &amp; API SERVER</span>
+          <span className="sn-ios-group__label">MUSIC SOURCES &amp; MULTI-SERVER FAILOVER</span>
           <section className="sn-ios-card">
             <div className="sn-ios-row sn-ios-row--col">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
@@ -229,18 +269,18 @@ export const GeneralSettingsPage: React.FC = () => {
                   <Cloud size={16} />
                 </span>
                 <div className="sn-ios-row__body">
-                  <span className="sn-ios-row__title">Server URL</span>
+                  <span className="sn-ios-row__title">Primary Server URL</span>
                   <span className="sn-ios-row__desc">
                     {savedServerUrl
                       ? `Active · ${savedServerUrl}`
-                      : 'Enter your REST API base URL (/search and /streams/{id})'}
+                      : 'Piped or Invidious URL (https:// is added automatically)'}
                   </span>
                 </div>
               </div>
               <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <Input
                   aria-label="Server URL"
-                  placeholder="https://your-api-server.example.com"
+                  placeholder="your-api-server.example.com"
                   value={apiServerUrl}
                   onChange={(e) => setApiServerUrl(e.target.value)}
                 />
@@ -272,16 +312,92 @@ export const GeneralSettingsPage: React.FC = () => {
                     </Button>
                   )}
                 </div>
+
+                {/* Optional Backup Server URLs for Auto-Failover */}
+                <div
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    paddingTop: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                    Backup Servers (Auto-failover on 403/404/timeout)
+                  </span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ flex: 1 }}>
+                      <Input
+                        aria-label="Backup Server URL"
+                        placeholder="backup-api.example.com"
+                        value={newBackupUrl}
+                        onChange={(e) => setNewBackupUrl(e.target.value)}
+                      />
+                    </div>
+                    <Button variant="secondary" size="sm" onClick={handleAddBackupServer}>
+                      Add Backup
+                    </Button>
+                  </div>
+                  {backupServers.map((url, idx) => (
+                    <div
+                      key={url}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        backgroundColor: 'rgba(255,255,255,0.05)',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        Backup {idx + 1}: {url}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove backup server ${url}`}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--text-secondary)',
+                          cursor: 'pointer',
+                          padding: 4,
+                        }}
+                        onClick={() => handleRemoveBackupServer(url)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
                 {serverTestResult && (
                   <div
                     role="status"
                     style={{
                       fontSize: 13,
                       fontWeight: 600,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
                       color: serverTestResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
                     }}
                   >
-                    {serverTestResult.message}
+                    {serverTestResult.checks && serverTestResult.checks.length > 1 ? (
+                      serverTestResult.checks.map((c, idx) => (
+                        <span
+                          key={c.url}
+                          style={{ color: c.ok ? 'var(--status-success)' : 'var(--status-danger)' }}
+                        >
+                          {idx === 0 ? 'Primary' : `Backup ${idx}`} ({c.url}): {c.message}
+                        </span>
+                      ))
+                    ) : (
+                      <span>{serverTestResult.message}</span>
+                    )}
                   </div>
                 )}
               </div>
@@ -467,9 +583,9 @@ export const GeneralSettingsPage: React.FC = () => {
                 <Sliders size={16} />
               </span>
               <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Level the volume</span>
+                <span className="sn-ios-row__title">Volume Normalization</span>
                 <span className="sn-ios-row__desc">
-                  Loud songs come down and quiet ones up, so the volume stays put.
+                  LoudnessEnhancer levels quiet and loud tracks smoothly so volume stays balanced.
                 </span>
               </div>
               <Switch
@@ -485,18 +601,18 @@ export const GeneralSettingsPage: React.FC = () => {
                   <Repeat size={16} />
                 </span>
                 <div className="sn-ios-row__body">
-                  <span className="sn-ios-row__title">Fade between songs</span>
+                  <span className="sn-ios-row__title">Crossfade / AutoMix</span>
                   <span className="sn-ios-row__desc">
-                    Each song comes up from silence and goes back down at its end.
+                    Gapless playback at 0s, or smooth equal-power dual-player blend (1s–12s).
                   </span>
                 </div>
                 <span className="sn-ios-row__value">
-                  {crossfadeMs === 0 ? 'Off' : `${Math.round(crossfadeMs / 1000)}s`}
+                  {crossfadeMs === 0 ? 'Gapless' : `${Math.round(crossfadeMs / 1000)}s`}
                 </span>
               </div>
               <div style={{ paddingTop: 10, width: '100%' }}>
                 <Slider
-                  label="Crossfade"
+                  label="Crossfade / AutoMix"
                   min={0}
                   max={12000}
                   step={1000}

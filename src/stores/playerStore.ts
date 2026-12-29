@@ -145,6 +145,8 @@ export interface PlayerState {
   queueIndex: number;
   history: Track[];
   sleepTimerEndAt: number | null;
+  sleepTimerMode: 'off' | 'duration' | 'end_of_track';
+  nativePalette: { dominantHex: string; darkMutedHex: string; vibrantHex: string } | null;
   youtubeTheaterOpen: boolean;
   // Actions
   setTrack: (track: Track, autoPlay?: boolean) => void;
@@ -183,6 +185,7 @@ export interface PlayerState {
   setSelectedDeviceId: (deviceId: string | null) => void;
   toggleCurrentTrackLike: () => void;
   setSleepTimerMinutes: (minutes: number | null) => void;
+  setSleepTimerEndOfTrack: (enabled: boolean) => void;
   setYoutubeTheaterOpen: (open: boolean) => void;
   bindCustomYouTubeVideo: (trackId: string, urlOrVideoId: string) => boolean;
   fallbackCurrentTrackToPreview: () => boolean;
@@ -195,13 +198,14 @@ export interface PlayerState {
         | 'bufferedPositionMs'
         | 'durationMs'
         | 'audioQualityLabel'
+        | 'nativePalette'
         | 'volume'
         | 'muted'
         | 'playbackSpeed'
         | 'shuffle'
         | 'repeatMode'
       >
-    > & { trackId?: string | null; queueIndex?: number }
+    > & { trackId?: string | null; queueIndex?: number; sleepTimerEndOfTrack?: boolean }
   ) => void;
 }
 
@@ -349,6 +353,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   queueIndex: -1,
   history: [],
   sleepTimerEndAt: null,
+  sleepTimerMode: 'off',
+  nativePalette: null,
   youtubeTheaterOpen: false,
 
   setTrack: (track, autoPlay = true) => {
@@ -738,10 +744,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  setSleepTimerMinutes: (minutes) =>
+  setSleepTimerMinutes: (minutes) => {
+    const enabled = Boolean(minutes && minutes > 0);
+    if (androidBridge.isAndroid()) {
+      androidBridge.setSleepTimerEndOfTrack(false);
+    }
     set({
-      sleepTimerEndAt: minutes && minutes > 0 ? Date.now() + minutes * 60_000 : null,
-    }),
+      sleepTimerEndAt: enabled ? Date.now() + (minutes as number) * 60_000 : null,
+      sleepTimerMode: enabled ? 'duration' : 'off',
+    });
+  },
+
+  setSleepTimerEndOfTrack: (enabled) => {
+    if (androidBridge.isAndroid()) {
+      androidBridge.setSleepTimerEndOfTrack(enabled);
+    }
+    set({
+      sleepTimerEndAt: null,
+      sleepTimerMode: enabled ? 'end_of_track' : 'off',
+    });
+  },
 
   setYoutubeTheaterOpen: (open) => set({ youtubeTheaterOpen: open }),
 
@@ -823,12 +845,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           nextCurrent = s.queue[idx] ?? nextCurrent;
         }
       }
-      const { trackId: _tid, queueIndex: _qIdx, ...rest } = patch;
+      const nextSleepMode =
+        typeof patch.sleepTimerEndOfTrack === 'boolean'
+          ? patch.sleepTimerEndOfTrack
+            ? 'end_of_track'
+            : s.sleepTimerMode === 'end_of_track'
+              ? 'off'
+              : s.sleepTimerMode
+          : s.sleepTimerMode;
+      const { trackId: _tid, queueIndex: _qIdx, sleepTimerEndOfTrack: _steot, ...rest } = patch;
       return {
         ...s,
         ...rest,
         queueIndex: nextQueueIdx,
         currentTrack: nextCurrent,
+        sleepTimerMode: nextSleepMode,
       };
     }),
 }));

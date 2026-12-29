@@ -29,7 +29,7 @@ const EDITORIAL_2026_SETS = [
 ];
 
 const ALL_HITS_COLLECTIONS = [
-  { id: 'pop-gold', title: 'Pop Gold', topWord: 'POP', bottomWord: 'GOLD', query: 'pop vocal', bgHex: '#6D28D9' },
+  { id: 'pop-gold', title: 'Pop Gold', topWord: 'POP', bottomWord: 'GOLD', query: 'pop vocal', bgHex: '#1E3A5F' },
   {
     id: 'hiphop-classics',
     title: 'Hip-Hop Classics',

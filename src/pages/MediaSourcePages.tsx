@@ -23,6 +23,7 @@ import { Badge, Button, EmptyState, Input, Tabs } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { BookmarkRecordIpc, PodcastEpisodeIpc } from '@/types/ipc';
@@ -223,32 +224,104 @@ export const LocalFilesPage: React.FC = () => {
 
 export const DownloadsPage: React.FC = () => {
   const { downloads, storageUsage, refreshDownloads } = useLibraryStore();
+  const { items: offlineItems, totalBytes: offlineBytes, hydrate: hydrateOffline, removeDownload } = useOfflineCacheStore();
+  const { setQueue } = usePlayerStore();
   const pushToast = useUiStore((s) => s.pushToast);
+
+  useEffect(() => {
+    hydrateOffline();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const totalCombinedBytes = (storageUsage?.totalBytes ?? 0) + offlineBytes;
+  const totalCount = downloads.length + offlineItems.length;
 
   return (
     <div className="sn-page-container">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 700 }}>Downloads</h1>
-          {storageUsage && (
-            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
-              {storageUsage.completedCount} offline files · {formatBytes(storageUsage.totalBytes)} used
-            </p>
-          )}
+          <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, marginTop: 2 }}>
+            {offlineItems.length + (storageUsage?.completedCount ?? 0)} offline files · {formatBytes(totalCombinedBytes)} used
+          </p>
         </div>
-        <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} onClick={() => void refreshDownloads()}>
+        <Button
+          variant="secondary"
+          size="sm"
+          leftIcon={<RefreshCw size={14} />}
+          onClick={() => {
+            hydrateOffline();
+            void refreshDownloads();
+          }}
+        >
           Refresh
         </Button>
       </div>
 
-      {downloads.length === 0 ? (
+      {totalCount === 0 ? (
         <EmptyState
           icon={<Download size={30} />}
           title="No downloads yet"
-          description="Download permitted podcast episodes or authorized tracks for offline playback."
+          description="Tap the download button on any track or playlist to cache audio & artwork locally for offline playback."
         />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {offlineItems.length > 0 && (
+            <section style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-secondary)' }}>Offline Cache (Play Anytime)</h2>
+              {offlineItems.map((item, idx) => (
+                <div key={item.trackId} className="sn-lib-row" style={{ padding: '10px 12px', justifyContent: 'space-between', gap: 10 }}>
+                  <button
+                    type="button"
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, border: 'none', background: 'transparent', textAlign: 'left', padding: 0, cursor: 'pointer' }}
+                    onClick={() => {
+                      const mapped = offlineItems.map((x) => ({
+                        id: x.trackId,
+                        providerId: 'local',
+                        title: x.title,
+                        artistName: x.artistName,
+                        albumTitle: x.albumTitle,
+                        discNumber: 1,
+                        durationMs: x.durationMs,
+                        codec: x.mimeType ?? 'AAC',
+                        bitrateKbps: x.bitrateKbps ?? undefined,
+                        artworkPath: x.localArtworkPath ?? x.remoteArtworkUrl ?? null,
+                        sourceUri: x.localAudioPath.startsWith('file://') || x.localAudioPath.startsWith('http')
+                          ? x.localAudioPath
+                          : `file://${x.localAudioPath}`,
+                        liked: false,
+                        playCount: 0,
+                        dateAdded: new Date(x.downloadedAtMs).toISOString(),
+                      }));
+                      setQueue(mapped, idx, true);
+                    }}
+                  >
+                    <Play size={16} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.title}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.artistName} · {item.fileSizeBytes > 0 ? formatBytes(item.fileSizeBytes) : 'Cached'}{item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}
+                      </div>
+                    </div>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove offline track ${item.title}`}
+                    onClick={() => {
+                      removeDownload(item.trackId);
+                      pushToast({ tone: 'info', title: `Removed "${item.title}" from offline cache` });
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </Button>
+                </div>
+              ))}
+            </section>
+          )}
+
           {downloads.map((d) => {
             const pct = d.totalBytes > 0 ? Math.min(100, Math.round((d.bytesDownloaded / d.totalBytes) * 100)) : 0;
             return (

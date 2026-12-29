@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  CheckCircle2,
   ChevronDown,
   Disc3,
+  Download,
   FastForward,
+  GripVertical,
   Heart,
   ListMusic,
   Moon,
@@ -15,6 +18,7 @@ import {
   Repeat,
   Repeat1,
   Rewind,
+  Save,
   Share2,
   Shuffle,
   Sliders,
@@ -26,9 +30,11 @@ import { AudioVisualizer } from '@/components/media/AudioVisualizer';
 import { RetroCassetteDeck, VinylTurntable } from '@/components/media/HiFiDecks';
 import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
-import { Badge, Button } from '@/components/ui';
+import { Badge, Button, Switch } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
+import { useLibraryStore } from '@/stores/libraryStore';
 import { useLyricsStore } from '@/stores/lyricsStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import { resolveArtworkSrc } from '@/utils/artwork';
@@ -43,18 +49,18 @@ interface MobileNowPlayingSheetProps {
 }
 
 type StageMode = 'artwork' | 'vinyl' | 'cassette' | 'lyrics';
+type QueueTab = 'up_next' | 'recent';
 
-const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0];
-const EQ_FREQ_LABELS = ['32', '64', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
+const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+const EQ_5_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
 
-const QUICK_EQ_PRESETS: { name: string; bands: number[]; bass: number; treble: number }[] = [
-  { name: 'Flat', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bass: 0, treble: 0 },
-  { name: 'Bass Boost', bands: [6, 5, 4, 2, 0, 0, 0, 0, 1, 1], bass: 6, treble: 0 },
-  { name: 'Vocal', bands: [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1], bass: 0, treble: 1 },
-  { name: 'Electronic', bands: [5, 4, 2, 0, -1, 1, 2, 3, 4, 5], bass: 4, treble: 3 },
-  { name: 'Rock', bands: [4, 3, 2, 0, -1, 0, 2, 3, 4, 3], bass: 3, treble: 2 },
-  { name: 'Jazz', bands: [2, 2, 1, 2, -1, -1, 0, 1, 2, 3], bass: 1, treble: 2 },
-  { name: 'Studio Warmth', bands: [3, 2, 1, 1, 0, 0, -1, 1, 2, 2], bass: 2, treble: 1 },
+const EQ_5_PRESETS: { name: string; bands: number[]; bass: number; treble: number }[] = [
+  { name: 'Flat', bands: [0, 0, 0, 0, 0], bass: 0, treble: 0 },
+  { name: 'Bass Boost', bands: [6, 4, 0, 0, 1], bass: 7, treble: 0 },
+  { name: 'Vocal', bands: [-2, 1, 4, 2, -1], bass: 0, treble: 1 },
+  { name: 'Electronic', bands: [5, 2, -1, 3, 5], bass: 5, treble: 3 },
+  { name: 'Rock', bands: [4, 1, -1, 3, 4], bass: 3, treble: 2 },
+  { name: 'Acoustic', bands: [3, 1, 2, 3, 2], bass: 2, treble: 1 },
 ];
 
 export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
@@ -73,12 +79,14 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     playbackSpeed,
     queue,
     queueIndex,
+    history,
     sleepTimerEndAt,
+    sleepTimerMode,
     eqEnabled,
     eqPresetName,
     eqBandsDb,
     bassBoostDb,
-    trebleBoostDb,
+    normalizationEnabled,
     togglePlayPause,
     nextTrack,
     previousTrack,
@@ -89,15 +97,23 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     toggleCurrentTrackLike,
     setQueue,
     removeFromQueue,
+    reorderQueue,
+    clearQueue,
     setSleepTimerMinutes,
+    setSleepTimerEndOfTrack,
     setEqState,
+    setNormalizationEnabled,
   } = usePlayerStore();
 
+  const { createPlaylist, addTrackToPlaylist } = useLibraryStore();
+  const { downloadTrack, isDownloaded } = useOfflineCacheStore();
   const { coloursFromCover, liteMode, pushToast } = useUiStore();
   const motionSafe = useMotionSafe();
 
   const [stageMode, setStageMode] = useState<StageMode>('artwork');
   const [queueOpen, setQueueOpen] = useState(false);
+  const [queueTab, setQueueTab] = useState<QueueTab>('up_next');
+  const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
 
@@ -137,6 +153,21 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     return '';
   }, [syncedLines, activeLineIdx, lyricsRecord]);
 
+  // Map 5-band or 10-band eqBandsDb into 5 clean EQ sliders
+  const bands5 = useMemo(() => {
+    if (eqBandsDb.length === 5) return eqBandsDb;
+    if (eqBandsDb.length >= 10) {
+      return [
+        eqBandsDb[1] ?? 0,
+        eqBandsDb[3] ?? 0,
+        eqBandsDb[5] ?? 0,
+        eqBandsDb[7] ?? 0,
+        eqBandsDb[9] ?? 0,
+      ];
+    }
+    return [0, 0, 0, 0, 0];
+  }, [eqBandsDb]);
+
   const handleShare = async () => {
     if (!currentTrack) return;
     const text = `${currentTrack.title} — ${currentTrack.artistName}`;
@@ -152,12 +183,30 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     }
   };
 
-  const cycleSpeed = () => {
-    const idx = SPEED_OPTIONS.indexOf(playbackSpeed);
-    const next = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length] ?? 1.0;
-    setPlaybackSpeed(next);
-    androidBridge.haptic();
-    pushToast({ tone: 'info', title: `Playback speed: ${next}x` });
+  const handleSaveQueueAsPlaylist = async () => {
+    if (queue.length === 0) return;
+    const pl = await createPlaylist({
+      name: `Queue (${new Date().toLocaleDateString()})`,
+      description: `${queue.length} tracks saved from queue`,
+    });
+    if (pl) {
+      for (const t of queue) {
+        await addTrackToPlaylist(pl.id, t.id);
+      }
+      pushToast({ tone: 'success', title: `Saved as "${pl.name}"` });
+    } else {
+      pushToast({ tone: 'info', title: 'Queue saved in memory', description: 'Open desktop/local library to persist playlists.' });
+    }
+  };
+
+  const handleSwipeSkip = (offsetX: number, velocityX: number) => {
+    if (offsetX < -60 || velocityX < -460) {
+      androidBridge.haptic();
+      nextTrack();
+    } else if (offsetX > 60 || velocityX > 460) {
+      androidBridge.haptic();
+      previousTrack();
+    }
   };
 
   const isPlaying = status === 'playing';
@@ -165,8 +214,8 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const pct = safeDuration > 0 ? Math.min(100, (positionMs / safeDuration) * 100) : 0;
   const remainingMs = Math.max(0, safeDuration - positionMs);
   const upNext = queueIndex >= 0 ? queue.slice(queueIndex + 1) : queue;
+  const isCurrentCached = currentTrack ? isDownloaded(currentTrack.id) : false;
 
-  // Live hardware Media3 format telemetry (from Player.Listener.onTracksChanged) with clean fallback
   const liveCodecSpec = useMemo(() => {
     if (audioQualityLabel) return audioQualityLabel;
     if (!currentTrack) return 'AAC · 320 kbps · 44.1 kHz';
@@ -180,7 +229,13 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     return `${codec} · ${kbps} kbps · ${khz}`;
   }, [audioQualityLabel, currentTrack]);
 
-  const warmthOn = trebleBoostDb >= 2 && bassBoostDb >= 2;
+  const sleepStatusLabel =
+    sleepTimerMode === 'end_of_track'
+      ? 'End of Track'
+      : sleepTimerEndAt
+        ? `${Math.max(1, Math.ceil((sleepTimerEndAt - Date.now()) / 60_000))}m left`
+        : 'Off';
+
   const fullArtUrl = resolveArtworkSrc(currentTrack?.artworkPath, 'full');
   const bgTop = coloursFromCover && !liteMode ? palette.primaryHex : '#1C1C1E';
   const bgDeep = coloursFromCover && !liteMode ? palette.deepHex : '#09090B';
@@ -196,7 +251,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             backgroundColor: bgDeep,
             backgroundImage: liteMode
               ? undefined
-              : `linear-gradient(180deg, ${bgTop} 0%, ${bgDeep} 62%, #0A0808 100%)`,
+              : `linear-gradient(180deg, ${bgTop} 0%, ${bgDeep} 64%, #09090B 100%)`,
           }}
           initial={motionSafe ? { opacity: 0, y: 42 } : { opacity: 1 }}
           animate={motionSafe ? { opacity: 1, y: 0 } : { opacity: 1 }}
@@ -211,7 +266,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             }
           }}
         >
-          {/* Full-Bleed Edge-to-Edge Artwork Dissolving into Dynamic Palette Background (Screenshot 11) */}
+          {/* Full-Bleed Artwork Dissolving into Dynamic Palette Background */}
           {!queueOpen && stageMode === 'artwork' && (
             <div className="sn-np-oled__bleed-stage">
               <motion.div
@@ -221,15 +276,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 drag={motionSafe ? 'x' : false}
                 dragConstraints={{ left: 0, right: 0 }}
                 dragElastic={0.3}
-                onDragEnd={(_, info) => {
-                  if (info.offset.x < -64 || info.velocity.x < -480) {
-                    androidBridge.haptic();
-                    nextTrack();
-                  } else if (info.offset.x > 64 || info.velocity.x > 480) {
-                    androidBridge.haptic();
-                    previousTrack();
-                  }
-                }}
+                onDragEnd={(_, info) => handleSwipeSkip(info.offset.x, info.velocity.x)}
               >
                 {fullArtUrl ? (
                   <img src={fullArtUrl} alt={currentTrack.albumTitle} decoding="async" />
@@ -239,18 +286,17 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   </div>
                 )}
               </motion.div>
-              {/* Seamless bottom dissolve into dominant extracted color */}
               <div
                 className="sn-np-oled__bleed-fade"
                 aria-hidden="true"
                 style={{
-                  backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0) 24%, rgba(0,0,0,0) 56%, ${bgDeep} 97%, ${bgDeep} 100%)`,
+                  backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0) 24%, rgba(0,0,0,0) 56%, ${bgDeep} 97%, ${bgDeep} 100%)`,
                 }}
               />
             </div>
           )}
 
-          {/* Top Floating Pull Grabber / Collapse Control */}
+          {/* Top Floating Pull Grabber */}
           <div className="sn-np-oled__top-handle">
             <button
               type="button"
@@ -263,54 +309,147 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
           </div>
 
           {queueOpen ? (
-            /* Up Next Queue Panel */
+            /* Smart Queue Sheet: Up Next + Recently Played, Drag-to-Reorder, Swipe-to-Remove, Clear & Save */
             <div className="sn-np-oled__subpanel">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <h3 style={{ fontSize: 20, fontWeight: 700, color: '#FFFFFF' }}>Up Next ({upNext.length})</h3>
-                <Button variant="secondary" size="sm" onClick={() => setQueueOpen(false)}>
-                  Done
-                </Button>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <h3 style={{ fontSize: 20, fontWeight: 700, color: '#FFFFFF' }}>Queue</h3>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {queue.length > 0 && queueTab === 'up_next' && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label="Save queue as playlist"
+                        onClick={() => void handleSaveQueueAsPlaylist()}
+                      >
+                        <Save size={14} />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          clearQueue();
+                          setQueueOpen(false);
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    </>
+                  )}
+                  <Button variant="secondary" size="sm" onClick={() => setQueueOpen(false)}>
+                    Done
+                  </Button>
+                </div>
               </div>
-              {upNext.length === 0 ? (
-                <p style={{ color: 'rgba(255,255,255,0.68)', fontSize: 14 }}>No upcoming tracks in queue.</p>
+
+              {/* Tabs */}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className={`sn-chip ${queueTab === 'up_next' ? 'sn-chip--active' : ''}`.trim()}
+                  onClick={() => setQueueTab('up_next')}
+                >
+                  Up Next ({upNext.length})
+                </button>
+                <button
+                  type="button"
+                  className={`sn-chip ${queueTab === 'recent' ? 'sn-chip--active' : ''}`.trim()}
+                  onClick={() => setQueueTab('recent')}
+                >
+                  Recently Played ({history.length})
+                </button>
+              </div>
+
+              {queueTab === 'up_next' ? (
+                upNext.length === 0 ? (
+                  <p style={{ color: 'rgba(255,255,255,0.68)', fontSize: 14 }}>No upcoming tracks in queue.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto' }}>
+                    {upNext.map((t, offset) => {
+                      const actualIdx = queueIndex + 1 + offset;
+                      return (
+                        <motion.div
+                          key={`${t.id}-${actualIdx}`}
+                          draggable
+                          onDragStart={() => setDragQueueIdx(actualIdx)}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={() => {
+                            if (dragQueueIdx !== null && dragQueueIdx !== actualIdx) {
+                              reorderQueue(dragQueueIdx, actualIdx);
+                            }
+                            setDragQueueIdx(null);
+                          }}
+                          drag={motionSafe ? 'x' : false}
+                          dragConstraints={{ left: -120, right: 0 }}
+                          dragElastic={0.18}
+                          onDragEnd={(_, info) => {
+                            if (info.offset.x < -72) {
+                              androidBridge.haptic();
+                              removeFromQueue(actualIdx);
+                            }
+                          }}
+                          className="sn-np-queue-row"
+                        >
+                          <span style={{ color: 'rgba(255,255,255,0.45)', paddingLeft: 4, cursor: 'grab' }}>
+                            <GripVertical size={16} />
+                          </span>
+                          <button
+                            type="button"
+                            className="sn-np-queue-row__main"
+                            onClick={() => setQueue(queue, actualIdx, true)}
+                          >
+                            <Artwork src={t.artworkPath} alt={t.title} size={46} />
+                            <div className="sn-lib-row__meta">
+                              <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
+                                {t.title}
+                              </span>
+                              <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.68)' }}>
+                                {t.artistName}
+                              </span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            className="sn-transport-icon"
+                            aria-label={`Remove ${t.title}`}
+                            onClick={() => removeFromQueue(actualIdx)}
+                            style={{ minWidth: 44, minHeight: 44, color: 'rgba(255,255,255,0.72)' }}
+                          >
+                            <Trash2 size={17} />
+                          </button>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                )
+              ) : history.length === 0 ? (
+                <p style={{ color: 'rgba(255,255,255,0.68)', fontSize: 14 }}>Your recently played tracks will appear here.</p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto' }}>
-                  {upNext.map((t, offset) => {
-                    const actualIdx = queueIndex + 1 + offset;
-                    return (
-                      <div key={`${t.id}-${actualIdx}`} className="sn-np-queue-row">
-                        <button
-                          type="button"
-                          className="sn-np-queue-row__main"
-                          onClick={() => setQueue(queue, actualIdx, true)}
-                        >
-                          <Artwork src={t.artworkPath} alt={t.title} size={46} />
-                          <div className="sn-lib-row__meta">
-                            <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
-                              {t.title}
-                            </span>
-                            <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.68)' }}>
-                              {t.artistName}
-                            </span>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          className="sn-transport-icon"
-                          aria-label={`Remove ${t.title}`}
-                          onClick={() => removeFromQueue(actualIdx)}
-                          style={{ minWidth: 44, minHeight: 44, color: 'rgba(255,255,255,0.72)' }}
-                        >
-                          <Trash2 size={17} />
-                        </button>
-                      </div>
-                    );
-                  })}
+                  {history.map((t, i) => (
+                    <div key={`${t.id}-hist-${i}`} className="sn-np-queue-row">
+                      <button
+                        type="button"
+                        className="sn-np-queue-row__main"
+                        onClick={() => setQueue([t, ...queue], 0, true)}
+                      >
+                        <Artwork src={t.artworkPath} alt={t.title} size={46} />
+                        <div className="sn-lib-row__meta">
+                          <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
+                            {t.title}
+                          </span>
+                          <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.68)' }}>
+                            {t.artistName}
+                          </span>
+                        </div>
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
           ) : stageMode === 'lyrics' ? (
-            /* Full-Screen Synced LRCLIB Lyrics */
+            /* Full-Screen Synced LRCLIB Lyrics with Translate / Romanise Toggle */
             <div className="sn-np-oled__subpanel">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div>
@@ -331,7 +470,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
               </div>
             </div>
           ) : (
-            /* Optional Hi-Fi Vinyl / Cassette Deck Stage when switched from bottom bar */
             stageMode !== 'artwork' && (
               <div className="sn-np-oled__deck-wrap">
                 {stageMode === 'vinyl' ? (
@@ -359,11 +497,17 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             )
           )}
 
-          {/* Lower Interactive Controls Dock (Always Crisp, Exactly Matching Screenshot 11) */}
+          {/* Lower Interactive Controls Dock */}
           {!queueOpen && stageMode !== 'lyrics' && (
             <div className="sn-np-oled__controls">
-              {/* Frosted Glass Track Title Capsule with Heart & ••• Buttons */}
-              <div className="sn-np-title-glass">
+              {/* Frosted Glass Track Title Capsule — Horizontally Swipeable to Skip */}
+              <motion.div
+                className="sn-np-title-glass"
+                drag={motionSafe ? 'x' : false}
+                dragConstraints={{ left: 0, right: 0 }}
+                dragElastic={0.22}
+                onDragEnd={(_, info) => handleSwipeSkip(info.offset.x, info.velocity.x)}
+              >
                 <div className="sn-np-title-glass__meta">
                   <h2 className="sn-np-title-glass__title">{currentTrack.title}</h2>
                   <p className="sn-np-title-glass__artist">{currentTrack.artistName}</p>
@@ -397,9 +541,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     <MoreHorizontal size={19} />
                   </button>
                 </div>
-              </div>
+              </motion.div>
 
-              {/* Active Synced Lyric Line Preview (Tap to open Full Lyrics) + Subtle Audio Reactive Bar */}
+              {/* Inline Active Synced Lyric Line Preview */}
               <div className="sn-np-lyric-strip">
                 <button
                   type="button"
@@ -416,7 +560,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 </div>
               </div>
 
-              {/* Precision Seek Bar + Elapsed / Live Media3 Codec Pill + Best Pill / Remaining Countdown */}
+              {/* Precision Seek Bar + Live Audio Quality Badge */}
               <div className="sn-np-seek-block">
                 <div className="sn-np-seek">
                   <div className="sn-np-seek__track">
@@ -448,7 +592,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       }}
                     >
                       <Sparkles size={11} />
-                      <span>Best</span>
+                      <span>EQ</span>
                     </button>
                   </div>
 
@@ -456,7 +600,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 </div>
               </div>
 
-              {/* Large Translucent Circular Transport Controls Row (Screenshot 11) */}
+              {/* Transport Controls */}
               <div className="sn-np-transport-row">
                 <button
                   type="button"
@@ -529,7 +673,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 </button>
               </div>
 
-              {/* Floating Centered Liquid Glass 4-Icon Action Capsule (Screenshot 11 Bottom) */}
+              {/* Liquid Glass Action Capsule */}
               <div className="sn-np-action-capsule" role="toolbar" aria-label="Player tools">
                 <button
                   type="button"
@@ -546,7 +690,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 <button
                   type="button"
                   className={`sn-np-action-capsule__btn ${soundSheetOpen || eqEnabled ? 'sn-np-action-capsule__btn--active' : ''}`.trim()}
-                  aria-label="Toggle Studio EQ & Sound Sheet"
+                  aria-label="Toggle 5-Band EQ & Sound Sheet"
                   onClick={() => {
                     androidBridge.haptic();
                     setSoundSheetOpen((v) => !v);
@@ -582,7 +726,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             </div>
           )}
 
-          {/* Track Options Bottom Sheet (Deck Style, Speed, Sleep Timer, Share) */}
+          {/* Track Options Sheet: Deck Style, Playback Speed (0.5x–2.0x), Sleep Timer (15m/30m/45m/1h/End of Track), Download, Share */}
           <AnimatePresence>
             {optionsMenuOpen && (
               <motion.div
@@ -616,6 +760,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     </button>
                   </div>
 
+                  {/* Visual Stage */}
                   <div className="sn-chip-rail">
                     {(['artwork', 'vinyl', 'cassette'] as const).map((mode) => (
                       <button
@@ -632,33 +777,105 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    className="sn-drawer__item"
-                    onClick={() => {
-                      cycleSpeed();
-                      setOptionsMenuOpen(false);
-                    }}
-                  >
-                    <Sparkles size={20} style={{ color: 'var(--accent-primary)' }} />
-                    <span>Playback speed ({playbackSpeed}x)</span>
-                  </button>
+                  {/* Playback Speed 0.5x – 2.0x */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: 'rgba(255,255,255,0.78)' }}>
+                      <span>Playback Speed</span>
+                      <span className="font-mono">{playbackSpeed.toFixed(2).replace(/\.00$/, '.0')}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Playback speed"
+                      min={0.5}
+                      max={2.0}
+                      step={0.05}
+                      value={playbackSpeed}
+                      onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
+                      style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
+                    />
+                    <div className="sn-chip-rail">
+                      {SPEED_OPTIONS.map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          className={`sn-chip ${Math.abs(playbackSpeed - sp) < 0.02 ? 'sn-chip--active' : ''}`.trim()}
+                          onClick={() => {
+                            androidBridge.haptic();
+                            setPlaybackSpeed(sp);
+                          }}
+                        >
+                          {sp}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
+                  {/* Sleep Timer (15m, 30m, 45m, 1h, End of Current Track) */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: 'rgba(255,255,255,0.78)' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Moon size={14} /> Sleep Timer
+                      </span>
+                      <span className="font-mono">{sleepStatusLabel}</span>
+                    </div>
+                    <div className="sn-chip-rail" role="group" aria-label="Sleep timer options">
+                      <button
+                        type="button"
+                        className={`sn-chip ${sleepTimerMode === 'off' ? 'sn-chip--active' : ''}`.trim()}
+                        onClick={() => {
+                          setSleepTimerMinutes(null);
+                          pushToast({ tone: 'info', title: 'Sleep timer off' });
+                        }}
+                      >
+                        Off
+                      </button>
+                      {[15, 30, 45, 60].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className="sn-chip"
+                          onClick={() => {
+                            setSleepTimerMinutes(m);
+                            pushToast({ tone: 'info', title: `Sleep timer: ${m === 60 ? '1 hour' : `${m} min`}` });
+                          }}
+                        >
+                          {m === 60 ? '1h' : `${m}m`}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className={`sn-chip ${sleepTimerMode === 'end_of_track' ? 'sn-chip--active' : ''}`.trim()}
+                        onClick={() => {
+                          const next = sleepTimerMode !== 'end_of_track';
+                          setSleepTimerEndOfTrack(next);
+                          pushToast({
+                            tone: 'info',
+                            title: next ? 'Pauses at end of current track' : 'Sleep timer cleared',
+                          });
+                        }}
+                      >
+                        End of Track
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Save Offline & Share */}
                   <button
                     type="button"
                     className="sn-drawer__item"
                     onClick={() => {
-                      const nextMin = sleepTimerEndAt ? null : 30;
-                      setSleepTimerMinutes(nextMin);
-                      pushToast({
-                        tone: 'info',
-                        title: nextMin ? 'Sleep timer set for 30 min' : 'Sleep timer cleared',
+                      void downloadTrack(currentTrack).then((res) => {
+                        pushToast({ tone: res.ok ? 'success' : 'warning', title: res.message });
                       });
                       setOptionsMenuOpen(false);
                     }}
                   >
-                    <Moon size={20} style={{ color: sleepTimerEndAt ? 'var(--accent-primary)' : '#FFFFFF' }} />
-                    <span>{sleepTimerEndAt ? 'Clear sleep timer' : 'Sleep timer (30 min)'}</span>
+                    {isCurrentCached ? (
+                      <CheckCircle2 size={20} style={{ color: 'var(--status-success)' }} />
+                    ) : (
+                      <Download size={20} />
+                    )}
+                    <span>{isCurrentCached ? 'Saved for offline playback' : 'Download for offline'}</span>
                   </button>
 
                   <button
@@ -677,7 +894,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             )}
           </AnimatePresence>
 
-          {/* Slide-Up Modal Studio Sound & 10-Band EQ Bottom Sheet */}
+          {/* Built-in 5-Band Equalizer, Bass Boost & Volume Normalization Modal */}
           <AnimatePresence>
             {soundSheetOpen && (
               <motion.div
@@ -689,7 +906,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
               >
                 <motion.section
                   role="dialog"
-                  aria-label="Studio EQ and Sound Controls"
+                  aria-label="5-Band Equalizer and Sound Controls"
                   className="sn-sound-sheet sn-sound-sheet--modal"
                   initial={motionSafe ? { opacity: 0, y: 80 } : undefined}
                   animate={{ opacity: 1, y: 0 }}
@@ -703,7 +920,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <Sliders size={17} style={{ color: 'var(--accent-primary)' }} />
                       <span style={{ fontSize: 16, fontWeight: 700, color: '#FFFFFF' }}>
-                        Sound Effects &amp; 10-Band EQ
+                        5-Band Equalizer
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -711,7 +928,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       <button
                         type="button"
                         className="sn-transport-icon"
-                        aria-label="Close Studio Sound sheet"
+                        aria-label="Close Equalizer sheet"
                         onClick={() => setSoundSheetOpen(false)}
                         style={{ minWidth: 40, minHeight: 40, color: '#FFFFFF' }}
                       >
@@ -720,8 +937,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     </div>
                   </div>
 
+                  {/* Presets: Flat, Bass Boost, Vocal, Electronic, Rock, Acoustic */}
                   <div className="sn-chip-rail" role="group" aria-label="EQ Presets">
-                    {QUICK_EQ_PRESETS.map((preset) => {
+                    {EQ_5_PRESETS.map((preset) => {
                       const active =
                         (preset.name === 'Flat' && !eqEnabled) ||
                         (eqEnabled && eqPresetName === preset.name);
@@ -747,8 +965,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     })}
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                    <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {/* Bass Boost & LoudnessEnhancer Normalization */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.78)', fontFamily: 'var(--font-mono)' }}>
                         BASS BOOST · {bassBoostDb > 0 ? `+${bassBoostDb} dB` : `${bassBoostDb} dB`}
                       </span>
@@ -770,39 +989,30 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       />
                     </label>
 
-                    <button
-                      type="button"
-                      className={`sn-chip ${warmthOn ? 'sn-chip--active' : ''}`.trim()}
-                      onClick={() => {
-                        androidBridge.haptic();
-                        setEqState({
-                          eqEnabled: !warmthOn,
-                          eqPresetName: warmthOn ? 'Flat' : 'Studio Warmth',
-                          bassBoostDb: warmthOn ? 0 : 3,
-                          trebleBoostDb: warmthOn ? 0 : 2,
-                        });
-                      }}
-                    >
-                      <Sparkles size={14} />
-                      <span>Warmth</span>
-                    </button>
+                    <Switch
+                      label="Volume Normalization (LoudnessEnhancer)"
+                      description="Balances loudness across quiet and loud songs"
+                      checked={normalizationEnabled}
+                      onChange={setNormalizationEnabled}
+                    />
                   </div>
 
-                  <div className="sn-sound-sheet__bands" aria-label="10-band studio equalizer">
-                    {EQ_FREQ_LABELS.map((freq, idx) => (
+                  {/* 5-Band Custom Sliders */}
+                  <div className="sn-sound-sheet__bands" aria-label="5-band studio equalizer" style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
+                    {EQ_5_LABELS.map((freq, idx) => (
                       <div key={freq} className="sn-sound-sheet__band">
                         <span className="sn-sound-sheet__db">
-                          {(eqBandsDb[idx] ?? 0) > 0 ? `+${eqBandsDb[idx]}` : eqBandsDb[idx] ?? 0}
+                          {(bands5[idx] ?? 0) > 0 ? `+${bands5[idx]}` : bands5[idx] ?? 0}
                         </span>
                         <input
                           type="range"
-                          aria-label={`${freq} Hz band`}
+                          aria-label={`${freq} band`}
                           min={-12}
                           max={12}
                           step={1}
-                          value={eqBandsDb[idx] ?? 0}
+                          value={bands5[idx] ?? 0}
                           onChange={(e) => {
-                            const next = [...eqBandsDb];
+                            const next = [...bands5];
                             next[idx] = Number(e.target.value);
                             setEqState({ eqEnabled: true, eqPresetName: 'Custom', eqBandsDb: next });
                           }}

@@ -1,39 +1,154 @@
 package app.sonora.desktop
 
+import android.content.Context
+import app.sonora.desktop.db.CachedLyricsEntity
+import app.sonora.desktop.db.SonoraDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 data class SyncedLyricLine(
     val timeMs: Long,
-    val text: String
+    val text: String,
+    val transliteration: String? = null
 )
 
 data class LyricsState(
     val trackKey: String = "",
     val lines: List<SyncedLyricLine> = emptyList(),
     val plainLyrics: String? = null,
+    val translatedLrc: String? = null,
     val activeLineIndex: Int = -1,
     val activeLineText: String? = null,
-    val isInstrumental: Boolean = false
+    val isInstrumental: Boolean = false,
+    val source: String = "lrclib",
+    val fromCache: Boolean = false
 )
 
 /**
- * Native Kotlin LRCLIB repository that fetches time-synced `.lrc` lyrics from the public
- * LRCLIB API (`https://lrclib.net/api/get` with `/api/search` fallback), parses `[mm:ss.xx]`
- * timestamps, and exposes a reactive `StateFlow<LyricsState>` synced to `currentPositionMs`.
+ * Native Kotlin LRCLIB repository backed by Room DB offline caching and OkHttp.
+ * Fetches time-synced `.lrc` lyrics from `https://lrclib.net/api/get` (with `/api/search` fallback),
+ * caches them locally in Room for instant offline replay, and generates offline romanized/transliterated
+ * lines for foreign-language lyrics (Hangul, Kana, Cyrillic, Greek, Devanagari, Sinhala).
  */
-class LyricsRepository {
+class LyricsRepository(
+    private val context: Context? = null
+) {
 
     companion object {
-        private val LRC_TIME_REGEX = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?]")
+        private val LRC_TIME_REGEX = Regex("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?]")
+        private const val MOBILE_USER_AGENT = "SONORA/0.5.0 (Android; Hi-Fi Audio)"
+
+        private val httpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+        }
+
+        private val HANGUL_INITIALS = arrayOf(
+            "g", "kk", "n", "d", "tt", "r", "m", "b", "pp",
+            "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h"
+        )
+        private val HANGUL_VOWELS = arrayOf(
+            "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae",
+            "oe", "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i"
+        )
+        private val HANGUL_FINALS = arrayOf(
+            "", "k", "k", "ks", "n", "nj", "nh", "t", "l", "lk", "lm", "lb", "ls", "lt", "lp", "lh",
+            "m", "p", "ps", "t", "t", "ng", "t", "t", "k", "t", "p", "h"
+        )
+
+        private val CYRILLIC_MAP = mapOf(
+            'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e", 'ё' to "yo",
+            'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m",
+            'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u",
+            'ф' to "f", 'х' to "kh", 'ц' to "ts", 'ч' to "ch", 'ш' to "sh", 'щ' to "shch",
+            'ъ' to "", 'ы' to "y", 'ь' to "", 'э' to "e", 'ю' to "yu", 'я' to "ya"
+        )
+
+        private val KANA_MAP = mapOf(
+            'あ' to "a", 'い' to "i", 'う' to "u", 'え' to "e", 'お' to "o",
+            'か' to "ka", 'き' to "ki", 'く' to "ku", 'け' to "ke", 'こ' to "ko",
+            'さ' to "sa", 'し' to "shi", 'す' to "su", 'せ' to "se", 'そ' to "so",
+            'た' to "ta", 'ち' to "chi", 'つ' to "tsu", 'て' to "te", 'と' to "to",
+            'な' to "na", 'に' to "ni", 'ぬ' to "nu", 'ね' to "ne", 'の' to "no",
+            'は' to "ha", 'ひ' to "hi", 'ふ' to "fu", 'へ' to "he", 'ほ' to "ho",
+            'ま' to "ma", 'み' to "mi", 'む' to "mu", 'め' to "me", 'も' to "mo",
+            'や' to "ya", 'ゆ' to "yu", 'よ' to "yo",
+            'ら' to "ra", 'り' to "ri", 'る' to "ru", 'れ' to "re", 'ろ' to "ro",
+            'わ' to "wa", 'を' to "wo", 'ん' to "n",
+            'が' to "ga", 'ぎ' to "gi", 'ぐ' to "gu", 'げ' to "ge", 'ご' to "go",
+            'ざ' to "za", 'じ' to "ji", 'ず' to "zu", 'ぜ' to "ze", 'ぞ' to "zo",
+            'だ' to "da", 'ぢ' to "ji", 'づ' to "zu", 'で' to "de", 'ど' to "do",
+            'ば' to "ba", 'び' to "bi", 'ぶ' to "bu", 'べ' to "be", 'ぼ' to "bo",
+            'ぱ' to "pa", 'ぴ' to "pi", 'ぷ' to "pu", 'ぺ' to "pe", 'ぽ' to "po",
+            'ア' to "a", 'イ' to "i", 'ウ' to "u", 'エ' to "e", 'オ' to "o",
+            'カ' to "ka", 'キ' to "ki", 'ク' to "ku", 'ケ' to "ke", 'コ' to "ko",
+            'サ' to "sa", 'シ' to "shi", 'ス' to "su", 'セ' to "se", 'ソ' to "so",
+            'タ' to "ta", 'チ' to "chi", 'ツ' to "tsu", 'テ' to "te", 'ト' to "to",
+            'ナ' to "na", 'ニ' to "ni", 'ヌ' to "nu", 'ネ' to "ne", 'ノ' to "no",
+            'ハ' to "ha", 'ヒ' to "hi", 'フ' to "fu", 'ヘ' to "he", 'ホ' to "ho",
+            'マ' to "ma", 'ミ' to "mi", 'ム' to "mu", 'メ' to "me", 'モ' to "mo",
+            'ヤ' to "ya", 'ユ' to "yu", 'ヨ' to "yo",
+            'ラ' to "ra", 'リ' to "ri", 'ル' to "ru", 'レ' to "re", 'ロ' to "ro",
+            'ワ' to "wa", 'ヲ' to "wo", 'ン' to "n", 'ー' to "-"
+        )
+
+        fun containsNonLatinScript(text: String): Boolean {
+            return text.any { ch ->
+                ch.code > 0x024F && ch != '♪' && ch != '’' && ch != '‘' && ch != '“' && ch != '”' && ch != '—' && ch != '–' && ch != '…'
+            }
+        }
+
+        fun transliterateLine(text: String): String? {
+            if (!containsNonLatinScript(text)) return null
+            val out = StringBuilder()
+            for (ch in text) {
+                val code = ch.code
+                when {
+                    code in 0xAC00..0xD7A3 -> {
+                        val sIndex = code - 0xAC00
+                        val l = sIndex / 588
+                        val v = (sIndex % 588) / 28
+                        val t = sIndex % 28
+                        out.append(HANGUL_INITIALS[l]).append(HANGUL_VOWELS[v]).append(HANGUL_FINALS[t])
+                    }
+                    KANA_MAP.containsKey(ch) -> out.append(KANA_MAP[ch])
+                    CYRILLIC_MAP.containsKey(ch.lowercaseChar()) -> {
+                        val r = CYRILLIC_MAP[ch.lowercaseChar()] ?: ""
+                        out.append(if (ch.isUpperCase()) r.replaceFirstChar { it.uppercase() } else r)
+                    }
+                    else -> out.append(ch)
+                }
+            }
+            val result = out.toString().trim()
+            return if (result.isNotEmpty() && result != text.trim()) result else null
+        }
+
+        fun buildTranslatedLrc(lines: List<SyncedLyricLine>): String? {
+            var hasAny = false
+            val sb = StringBuilder()
+            for (line in lines) {
+                val tr = line.transliteration ?: transliterateLine(line.text) ?: continue
+                hasAny = true
+                val mins = line.timeMs / 60_000L
+                val secs = (line.timeMs % 60_000L) / 1000L
+                val cs = (line.timeMs % 1000L) / 10L
+                sb.append("[%02d:%02d.%02d]%s\n".format(mins, secs, cs, tr))
+            }
+            return if (hasAny) sb.toString().trimEnd() else null
+        }
     }
 
     private val _lyricsState = MutableStateFlow(LyricsState())
@@ -42,11 +157,12 @@ class LyricsRepository {
     suspend fun loadLyrics(
         trackName: String,
         artistName: String,
-        durationMs: Long
+        durationMs: Long,
+        forceRefresh: Boolean = false
     ): LyricsState = withContext(Dispatchers.IO) {
         val cleanTitle = cleanQueryTerm(trackName)
         val cleanArtist = cleanQueryTerm(artistName)
-        val key = "$cleanTitle::$cleanArtist"
+        val key = "${cleanTitle.lowercase()}::${cleanArtist.lowercase()}"
 
         if (cleanTitle.isBlank()) {
             val empty = LyricsState(trackKey = key)
@@ -54,6 +170,34 @@ class LyricsRepository {
             return@withContext empty
         }
 
+        // 1) Check Room DB cache first so lyrics work 100% offline
+        val dao = context?.let { runCatching { SonoraDatabase.getInstance(it).lyricsDao() }.getOrNull() }
+        if (!forceRefresh && dao != null) {
+            runCatching { dao.getByKey(key) }.getOrNull()?.let { cached ->
+                val parsed = if (!cached.syncedLrc.isNullOrBlank()) {
+                    parseLrc(cached.syncedLrc).map { line ->
+                        line.copy(transliteration = transliterateLine(line.text))
+                    }
+                } else {
+                    emptyList()
+                }
+                val fromDb = LyricsState(
+                    trackKey = key,
+                    lines = parsed,
+                    plainLyrics = cached.plainLyrics,
+                    translatedLrc = cached.translatedLrc ?: buildTranslatedLrc(parsed),
+                    activeLineIndex = if (parsed.isNotEmpty()) 0 else -1,
+                    activeLineText = parsed.firstOrNull()?.text,
+                    isInstrumental = cached.isInstrumental,
+                    source = cached.source,
+                    fromCache = true
+                )
+                _lyricsState.value = fromDb
+                return@withContext fromDb
+            }
+        }
+
+        // 2) Fetch from LRCLIB via OkHttp (/api/get -> /api/search)
         val durationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
         val exactJson = fetchExactLrclib(cleanTitle, cleanArtist, durationSec)
         val payload = exactJson ?: fetchSearchLrclib(cleanTitle, cleanArtist, durationSec)
@@ -67,15 +211,44 @@ class LyricsRepository {
         val syncedRaw = payload.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
         val plainRaw = payload.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
         val instrumental = payload.optBoolean("instrumental", false)
-        val parsed = if (syncedRaw != null) parseLrc(syncedRaw) else emptyList()
+        val parsed = if (syncedRaw != null) {
+            parseLrc(syncedRaw).map { line ->
+                line.copy(transliteration = transliterateLine(line.text))
+            }
+        } else {
+            emptyList()
+        }
+        val translatedLrc = buildTranslatedLrc(parsed)
+
+        // 3) Persist to Room DB for offline availability
+        if (dao != null && (syncedRaw != null || plainRaw != null || instrumental)) {
+            runCatching {
+                dao.upsert(
+                    CachedLyricsEntity(
+                        trackKey = key,
+                        trackTitle = cleanTitle,
+                        artistName = cleanArtist,
+                        syncedLrc = syncedRaw,
+                        plainLyrics = plainRaw,
+                        translatedLrc = translatedLrc,
+                        isInstrumental = instrumental,
+                        source = "lrclib",
+                        cachedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
 
         val next = LyricsState(
             trackKey = key,
             lines = parsed,
             plainLyrics = plainRaw,
+            translatedLrc = translatedLrc,
             activeLineIndex = if (parsed.isNotEmpty()) 0 else -1,
             activeLineText = parsed.firstOrNull()?.text,
-            isInstrumental = instrumental
+            isInstrumental = instrumental,
+            source = "lrclib",
+            fromCache = false
         )
         _lyricsState.value = next
         next
@@ -162,7 +335,7 @@ class LyricsRepository {
                 if (obj.optString("syncedLyrics", "").isNotBlank()) score += 50
                 val d = obj.optInt("duration", 0)
                 if (durationSec > 0 && d > 0) {
-                    val diff = kotlin.math.abs(d - durationSec)
+                    val diff = abs(d - durationSec)
                     score -= diff
                 }
                 if (score > bestScore) {
@@ -177,24 +350,18 @@ class LyricsRepository {
     }
 
     private fun httpGet(urlStr: String): String? {
-        var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 7_000
-                readTimeout = 8_000
-                setRequestProperty("User-Agent", "SONORA/0.4.0 (Android; Hi-Fi Audio)")
-                setRequestProperty("Accept", "application/json")
-            }
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                null
+            val req = Request.Builder()
+                .url(urlStr)
+                .get()
+                .header("User-Agent", MOBILE_USER_AGENT)
+                .header("Accept", "application/json")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
             }
         } catch (_: Throwable) {
             null
-        } finally {
-            conn?.disconnect()
         }
     }
 }

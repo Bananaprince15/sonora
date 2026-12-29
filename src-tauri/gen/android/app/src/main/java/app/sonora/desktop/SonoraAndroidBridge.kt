@@ -11,24 +11,34 @@ import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
+import app.sonora.desktop.db.ListeningEventEntity
+import app.sonora.desktop.db.SonoraDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
 /**
  * WebView JavaScript bridge (`window.__SONORA_ANDROID__`) connecting the shared SONORA React UI
- * to native Android Media3 background playback, 10-band DynamicsProcessing DSP, MediaStore/SAF
- * local music scanning, runtime permissions, system bars, and haptics.
+ * to native Android Media3 dual-player playback, Equalizer/BassBoost/LoudnessEnhancer DSP,
+ * Room DB offline lyrics/downloads/listening stats, iTunes catalog search, anti-remix matching,
+ * MediaStore/SAF scanning, permissions, system bars, and haptics.
  */
 class SonoraAndroidBridge(
     private val activity: MainActivity,
     private val webView: WebView
 ) {
-    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
         SonoraPlaybackCoordinator.snapshotListener = { snapshotJson ->
             emitEventToWebView("sonora:android-playback", snapshotJson)
+        }
+        SonoraPlaybackCoordinator.downloadProgressListener = { progressJson ->
+            emitEventToWebView("sonora:android-download-progress", progressJson)
         }
         // Start/bind playback service eagerly so any persisted session is immediately available
         SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
@@ -38,13 +48,17 @@ class SonoraAndroidBridge(
 
     fun destroy() {
         SonoraPlaybackCoordinator.snapshotListener = null
-        ioExecutor.shutdownNow()
+        SonoraPlaybackCoordinator.downloadProgressListener = null
+        bridgeScope.cancel()
     }
 
     private fun emitEventToWebView(eventName: String, jsonPayload: String) {
+        val safeJson = jsonPayload
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
         activity.runOnUiThread {
             if (!activity.isFinishing && !activity.isDestroyed) {
-                val js = "window.dispatchEvent(new CustomEvent('$eventName', { detail: $jsonPayload }));"
+                val js = "window.dispatchEvent(new CustomEvent('$eventName', { detail: $safeJson }));"
                 webView.evaluateJavascript(js, null)
             }
         }
@@ -66,7 +80,7 @@ class SonoraAndroidBridge(
     }
 
     // =========================================================================
-    // Playback, Queue & Hardware DSP Commands
+    // Playback, Queue, Sleep Timer & Hardware DSP Commands
     // =========================================================================
 
     @JavascriptInterface
@@ -84,7 +98,11 @@ class SonoraAndroidBridge(
                         albumTitle = o.optString("albumTitle", "Unknown Album"),
                         sourceUri = o.optString("sourceUri"),
                         artworkPath = o.optString("artworkPath").takeIf { it.isNotEmpty() && it != "null" },
-                        durationMs = o.optLong("durationMs", 0L)
+                        durationMs = o.optLong("durationMs", 0L),
+                        codec = o.optString("codec").takeIf { it.isNotEmpty() && it != "null" },
+                        bitrateKbps = o.optInt("bitrateKbps", 0).takeIf { it > 0 },
+                        sampleRateHz = o.optInt("sampleRateHz", 0).takeIf { it > 0 },
+                        matchedRemoteId = o.optString("matchedRemoteId").takeIf { it.isNotEmpty() && it != "null" }
                     )
                 )
             }
@@ -161,6 +179,13 @@ class SonoraAndroidBridge(
     }
 
     @JavascriptInterface
+    fun setSleepTimerEndOfTrack(enabled: Boolean) {
+        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            svc.setSleepTimerEndOfTrack(enabled)
+        }
+    }
+
+    @JavascriptInterface
     fun setDsp(dspJson: String) {
         try {
             val obj = JSONObject(dspJson)
@@ -210,7 +235,7 @@ class SonoraAndroidBridge(
     }
 
     private fun runMediaStoreScanAsync() {
-        ioExecutor.execute {
+        bridgeScope.launch {
             try {
                 val tracks = SonoraLocalMusicScanner.scanMediaStore(activity.applicationContext)
                 val payload = JSONObject().apply {
@@ -252,7 +277,7 @@ class SonoraAndroidBridge(
                     )
                 } catch (_: Throwable) {
                 }
-                ioExecutor.execute {
+                bridgeScope.launch {
                     val tracks = SonoraLocalMusicScanner.scanSafFolderTree(activity.applicationContext, treeUri)
                     val label = treeUri.lastPathSegment?.substringAfterLast(':') ?: "Android Music Folder"
                     val payload = JSONObject().apply {
@@ -294,7 +319,7 @@ class SonoraAndroidBridge(
                     } catch (_: Throwable) {
                     }
                 }
-                ioExecutor.execute {
+                bridgeScope.launch {
                     val tracks = SonoraLocalMusicScanner.scanSafFiles(activity.applicationContext, uris)
                     val payload = JSONObject().apply {
                         put("ok", true)
@@ -331,7 +356,7 @@ class SonoraAndroidBridge(
     }
 
     // =========================================================================
-    // Configurable Remote REST API Server (SharedPreferences + Native OkHttp/HTTP)
+    // Configurable Primary + Backup Servers, iTunes Catalog & Official Matching
     // =========================================================================
 
     @JavascriptInterface
@@ -345,28 +370,132 @@ class SonoraAndroidBridge(
     }
 
     @JavascriptInterface
+    fun getBackupServerUrlsJson(): String {
+        val arr = JSONArray()
+        RemoteServerPrefs.getBackupServerUrls(activity.applicationContext).forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    @JavascriptInterface
+    fun setBackupServerUrlsJson(json: String) {
+        try {
+            val arr = JSONArray(json)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val u = arr.optString(i, "").trim()
+                if (u.isNotEmpty()) list.add(u)
+            }
+            RemoteServerPrefs.setBackupServerUrls(activity.applicationContext, list)
+        } catch (_: Throwable) {
+        }
+    }
+
+    @JavascriptInterface
     fun testRemoteServerConnection(requestId: String) {
-        ioExecutor.execute {
+        bridgeScope.launch {
             val repo = RemoteAudioSourceRepository(activity.applicationContext)
-            val outcome = kotlinx.coroutines.runBlocking {
-                repo.testConnection()
+            val outcome = repo.testConnection()
+            val checksArr = JSONArray()
+            for (c in outcome.checks) {
+                checksArr.put(JSONObject().apply {
+                    put("url", c.url)
+                    put("ok", c.ok)
+                    put("message", c.message)
+                })
             }
             val json = JSONObject().apply {
                 put("requestId", requestId)
                 put("ok", outcome.ok)
                 put("message", outcome.message)
+                put("checks", checksArr)
             }.toString()
             emitEventToWebView("sonora:android-remote-test", json)
         }
     }
 
     @JavascriptInterface
-    fun searchRemoteApi(requestId: String, query: String) {
-        ioExecutor.execute {
+    fun searchItunesCatalog(requestId: String, query: String) {
+        bridgeScope.launch {
             val repo = RemoteAudioSourceRepository(activity.applicationContext)
-            val outcome = kotlinx.coroutines.runBlocking {
-                repo.searchTracksDetailed(query)
+            val outcome = repo.searchItunesCatalog(query, 25)
+            val arr = JSONArray()
+            for (t in outcome.tracks) {
+                arr.put(JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("artist", t.artist)
+                    put("album", t.album)
+                    put("durationMs", t.durationMs)
+                    put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
+                    put("releaseYear", t.releaseYear ?: JSONObject.NULL)
+                    put("genre", t.genre ?: JSONObject.NULL)
+                    put("previewUrl", t.previewUrl ?: JSONObject.NULL)
+                })
             }
+            val json = JSONObject().apply {
+                put("requestId", requestId)
+                put("ok", outcome.ok)
+                put("error", outcome.errorMessage ?: JSONObject.NULL)
+                put("tracks", arr)
+            }.toString()
+            emitEventToWebView("sonora:android-itunes-search", json)
+        }
+    }
+
+    @JavascriptInterface
+    fun matchAndResolveOfficialTrack(requestId: String, trackJson: String) {
+        bridgeScope.launch {
+            try {
+                val obj = JSONObject(trackJson)
+                val officialId = obj.optString("id", "").trim()
+                val title = obj.optString("title", "").trim()
+                val artist = obj.optString("artist", "").trim()
+                val durationMs = obj.optLong("durationMs", 0L)
+
+                val repo = RemoteAudioSourceRepository(activity.applicationContext)
+                val result = repo.matchAndResolveOfficialTrackDetailed(
+                    officialTrackId = officialId,
+                    title = title,
+                    artist = artist,
+                    durationMs = durationMs
+                )
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    result.onSuccess { matched ->
+                        put("ok", true)
+                        put("matchedTrackId", matched.matchedTrackId)
+                        put("matchedTitle", matched.matchedTitle)
+                        put("matchedChannel", matched.matchedChannel)
+                        put("serverUrl", matched.serverUrl)
+                        put("stream", JSONObject().apply {
+                            put("url", matched.stream.url)
+                            put("mimeType", matched.stream.mimeType ?: JSONObject.NULL)
+                            put("bitrateKbps", matched.stream.bitrateKbps ?: JSONObject.NULL)
+                        })
+                    }.onFailure { err ->
+                        put("ok", false)
+                        put("errorCode", if (err is ServerUrlNotConfiguredException) "no_server_url" else "stream_error")
+                        put("error", err.localizedMessage ?: "Could not match an official audio stream.")
+                    }
+                }.toString()
+                emitEventToWebView("sonora:android-official-match", json)
+            } catch (err: Throwable) {
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("errorCode", "stream_error")
+                    put("error", err.localizedMessage ?: "Invalid official track request.")
+                }.toString()
+                emitEventToWebView("sonora:android-official-match", json)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun searchRemoteApi(requestId: String, query: String) {
+        bridgeScope.launch {
+            val repo = RemoteAudioSourceRepository(activity.applicationContext)
+            val outcome = repo.searchTracksDetailed(query)
             val json = JSONObject().apply {
                 put("requestId", requestId)
                 put("ok", outcome.ok)
@@ -391,11 +520,9 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun resolveRemoteStream(requestId: String, trackId: String) {
-        ioExecutor.execute {
+        bridgeScope.launch {
             val repo = RemoteAudioSourceRepository(activity.applicationContext)
-            val result = kotlinx.coroutines.runBlocking {
-                repo.resolveStreamUrl(trackId)
-            }
+            val result = repo.resolveStreamUrl(trackId)
             val json = JSONObject().apply {
                 put("requestId", requestId)
                 result.onSuccess { stream ->
@@ -415,6 +542,221 @@ class SonoraAndroidBridge(
                 }
             }.toString()
             emitEventToWebView("sonora:android-remote-stream", json)
+        }
+    }
+
+    // =========================================================================
+    // Room DB Synced & Offline Lyrics
+    // =========================================================================
+
+    @JavascriptInterface
+    fun loadNativeLyrics(
+        requestId: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        forceRefresh: Boolean
+    ) {
+        bridgeScope.launch {
+            val repo = LyricsRepository(activity.applicationContext)
+            val state = repo.loadLyrics(title, artist, durationMs, forceRefresh)
+            val linesArr = JSONArray()
+            for (l in state.lines) {
+                linesArr.put(JSONObject().apply {
+                    put("timeMs", l.timeMs)
+                    put("text", l.text)
+                    put("transliteration", l.transliteration ?: JSONObject.NULL)
+                })
+            }
+            val json = JSONObject().apply {
+                put("requestId", requestId)
+                put("found", state.lines.isNotEmpty() || !state.plainLyrics.isNullOrBlank() || state.isInstrumental)
+                put("isSynced", state.lines.isNotEmpty())
+                put("isInstrumental", state.isInstrumental)
+                put("plainLyrics", state.plainLyrics ?: JSONObject.NULL)
+                put("translatedLrc", state.translatedLrc ?: JSONObject.NULL)
+                put("source", state.source)
+                put("fromCache", state.fromCache)
+                put("lines", linesArr)
+            }.toString()
+            emitEventToWebView("sonora:android-lyrics", json)
+        }
+    }
+
+    // =========================================================================
+    // Room DB Offline Downloads Manager
+    // =========================================================================
+
+    @JavascriptInterface
+    fun downloadTrackOffline(trackJson: String) {
+        bridgeScope.launch {
+            try {
+                val o = JSONObject(trackJson)
+                val req = DownloadRequestTrack(
+                    trackId = o.optString("id", ""),
+                    title = o.optString("title", "Untitled"),
+                    artistName = o.optString("artistName", "Unknown Artist"),
+                    albumTitle = o.optString("albumTitle", "Single"),
+                    durationMs = o.optLong("durationMs", 0L),
+                    sourceUri = o.optString("sourceUri", ""),
+                    artworkUrl = o.optString("artworkPath").takeIf { it.isNotEmpty() && it != "null" },
+                    mimeType = o.optString("codec").takeIf { it.isNotEmpty() && it != "null" },
+                    bitrateKbps = o.optInt("bitrateKbps", 0).takeIf { it > 0 }
+                )
+                OfflineDownloadManager.downloadTrack(activity.applicationContext, req) { trackId, pct, dlBytes, totalBytes, status, err ->
+                    val payload = JSONObject().apply {
+                        put("trackId", trackId)
+                        put("pct", pct)
+                        put("bytesDownloaded", dlBytes)
+                        put("totalBytes", totalBytes)
+                        put("status", status)
+                        put("error", err ?: JSONObject.NULL)
+                    }.toString()
+                    SonoraPlaybackCoordinator.emitDownloadProgress(payload)
+                }
+            } catch (err: Throwable) {
+                val payload = JSONObject().apply {
+                    put("trackId", "")
+                    put("pct", 0)
+                    put("status", "failed")
+                    put("error", err.localizedMessage ?: "Download request failed")
+                }.toString()
+                SonoraPlaybackCoordinator.emitDownloadProgress(payload)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun listOfflineDownloadsJson(): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val items = OfflineDownloadManager.listDownloads(activity.applicationContext)
+                val arr = JSONArray()
+                for (it in items) {
+                    arr.put(JSONObject().apply {
+                        put("trackId", it.trackId)
+                        put("title", it.title)
+                        put("artistName", it.artistName)
+                        put("albumTitle", it.albumTitle)
+                        put("durationMs", it.durationMs)
+                        put("localAudioPath", it.localAudioPath)
+                        put("localArtworkPath", it.localArtworkPath ?: JSONObject.NULL)
+                        put("remoteArtworkUrl", it.remoteArtworkUrl ?: JSONObject.NULL)
+                        put("mimeType", it.mimeType ?: JSONObject.NULL)
+                        put("bitrateKbps", it.bitrateKbps ?: JSONObject.NULL)
+                        put("fileSizeBytes", it.fileSizeBytes)
+                        put("downloadedAtMs", it.downloadedAtMs)
+                    })
+                }
+                JSONObject().apply {
+                    put("items", arr)
+                    put("totalBytes", items.sumOf { it.fileSizeBytes })
+                }.toString()
+            }
+        } catch (_: Throwable) {
+            """{"items":[],"totalBytes":0}"""
+        }
+    }
+
+    @JavascriptInterface
+    fun removeOfflineDownload(trackId: String) {
+        bridgeScope.launch {
+            OfflineDownloadManager.removeDownload(activity.applicationContext, trackId)
+        }
+    }
+
+    @JavascriptInterface
+    fun getOfflineAudioPath(trackId: String): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                OfflineDownloadManager.getLocalAudioUri(activity.applicationContext, trackId) ?: ""
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    // =========================================================================
+    // Room DB Listening Stats (Mini-Wrapped / Listening Insights)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun getListeningStatsJson(): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).listeningStatsDao()
+                val totalPlays = dao.getTotalPlays()
+                val totalMs = dao.getTotalListenedMs()
+                val topTracks = dao.getTopTracks(15)
+                val topArtists = dao.getTopArtists(15)
+                val recent = dao.getRecentEvents(30)
+
+                val tracksArr = JSONArray()
+                for (t in topTracks) {
+                    tracksArr.put(JSONObject().apply {
+                        put("trackId", t.trackId)
+                        put("title", t.title)
+                        put("artistName", t.artistName)
+                        put("albumTitle", t.albumTitle)
+                        put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
+                        put("playCount", t.playCount)
+                        put("totalListenedMs", t.totalListenedMs)
+                    })
+                }
+
+                val artistsArr = JSONArray()
+                for (a in topArtists) {
+                    artistsArr.put(JSONObject().apply {
+                        put("artistName", a.artistName)
+                        put("artworkUrl", a.artworkUrl ?: JSONObject.NULL)
+                        put("playCount", a.playCount)
+                        put("totalListenedMs", a.totalListenedMs)
+                    })
+                }
+
+                val recentArr = JSONArray()
+                for (r in recent) {
+                    recentArr.put(JSONObject().apply {
+                        put("trackId", r.trackId)
+                        put("title", r.title)
+                        put("artistName", r.artistName)
+                        put("albumTitle", r.albumTitle)
+                        put("artworkUrl", r.artworkUrl ?: JSONObject.NULL)
+                        put("durationListenedMs", r.durationListenedMs)
+                        put("playedAtMs", r.playedAtMs)
+                    })
+                }
+
+                JSONObject().apply {
+                    put("totalPlays", totalPlays)
+                    put("totalListenedMs", totalMs)
+                    put("topTracks", tracksArr)
+                    put("topArtists", artistsArr)
+                    put("recentEvents", recentArr)
+                }.toString()
+            }
+        } catch (_: Throwable) {
+            """{"totalPlays":0,"totalListenedMs":0,"topTracks":[],"topArtists":[],"recentEvents":[]}"""
+        }
+    }
+
+    @JavascriptInterface
+    fun recordListeningEvent(eventJson: String) {
+        bridgeScope.launch {
+            runCatching {
+                val o = JSONObject(eventJson)
+                SonoraDatabase.getInstance(activity.applicationContext).listeningStatsDao().insertEvent(
+                    ListeningEventEntity(
+                        trackId = o.optString("trackId", ""),
+                        title = o.optString("title", "Untitled"),
+                        artistName = o.optString("artistName", "Unknown Artist"),
+                        albumTitle = o.optString("albumTitle", "Single"),
+                        artworkUrl = o.optString("artworkUrl").takeIf { it.isNotEmpty() && it != "null" },
+                        durationListenedMs = o.optLong("durationListenedMs", 0L).coerceAtLeast(0L),
+                        playedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
         }
     }
 

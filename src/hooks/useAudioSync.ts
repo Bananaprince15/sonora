@@ -9,7 +9,9 @@ import {
 import { tauriClient } from '@/services/tauriClient';
 import { youtubePlayer } from '@/services/youtubePlayer';
 import { useLibraryStore } from '@/stores/libraryStore';
+import { useListeningStatsStore } from '@/stores/listeningStatsStore';
 import { useLyricsStore } from '@/stores/lyricsStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 
@@ -17,7 +19,7 @@ import { useUiStore } from '@/stores/uiStore';
  * Synchronizes the React playerStore, lyricsStore, & libraryStore with:
  * - Automatic LRCLIB/local lyrics loading whenever a song starts.
  * - Official YouTube IFrame Player API (visible ToS-compliant video stage with fallback to 30s Preview Only on rightsholder embed restrictions).
- * - Android: Native Media3 SonoraPlaybackService (lock-screen, notification, Bluetooth, AudioFocus)
+ * - Android: Native Media3 SonoraPlaybackService (lock-screen, notification, Bluetooth, AudioFocus, Room DB stats, Palette)
  *   and SonoraLocalMusicScanner (MediaStore + Storage Access Framework imports into SQLite).
  * - Desktop: Native Rust Symphonia/CPAL AudioEngine, Windows 11 SMTC / Linux MPRIS, hardware media keys,
  *   and exclusive CORS/plain network streams (Audius, Jamendo, Internet Radio, Podcast RSS, OpenSubsonic).
@@ -27,13 +29,47 @@ export function useAudioSync(): void {
   const lastNotifiedTrackIdRef = useRef<string | null>(null);
   const lastAndroidTrackIdRef = useRef<string | null>(null);
   const lastErrorKeyRef = useRef<string | null>(null);
+  const webTrackStartRef = useRef<{ trackId: string; startedAtMs: number } | null>(null);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
+
+  // Hydrate Room DB / local offline downloads & listening stats once on startup
+  useEffect(() => {
+    useOfflineCacheStore.getState().hydrate();
+    useListeningStatsStore.getState().hydrate();
+  }, []);
 
   // Automatically load synced or plain lyrics whenever a song starts
   useEffect(() => {
     void useLyricsStore.getState().loadForTrack(currentTrack);
   }, [currentTrack?.id]);
+
+  // Track listening stats on Desktop / Web (Android records directly inside SonoraPlaybackService into Room DB)
+  useEffect(() => {
+    if (androidBridge.isAndroid()) return;
+    if (status === 'playing' && currentTrack) {
+      if (webTrackStartRef.current?.trackId !== currentTrack.id) {
+        if (webTrackStartRef.current) {
+          const prevId = webTrackStartRef.current.trackId;
+          const prevMs = Math.max(0, Date.now() - webTrackStartRef.current.startedAtMs);
+          if (prevMs >= 10_000) {
+            const hist = usePlayerStore.getState().history.find((t) => t.id === prevId);
+            if (hist) {
+              useListeningStatsStore.getState().recordEvent({
+                trackId: hist.id,
+                title: hist.title,
+                artistName: hist.artistName,
+                albumTitle: hist.albumTitle,
+                artworkUrl: hist.artworkPath ?? null,
+                durationListenedMs: prevMs,
+              });
+            }
+          }
+        }
+        webTrackStartRef.current = { trackId: currentTrack.id, startedAtMs: Date.now() };
+      }
+    }
+  }, [currentTrack, status]);
 
   // Official YouTube IFrame Player event callbacks
   useEffect(() => {
@@ -50,6 +86,11 @@ export function useAudioSync(): void {
         const player = usePlayerStore.getState();
         if (!isYouTubeTrack(player.currentTrack)) return;
         if (ytStatus === 'ended') {
+          if (player.sleepTimerMode === 'end_of_track') {
+            player.setSleepTimerEndOfTrack(false);
+            player.stop();
+            return;
+          }
           player.nextTrack();
           return;
         }
@@ -76,7 +117,7 @@ export function useAudioSync(): void {
     });
   }, []);
 
-  // Android: Listen for Media3 Foreground Service playback snapshots & MediaStore/SAF scan completions
+  // Android: Listen for Media3 Foreground Service playback snapshots, download progress & MediaStore/SAF scans
   useEffect(() => {
     const onAndroidPlayback = (evt: Event) => {
       const detail = (evt as CustomEvent<AndroidPlaybackSnapshot>).detail;
@@ -90,6 +131,8 @@ export function useAudioSync(): void {
         bufferedPositionMs: detail.bufferedPositionMs ?? 0,
         durationMs: detail.durationMs || usePlayerStore.getState().durationMs,
         audioQualityLabel: detail.audioQualityLabel ?? null,
+        nativePalette: detail.palette ?? null,
+        sleepTimerEndOfTrack: detail.sleepTimerEndOfTrack,
         volume: detail.volume,
         muted: detail.muted,
         playbackSpeed: detail.playbackSpeed,
@@ -117,6 +160,8 @@ export function useAudioSync(): void {
         !detail.trackId.startsWith('audius:') &&
         !detail.trackId.startsWith('jamendo:') &&
         !detail.trackId.startsWith('catalog:') &&
+        !detail.trackId.startsWith('itunes:') &&
+        !detail.trackId.startsWith('remote:') &&
         !detail.trackId.startsWith('youtube:') &&
         tauriClient.isDesktop()
       ) {
@@ -126,6 +171,25 @@ export function useAudioSync(): void {
           listenedMs: 0,
           completed: false,
           skipped: false,
+        });
+      }
+    };
+
+    const onAndroidDownloadProgress = (evt: Event) => {
+      const detail = (evt as CustomEvent<import('@/services/androidBridge').AndroidDownloadProgressEvent>).detail;
+      if (!detail) return;
+      useOfflineCacheStore.getState().handleAndroidProgress(detail);
+      if (detail.status === 'completed') {
+        useUiStore.getState().pushToast({
+          tone: 'success',
+          title: 'Saved offline',
+          description: 'Track is cached locally and ready for offline playback.',
+        });
+      } else if (detail.status === 'failed' && detail.error) {
+        useUiStore.getState().pushToast({
+          tone: 'error',
+          title: 'Offline download failed',
+          description: detail.error,
         });
       }
     };
@@ -172,9 +236,11 @@ export function useAudioSync(): void {
     };
 
     window.addEventListener('sonora:android-playback', onAndroidPlayback);
+    window.addEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
     window.addEventListener('sonora:android-scan-result', onAndroidScan);
     return () => {
       window.removeEventListener('sonora:android-playback', onAndroidPlayback);
+      window.removeEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
       window.removeEventListener('sonora:android-scan-result', onAndroidScan);
     };
   }, []);
@@ -290,7 +356,12 @@ export function useAudioSync(): void {
             status: netSnap.playing ? 'playing' : player.status === 'stopped' ? 'stopped' : 'paused',
           });
           if (netSnap.ended) {
-            player.nextTrack();
+            if (player.sleepTimerMode === 'end_of_track') {
+              player.setSleepTimerEndOfTrack(false);
+              player.stop();
+            } else {
+              player.nextTrack();
+            }
           }
         }
         return;
@@ -312,7 +383,13 @@ export function useAudioSync(): void {
 
         if (snap.trackEndedSeq > lastEndedSeqRef.current) {
           lastEndedSeqRef.current = snap.trackEndedSeq;
-          usePlayerStore.getState().nextTrack();
+          const p = usePlayerStore.getState();
+          if (p.sleepTimerMode === 'end_of_track') {
+            p.setSleepTimerEndOfTrack(false);
+            p.stop();
+          } else {
+            p.nextTrack();
+          }
         }
       });
     }, 350);

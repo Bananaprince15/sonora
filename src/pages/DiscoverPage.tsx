@@ -15,6 +15,7 @@ import {
   type ChartSong,
 } from '@/services/chartsService';
 import { useLibraryStore } from '@/stores/libraryStore';
+import { useListeningStatsStore } from '@/stores/listeningStatsStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { Track } from '@/types/domain';
@@ -27,13 +28,14 @@ export const DiscoverPage: React.FC = () => {
   const current = useNavigationStore((s) => s.current);
   const navigate = useNavigationStore((s) => s.navigate);
   const { tracks, recentlyPlayed } = useLibraryStore();
+  const stats = useListeningStatsStore();
   const { currentTrack, status, setQueue } = usePlayerStore();
   const motionSafe = useMotionSafe();
 
   const isRanksMode = current.entityId === 'ranks';
 
   const [region, setRegion] = useState<ChartRegion>('lk');
-  const [tab, setTab] = useState<ChartTab>(isRanksMode ? 'top100' : 'top100');
+  const [tab, setTab] = useState<ChartTab>(isRanksMode ? 'wrapped' : 'top100');
 
   const [topSongs, setTopSongs] = useState<ChartSong[]>([]);
   const [topAlbums, setTopAlbums] = useState<ChartAlbum[]>([]);
@@ -41,7 +43,12 @@ export const DiscoverPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setTab(isRanksMode ? 'top100' : 'top100');
+    stats.hydrate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setTab(isRanksMode ? 'wrapped' : 'top100');
   }, [isRanksMode]);
 
   useEffect(() => {
@@ -67,16 +74,21 @@ export const DiscoverPage: React.FC = () => {
   }, [region]);
 
   const wrappedStats = useMemo(() => {
-    const totalPlays = tracks.reduce((acc, t) => acc + (t.playCount || 0), 0) + recentlyPlayed.length;
+    const dbPlays = stats.totalPlays;
+    const totalPlays = dbPlays > 0 ? dbPlays : tracks.reduce((acc, t) => acc + (t.playCount || 0), 0) + recentlyPlayed.length;
+    const totalMinutes = Math.round(stats.totalListenedMs / 60_000);
     const likedCount = tracks.filter((t) => t.liked).length;
-    const topArtistMap = new Map<string, number>();
-    for (const t of [...recentlyPlayed, ...tracks]) {
-      topArtistMap.set(t.artistName, (topArtistMap.get(t.artistName) ?? 0) + Math.max(1, t.playCount));
-    }
     const topArtist =
-      Array.from(topArtistMap.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'Full-Length Discovery';
-    return { totalPlays, likedCount, topArtist, deviceSongs: tracks.length };
-  }, [tracks, recentlyPlayed]);
+      stats.topArtists[0]?.artistName ??
+      (() => {
+        const m = new Map<string, number>();
+        for (const t of [...recentlyPlayed, ...tracks]) {
+          m.set(t.artistName, (m.get(t.artistName) ?? 0) + Math.max(1, t.playCount));
+        }
+        return Array.from(m.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'Start listening';
+      })();
+    return { totalPlays, totalMinutes, likedCount, topArtist, deviceSongs: tracks.length };
+  }, [stats.totalPlays, stats.totalListenedMs, stats.topArtists, tracks, recentlyPlayed]);
 
   const handlePlayTop100 = (startIndex = 0) => {
     if (topSongs.length === 0) return;
@@ -302,36 +314,100 @@ export const DiscoverPage: React.FC = () => {
         </section>
       )}
 
-      {/* Listening Wrapped Stats */}
+      {/* Listening Insights (Mini-Wrapped) Dashboard backed by Room DB */}
       {tab === 'wrapped' && (
-        <section className="sn-ios-card">
-          <div className="sn-ios-row">
-            <span className="sn-ios-badge" style={{ backgroundColor: '#FA2D48' }}>
-              <Flame size={16} />
-            </span>
-            <div className="sn-ios-row__body">
-              <span className="sn-ios-row__title">Top Artist</span>
-              <span className="sn-ios-row__desc">{wrappedStats.topArtist}</span>
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 16 }} aria-label="Listening Insights">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+            <div className="sn-ios-card" style={{ padding: 14 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Listening Time</span>
+              <div style={{ fontSize: 24, fontWeight: 700, color: '#FFFFFF', marginTop: 4 }}>
+                {wrappedStats.totalMinutes} <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)' }}>min</span>
+              </div>
+            </div>
+            <div className="sn-ios-card" style={{ padding: 14 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Total Plays</span>
+              <div style={{ fontSize: 24, fontWeight: 700, color: '#FFFFFF', marginTop: 4 }}>
+                {wrappedStats.totalPlays}
+              </div>
+            </div>
+            <div className="sn-ios-card" style={{ padding: 14 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Top Artist</span>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#FFFFFF', marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {wrappedStats.topArtist}
+              </div>
             </div>
           </div>
-          <div className="sn-ios-row">
-            <span className="sn-ios-badge" style={{ backgroundColor: '#8B5CF6' }}>
-              <Sparkles size={16} />
-            </span>
-            <div className="sn-ios-row__body">
-              <span className="sn-ios-row__title">Total Listening Plays</span>
-              <span className="sn-ios-row__desc">{wrappedStats.totalPlays} full songs played</span>
+
+          <section className="sn-ios-card">
+            <div className="sn-ios-row">
+              <span className="sn-ios-badge" style={{ backgroundColor: '#FA2D48' }}>
+                <Flame size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Top Artist</span>
+                <span className="sn-ios-row__desc">{wrappedStats.topArtist}</span>
+              </div>
             </div>
-          </div>
-          <div className="sn-ios-row">
-            <span className="sn-ios-badge" style={{ backgroundColor: '#10B981' }}>
-              <Disc3 size={16} />
-            </span>
-            <div className="sn-ios-row__body">
-              <span className="sn-ios-row__title">Songs on This Phone</span>
-              <span className="sn-ios-row__desc">{wrappedStats.deviceSongs} lossless / local tracks</span>
+            <div className="sn-ios-row">
+              <span className="sn-ios-badge" style={{ backgroundColor: '#0A84FF' }}>
+                <Sparkles size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Total Listening Plays</span>
+                <span className="sn-ios-row__desc">{wrappedStats.totalPlays} plays · {wrappedStats.totalMinutes} minutes tracked</span>
+              </div>
             </div>
-          </div>
+            <div className="sn-ios-row">
+              <span className="sn-ios-badge" style={{ backgroundColor: '#30D158' }}>
+                <Disc3 size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Songs on This Phone</span>
+                <span className="sn-ios-row__desc">{wrappedStats.deviceSongs} lossless / local tracks</span>
+              </div>
+            </div>
+          </section>
+
+          {stats.topTracks.length > 0 && (
+            <section className="sn-oled-section">
+              <h2 className="sn-oled-section__title">Top Tracks</h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {stats.topTracks.slice(0, 10).map((t, i) => (
+                  <div key={t.trackId} className="sn-chart-row">
+                    <span className={`sn-chart-row__rank ${i < 3 ? 'sn-chart-row__rank--top' : ''}`.trim()}>
+                      {String(i + 1).padStart(2, '0')}
+                    </span>
+                    <Artwork src={t.artworkUrl} alt={t.title} size={46} />
+                    <div className="sn-chart-row__meta">
+                      <span className="sn-chart-row__title">{t.title}</span>
+                      <span className="sn-chart-row__sub">
+                        {t.artistName} · {t.playCount} {t.playCount === 1 ? 'play' : 'plays'} · {Math.max(1, Math.round(t.totalListenedMs / 60_000))} min
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {stats.topArtists.length > 0 && (
+            <section className="sn-oled-section">
+              <h2 className="sn-oled-section__title">Top Artists</h2>
+              <div className="sn-oled-rail">
+                {stats.topArtists.slice(0, 10).map((a) => (
+                  <div key={a.artistName} className="sn-oled-square-card">
+                    <div className="sn-oled-square-card__art">
+                      <Artwork src={a.artworkUrl} alt={a.artistName} size={132} circle fallbackKind="artist" />
+                    </div>
+                    <span className="sn-oled-square-caption">{a.artistName}</span>
+                    <span className="sn-oled-square-sub">
+                      {a.playCount} plays · {Math.max(1, Math.round(a.totalListenedMs / 60_000))} min
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </section>
       )}
     </div>

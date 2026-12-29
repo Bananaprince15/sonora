@@ -1,3 +1,4 @@
+import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import type { Track } from '@/types/domain';
 import type { LyricLineIpc, LyricsRecordIpc } from '@/types/ipc';
@@ -162,6 +163,88 @@ export async function resolveLyricsForTrack(
 ): Promise<{ record: LyricsRecordIpc | null; syncedLines: LyricLineIpc[] }> {
   if (track.providerId === 'internet_radio' || track.id.startsWith('radio:')) {
     return { record: null, syncedLines: [] };
+  }
+
+  // 0) On Android, check Room DB cache + LRCLIB via OkHttp on Dispatchers.IO so lyrics work offline
+  if (androidBridge.isAndroid()) {
+    const requestId = `lyr-${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
+    const nativeRes = await new Promise<{ record: LyricsRecordIpc | null; syncedLines: LyricLineIpc[] } | null>((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        window.removeEventListener('sonora:android-lyrics', onEvent);
+        window.clearTimeout(timer);
+      };
+      const onEvent = (evt: Event) => {
+        const detail = (
+          evt as CustomEvent<{
+            requestId?: string;
+            found?: boolean;
+            isSynced?: boolean;
+            isInstrumental?: boolean;
+            plainLyrics?: string | null;
+            translatedLrc?: string | null;
+            source?: string;
+            fromCache?: boolean;
+            lines?: Array<{ timeMs: number; text: string }>;
+          }>
+        ).detail;
+        if (!detail || detail.requestId !== requestId || settled) return;
+        settled = true;
+        cleanup();
+        if (!detail.found) {
+          resolve({ record: null, syncedLines: [] });
+          return;
+        }
+        const syncedLines: LyricLineIpc[] = Array.isArray(detail.lines)
+          ? detail.lines.map((l) => ({ timeMs: Number(l.timeMs ?? 0), text: String(l.text ?? '') }))
+          : [];
+        const reconstructedLrc =
+          syncedLines.length > 0
+            ? syncedLines
+                .map((l) => {
+                  const m = Math.floor(l.timeMs / 60000);
+                  const s = Math.floor((l.timeMs % 60000) / 1000);
+                  const cs = Math.floor((l.timeMs % 1000) / 10);
+                  return `[${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}]${l.text}`;
+                })
+                .join('\n')
+            : null;
+        resolve({
+          record: {
+            trackId: track.id,
+            source: detail.fromCache ? `${detail.source ?? 'lrclib'} · offline` : detail.source ?? 'lrclib',
+            isSynced: Boolean(detail.isSynced && syncedLines.length > 0),
+            isInstrumental: Boolean(detail.isInstrumental),
+            plainLyrics: detail.plainLyrics ?? null,
+            syncedLrc: reconstructedLrc,
+            language: null,
+          },
+          syncedLines,
+        });
+      };
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      }, 14_000);
+
+      window.addEventListener('sonora:android-lyrics', onEvent);
+      const dispatched = androidBridge.loadNativeLyrics(
+        requestId,
+        track.title,
+        track.artistName,
+        track.fullDurationMs && track.fullDurationMs > track.durationMs ? track.fullDurationMs : track.durationMs,
+        forceRefresh
+      );
+      if (!dispatched) {
+        settled = true;
+        cleanup();
+        resolve(null);
+      }
+    });
+    if (nativeRes) return nativeRes;
   }
 
   // 1) Check cached / embedded / custom lyrics first
