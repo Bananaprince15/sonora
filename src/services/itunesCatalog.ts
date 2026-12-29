@@ -201,11 +201,23 @@ export async function searchOfficialItunesCatalog(
       }, 15_000);
 
       window.addEventListener('sonora:android-itunes-search', onEvent);
-      const dispatched = androidBridge.searchItunesCatalog(requestId, trimmed);
-      if (!dispatched) {
-        settled = true;
-        cleanup();
-        resolve(null);
+      try {
+        const dispatched = androidBridge.searchItunesCatalog(requestId, trimmed);
+        if (!dispatched) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve({
+            ok: false,
+            tracks: [],
+            error: err instanceof Error ? err.message : 'Failed to dispatch catalog search.',
+          });
+        }
       }
     });
     if (handled) return handled;

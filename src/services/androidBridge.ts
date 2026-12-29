@@ -110,6 +110,29 @@ function getNativeBridge(): NativeAndroidInterface | null {
   return window.__SONORA_ANDROID__ ?? null;
 }
 
+type NativeBridgeMethodName = {
+  [K in keyof NativeAndroidInterface]-?: NonNullable<NativeAndroidInterface[K]> extends (
+    ...args: never[]
+  ) => unknown
+    ? K
+    : never;
+}[keyof NativeAndroidInterface];
+
+function invokeNative<K extends NativeBridgeMethodName>(
+  method: K,
+  ...args: Parameters<NonNullable<NativeAndroidInterface[K]>>
+): { called: true; value: ReturnType<NonNullable<NativeAndroidInterface[K]>> } | { called: false } {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge[method] !== 'function') {
+    return { called: false };
+  }
+  // Direct indexed method call on the raw injected object (`bridge[method](...args)`)
+  // preserves `this === window.__SONORA_ANDROID__` as required by Android WebView JavaBridge.
+  const target = bridge as unknown as Record<string, (...a: unknown[]) => unknown>;
+  const value = target[method]!(...args) as ReturnType<NonNullable<NativeAndroidInterface[K]>>;
+  return { called: true, value };
+}
+
 /**
  * Exclusive desktop/web network stream element used for HTTP/HTTPS audio streams
  * (Audius, Jamendo, Live Radio, Podcasts, OpenSubsonic, or 30s Preview fallbacks).
@@ -197,26 +220,25 @@ function resetAudioElement(el: HTMLAudioElement | null): void {
 export const androidBridge = {
   isAndroid(): boolean {
     const bridge = getNativeBridge();
-    if (bridge) {
-      try {
-        return Boolean(bridge.isAndroid());
-      } catch {
-        return true;
-      }
+    if (!bridge) return false;
+    try {
+      const res = invokeNative('isAndroid');
+      return res.called ? Boolean(res.value) : true;
+    } catch {
+      return true;
     }
-    return false;
   },
 
   isMobileViewport(): boolean {
     if (typeof window === 'undefined') return false;
-    return this.isAndroid() || window.innerWidth <= 820;
+    return androidBridge.isAndroid() || window.innerWidth <= 820;
   },
 
   getDeviceInfo(): { sdkInt: number; release: string; model: string; manufacturer?: string } | null {
-    const raw = getNativeBridge()?.getPlatformMetaJson?.();
-    if (!raw) return null;
+    const res = invokeNative('getPlatformMetaJson');
+    if (!res.called || !res.value) return null;
     try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const parsed = JSON.parse(res.value) as Record<string, unknown>;
       return {
         sdkInt: Number(parsed.sdkInt ?? parsed.apiLevel ?? 30),
         release: String(parsed.release ?? parsed.androidVersion ?? '11+'),
@@ -229,16 +251,15 @@ export const androidBridge = {
   },
 
   haptic(): void {
-    getNativeBridge()?.performHaptic();
+    invokeNative('performHaptic');
   },
 
   setSystemBars(statusHex: string, navHex = '#060813'): void {
-    getNativeBridge()?.setSystemBarColors(statusHex, navHex);
+    invokeNative('setSystemBarColors', statusHex, navHex);
   },
 
   loadQueue(tracks: Track[], startIndex: number, autoPlay: boolean): void {
-    const bridge = getNativeBridge();
-    if (!bridge) return;
+    if (!getNativeBridge()) return;
     const payload = tracks.map((t) => ({
       id: t.id,
       title: t.title,
@@ -248,64 +269,65 @@ export const androidBridge = {
       artworkPath: t.artworkPath ?? '',
       durationMs: Math.round(t.durationMs || 0),
     }));
-    bridge.loadQueue(JSON.stringify(payload), startIndex, autoPlay);
+    invokeNative('loadQueue', JSON.stringify(payload), startIndex, autoPlay);
   },
 
   setPlaying(playing: boolean): void {
-    getNativeBridge()?.setPlaying(playing);
+    invokeNative('setPlaying', playing);
   },
 
   stop(): void {
-    getNativeBridge()?.stop();
+    invokeNative('stop');
   },
 
   seekTo(positionMs: number): void {
-    getNativeBridge()?.seekTo(Math.max(0, Math.round(positionMs)));
+    invokeNative('seekTo', Math.max(0, Math.round(positionMs)));
   },
 
   next(): void {
-    getNativeBridge()?.next();
+    invokeNative('next');
   },
 
   previous(): void {
-    getNativeBridge()?.previous();
+    invokeNative('previous');
   },
 
   setVolume(volume: number, muted: boolean): void {
-    getNativeBridge()?.setVolume(volume, muted);
+    invokeNative('setVolume', volume, muted);
   },
 
   setSpeed(speed: number): void {
-    getNativeBridge()?.setSpeed(speed);
+    invokeNative('setSpeed', speed);
   },
 
   setShuffleRepeat(shuffle: boolean, repeatMode: RepeatMode): void {
-    getNativeBridge()?.setShuffleRepeat(shuffle, repeatMode);
+    invokeNative('setShuffleRepeat', shuffle, repeatMode);
   },
 
   setSleepTimerEndOfTrack(enabled: boolean): void {
-    getNativeBridge()?.setSleepTimerEndOfTrack?.(enabled);
+    invokeNative('setSleepTimerEndOfTrack', enabled);
   },
 
   setDsp(dsp: DspSettingsIpc): void {
-    getNativeBridge()?.setDsp(JSON.stringify(dsp));
+    invokeNative('setDsp', JSON.stringify(dsp));
   },
 
   scanDeviceMusic(): void {
-    getNativeBridge()?.scanDeviceMusic();
+    invokeNative('scanDeviceMusic');
   },
 
   pickSafMusicFolder(): void {
-    getNativeBridge()?.pickSafMusicFolder();
+    invokeNative('pickSafMusicFolder');
   },
 
   pickSafAudioFiles(): void {
-    getNativeBridge()?.pickSafAudioFiles();
+    invokeNative('pickSafAudioFiles');
   },
 
   getRemoteServerUrl(): string {
     try {
-      return getNativeBridge()?.getRemoteServerUrl?.() ?? '';
+      const res = invokeNative('getRemoteServerUrl');
+      return res.called ? (res.value ?? '') : '';
     } catch {
       return '';
     }
@@ -313,7 +335,7 @@ export const androidBridge = {
 
   setRemoteServerUrl(url: string): void {
     try {
-      getNativeBridge()?.setRemoteServerUrl?.(url);
+      invokeNative('setRemoteServerUrl', url);
     } catch {
       // ignore if older bridge
     }
@@ -321,9 +343,9 @@ export const androidBridge = {
 
   getBackupServerUrls(): string[] {
     try {
-      const raw = getNativeBridge()?.getBackupServerUrlsJson?.();
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
+      const res = invokeNative('getBackupServerUrlsJson');
+      if (!res.called || !res.value) return [];
+      const parsed = JSON.parse(res.value);
       return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
     } catch {
       return [];
@@ -332,48 +354,33 @@ export const androidBridge = {
 
   setBackupServerUrls(urls: string[]): void {
     try {
-      getNativeBridge()?.setBackupServerUrlsJson?.(JSON.stringify(urls));
+      invokeNative('setBackupServerUrlsJson', JSON.stringify(urls));
     } catch {
       // ignore if older bridge
     }
   },
 
   testRemoteServerConnection(requestId: string): boolean {
-    const fn = getNativeBridge()?.testRemoteServerConnection;
-    if (!fn) return false;
-    fn(requestId);
-    return true;
+    return invokeNative('testRemoteServerConnection', requestId).called;
   },
 
   searchItunesCatalog(requestId: string, query: string): boolean {
-    const fn = getNativeBridge()?.searchItunesCatalog;
-    if (!fn) return false;
-    fn(requestId, query);
-    return true;
+    return invokeNative('searchItunesCatalog', requestId, query).called;
   },
 
   matchAndResolveOfficialTrack(
     requestId: string,
     payload: { id: string; title: string; artist: string; durationMs: number }
   ): boolean {
-    const fn = getNativeBridge()?.matchAndResolveOfficialTrack;
-    if (!fn) return false;
-    fn(requestId, JSON.stringify(payload));
-    return true;
+    return invokeNative('matchAndResolveOfficialTrack', requestId, JSON.stringify(payload)).called;
   },
 
   searchRemoteApi(requestId: string, query: string): boolean {
-    const fn = getNativeBridge()?.searchRemoteApi;
-    if (!fn) return false;
-    fn(requestId, query);
-    return true;
+    return invokeNative('searchRemoteApi', requestId, query).called;
   },
 
   resolveRemoteStream(requestId: string, trackId: string): boolean {
-    const fn = getNativeBridge()?.resolveRemoteStream;
-    if (!fn) return false;
-    fn(requestId, trackId);
-    return true;
+    return invokeNative('resolveRemoteStream', requestId, trackId).called;
   },
 
   loadNativeLyrics(
@@ -383,16 +390,19 @@ export const androidBridge = {
     durationMs: number,
     forceRefresh: boolean
   ): boolean {
-    const fn = getNativeBridge()?.loadNativeLyrics;
-    if (!fn) return false;
-    fn(requestId, title, artist, Math.round(durationMs || 0), forceRefresh);
-    return true;
+    return invokeNative(
+      'loadNativeLyrics',
+      requestId,
+      title,
+      artist,
+      Math.round(durationMs || 0),
+      forceRefresh
+    ).called;
   },
 
   downloadTrackOffline(track: Track): boolean {
-    const fn = getNativeBridge()?.downloadTrackOffline;
-    if (!fn) return false;
-    fn(
+    return invokeNative(
+      'downloadTrackOffline',
       JSON.stringify({
         id: track.id,
         title: track.title,
@@ -404,8 +414,7 @@ export const androidBridge = {
         codec: track.codec ?? '',
         bitrateKbps: track.bitrateKbps ?? 0,
       })
-    );
-    return true;
+    ).called;
   },
 
   listOfflineDownloads(): {
@@ -426,9 +435,9 @@ export const androidBridge = {
     totalBytes: number;
   } {
     try {
-      const raw = getNativeBridge()?.listOfflineDownloadsJson?.();
-      if (!raw) return { items: [], totalBytes: 0 };
-      const parsed = JSON.parse(raw);
+      const res = invokeNative('listOfflineDownloadsJson');
+      if (!res.called || !res.value) return { items: [], totalBytes: 0 };
+      const parsed = JSON.parse(res.value);
       return {
         items: Array.isArray(parsed.items) ? parsed.items : [],
         totalBytes: Number(parsed.totalBytes ?? 0),
@@ -440,7 +449,7 @@ export const androidBridge = {
 
   removeOfflineDownload(trackId: string): void {
     try {
-      getNativeBridge()?.removeOfflineDownload?.(trackId);
+      invokeNative('removeOfflineDownload', trackId);
     } catch {
       // ignore
     }
@@ -448,7 +457,8 @@ export const androidBridge = {
 
   getOfflineAudioPath(trackId: string): string {
     try {
-      return getNativeBridge()?.getOfflineAudioPath?.(trackId) ?? '';
+      const res = invokeNative('getOfflineAudioPath', trackId);
+      return res.called ? (res.value ?? '') : '';
     } catch {
       return '';
     }
@@ -483,9 +493,9 @@ export const androidBridge = {
     }>;
   } | null {
     try {
-      const raw = getNativeBridge()?.getListeningStatsJson?.();
-      if (!raw) return null;
-      return JSON.parse(raw);
+      const res = invokeNative('getListeningStatsJson');
+      if (!res.called || !res.value) return null;
+      return JSON.parse(res.value);
     } catch {
       return null;
     }
@@ -500,14 +510,14 @@ export const androidBridge = {
     durationListenedMs: number;
   }): void {
     try {
-      getNativeBridge()?.recordListeningEvent?.(JSON.stringify(event));
+      invokeNative('recordListeningEvent', JSON.stringify(event));
     } catch {
       // ignore
     }
   },
 
   playDesktopStreamUrl(url: string, volume: number, muted: boolean, speed: number, autoPlay: boolean): void {
-    this.stopDesktopStream();
+    androidBridge.stopDesktopStream();
     const corsAudio = ensureDesktopCorsAudio();
     if (!corsAudio) return;
 

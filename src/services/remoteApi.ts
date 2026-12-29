@@ -350,11 +350,22 @@ export async function testRemoteServerConnection(): Promise<RemoteTestResult> {
       }, 15_000);
 
       window.addEventListener('sonora:android-remote-test', onEvent);
-      const dispatched = androidBridge.testRemoteServerConnection(requestId);
-      if (!dispatched) {
-        settled = true;
-        cleanup();
-        resolve(null);
+      try {
+        const dispatched = androidBridge.testRemoteServerConnection(requestId);
+        if (!dispatched) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve({
+            ok: false,
+            message: err instanceof Error ? err.message : 'Connection test failed.',
+          });
+        }
       }
     });
     if (handled) return handled;
@@ -493,11 +504,24 @@ export async function searchRemoteApiTracks(
       }, 15_000);
 
       window.addEventListener('sonora:android-remote-search', onEvent);
-      const dispatched = androidBridge.searchRemoteApi(requestId, trimmed);
-      if (!dispatched) {
-        settled = true;
-        cleanup();
-        resolve(null);
+      try {
+        const dispatched = androidBridge.searchRemoteApi(requestId, trimmed);
+        if (!dispatched) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve({
+            ok: false,
+            tracks: [],
+            errorCode: 'network_error',
+            error: err instanceof Error ? err.message : 'Remote search failed.',
+          });
+        }
       }
     });
     if (handled) return handled;
@@ -633,11 +657,23 @@ export async function resolveRemoteApiStream(trackId: string): Promise<RemoteStr
       }, 15_000);
 
       window.addEventListener('sonora:android-remote-stream', onEvent);
-      const dispatched = androidBridge.resolveRemoteStream(requestId, cleanId);
-      if (!dispatched) {
-        settled = true;
-        cleanup();
-        resolve(null);
+      try {
+        const dispatched = androidBridge.resolveRemoteStream(requestId, cleanId);
+        if (!dispatched) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve({
+            ok: false,
+            errorCode: 'stream_error',
+            error: err instanceof Error ? err.message : 'Failed to resolve stream URL.',
+          });
+        }
       }
     });
     if (handled) return handled;
@@ -731,16 +767,28 @@ export async function matchAndResolveOfficialTrack(
       }, 28_000);
 
       window.addEventListener('sonora:android-official-match', onEvent);
-      const dispatched = androidBridge.matchAndResolveOfficialTrack(requestId, {
-        id: official.id,
-        title: official.title,
-        artist: official.artist,
-        durationMs: official.durationMs,
-      });
-      if (!dispatched) {
-        settled = true;
-        cleanup();
-        resolve(null);
+      try {
+        const dispatched = androidBridge.matchAndResolveOfficialTrack(requestId, {
+          id: official.id,
+          title: official.title,
+          artist: official.artist,
+          durationMs: official.durationMs,
+        });
+        if (!dispatched) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve({
+            ok: false,
+            errorCode: 'stream_error',
+            error: err instanceof Error ? err.message : 'Failed to match official audio stream.',
+          });
+        }
       }
     });
     if (handled) return handled;

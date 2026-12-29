@@ -393,52 +393,72 @@ class SonoraAndroidBridge(
     @JavascriptInterface
     fun testRemoteServerConnection(requestId: String) {
         bridgeScope.launch {
-            val repo = RemoteAudioSourceRepository(activity.applicationContext)
-            val outcome = repo.testConnection()
-            val checksArr = JSONArray()
-            for (c in outcome.checks) {
-                checksArr.put(JSONObject().apply {
-                    put("url", c.url)
-                    put("ok", c.ok)
-                    put("message", c.message)
-                })
+            try {
+                val repo = RemoteAudioSourceRepository(activity.applicationContext)
+                val outcome = repo.testConnection()
+                val checksArr = JSONArray()
+                for (c in outcome.checks) {
+                    checksArr.put(JSONObject().apply {
+                        put("url", c.url)
+                        put("ok", c.ok)
+                        put("message", c.message)
+                    })
+                }
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", outcome.ok)
+                    put("message", outcome.message)
+                    put("checks", checksArr)
+                }.toString()
+                emitEventToWebView("sonora:android-remote-test", json)
+            } catch (err: Throwable) {
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("message", err.localizedMessage ?: err.javaClass.simpleName)
+                    put("checks", JSONArray())
+                }.toString()
+                emitEventToWebView("sonora:android-remote-test", json)
             }
-            val json = JSONObject().apply {
-                put("requestId", requestId)
-                put("ok", outcome.ok)
-                put("message", outcome.message)
-                put("checks", checksArr)
-            }.toString()
-            emitEventToWebView("sonora:android-remote-test", json)
         }
     }
 
     @JavascriptInterface
     fun searchItunesCatalog(requestId: String, query: String) {
         bridgeScope.launch {
-            val repo = RemoteAudioSourceRepository(activity.applicationContext)
-            val outcome = repo.searchItunesCatalog(query, 25)
-            val arr = JSONArray()
-            for (t in outcome.tracks) {
-                arr.put(JSONObject().apply {
-                    put("id", t.id)
-                    put("title", t.title)
-                    put("artist", t.artist)
-                    put("album", t.album)
-                    put("durationMs", t.durationMs)
-                    put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
-                    put("releaseYear", t.releaseYear ?: JSONObject.NULL)
-                    put("genre", t.genre ?: JSONObject.NULL)
-                    put("previewUrl", t.previewUrl ?: JSONObject.NULL)
-                })
+            try {
+                val repo = RemoteAudioSourceRepository(activity.applicationContext)
+                val outcome = repo.searchItunesCatalog(query, 25)
+                val arr = JSONArray()
+                for (t in outcome.tracks) {
+                    arr.put(JSONObject().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("artist", t.artist)
+                        put("album", t.album)
+                        put("durationMs", t.durationMs)
+                        put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
+                        put("releaseYear", t.releaseYear ?: JSONObject.NULL)
+                        put("genre", t.genre ?: JSONObject.NULL)
+                        put("previewUrl", t.previewUrl ?: JSONObject.NULL)
+                    })
+                }
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", outcome.ok)
+                    put("error", outcome.errorMessage ?: JSONObject.NULL)
+                    put("tracks", arr)
+                }.toString()
+                emitEventToWebView("sonora:android-itunes-search", json)
+            } catch (err: Throwable) {
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("error", err.localizedMessage ?: "Catalog search failed")
+                    put("tracks", JSONArray())
+                }.toString()
+                emitEventToWebView("sonora:android-itunes-search", json)
             }
-            val json = JSONObject().apply {
-                put("requestId", requestId)
-                put("ok", outcome.ok)
-                put("error", outcome.errorMessage ?: JSONObject.NULL)
-                put("tracks", arr)
-            }.toString()
-            emitEventToWebView("sonora:android-itunes-search", json)
         }
     }
 
@@ -494,54 +514,75 @@ class SonoraAndroidBridge(
     @JavascriptInterface
     fun searchRemoteApi(requestId: String, query: String) {
         bridgeScope.launch {
-            val repo = RemoteAudioSourceRepository(activity.applicationContext)
-            val outcome = repo.searchTracksDetailed(query)
-            val json = JSONObject().apply {
-                put("requestId", requestId)
-                put("ok", outcome.ok)
-                put("errorCode", outcome.errorCode ?: JSONObject.NULL)
-                put("error", outcome.errorMessage ?: JSONObject.NULL)
-                val arr = JSONArray()
-                for (t in outcome.tracks) {
-                    arr.put(JSONObject().apply {
-                        put("id", t.id)
-                        put("title", t.title)
-                        put("artist", t.artist)
-                        put("album", t.album)
-                        put("durationMs", t.durationMs)
-                        put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
-                    })
-                }
-                put("tracks", arr)
-            }.toString()
-            emitEventToWebView("sonora:android-remote-search", json)
+            try {
+                val repo = RemoteAudioSourceRepository(activity.applicationContext)
+                val outcome = repo.searchTracksDetailed(query)
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", outcome.ok)
+                    put("errorCode", outcome.errorCode ?: JSONObject.NULL)
+                    put("error", outcome.errorMessage ?: JSONObject.NULL)
+                    val arr = JSONArray()
+                    for (t in outcome.tracks) {
+                        arr.put(JSONObject().apply {
+                            put("id", t.id)
+                            put("title", t.title)
+                            put("artist", t.artist)
+                            put("album", t.album)
+                            put("durationMs", t.durationMs)
+                            put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
+                        })
+                    }
+                    put("tracks", arr)
+                }.toString()
+                emitEventToWebView("sonora:android-remote-search", json)
+            } catch (err: Throwable) {
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("errorCode", "network_error")
+                    put("error", err.localizedMessage ?: "Remote search failed")
+                    put("tracks", JSONArray())
+                }.toString()
+                emitEventToWebView("sonora:android-remote-search", json)
+            }
         }
     }
 
     @JavascriptInterface
     fun resolveRemoteStream(requestId: String, trackId: String) {
         bridgeScope.launch {
-            val repo = RemoteAudioSourceRepository(activity.applicationContext)
-            val result = repo.resolveStreamUrl(trackId)
-            val json = JSONObject().apply {
-                put("requestId", requestId)
-                result.onSuccess { stream ->
-                    put("ok", true)
-                    put("stream", JSONObject().apply {
-                        put("url", stream.url)
-                        put("mimeType", stream.mimeType ?: JSONObject.NULL)
-                        put("bitrateKbps", stream.bitrateKbps ?: JSONObject.NULL)
-                    })
-                }.onFailure { err ->
+            try {
+                val repo = RemoteAudioSourceRepository(activity.applicationContext)
+                val result = repo.resolveStreamUrl(trackId)
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    result.onSuccess { stream ->
+                        put("ok", true)
+                        put("stream", JSONObject().apply {
+                            put("url", stream.url)
+                            put("mimeType", stream.mimeType ?: JSONObject.NULL)
+                            put("bitrateKbps", stream.bitrateKbps ?: JSONObject.NULL)
+                        })
+                    }.onFailure { err ->
+                        put("ok", false)
+                        put(
+                            "errorCode",
+                            if (err is ServerUrlNotConfiguredException) "no_server_url" else "stream_error"
+                        )
+                        put("error", err.localizedMessage ?: "Failed to resolve audio stream")
+                    }
+                }.toString()
+                emitEventToWebView("sonora:android-remote-stream", json)
+            } catch (err: Throwable) {
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
                     put("ok", false)
-                    put(
-                        "errorCode",
-                        if (err is ServerUrlNotConfiguredException) "no_server_url" else "stream_error"
-                    )
+                    put("errorCode", "stream_error")
                     put("error", err.localizedMessage ?: "Failed to resolve audio stream")
-                }
-            }.toString()
-            emitEventToWebView("sonora:android-remote-stream", json)
+                }.toString()
+                emitEventToWebView("sonora:android-remote-stream", json)
+            }
         }
     }
 
@@ -558,28 +599,43 @@ class SonoraAndroidBridge(
         forceRefresh: Boolean
     ) {
         bridgeScope.launch {
-            val repo = LyricsRepository(activity.applicationContext)
-            val state = repo.loadLyrics(title, artist, durationMs, forceRefresh)
-            val linesArr = JSONArray()
-            for (l in state.lines) {
-                linesArr.put(JSONObject().apply {
-                    put("timeMs", l.timeMs)
-                    put("text", l.text)
-                    put("transliteration", l.transliteration ?: JSONObject.NULL)
-                })
+            try {
+                val repo = LyricsRepository(activity.applicationContext)
+                val state = repo.loadLyrics(title, artist, durationMs, forceRefresh)
+                val linesArr = JSONArray()
+                for (l in state.lines) {
+                    linesArr.put(JSONObject().apply {
+                        put("timeMs", l.timeMs)
+                        put("text", l.text)
+                        put("transliteration", l.transliteration ?: JSONObject.NULL)
+                    })
+                }
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("found", state.lines.isNotEmpty() || !state.plainLyrics.isNullOrBlank() || state.isInstrumental)
+                    put("isSynced", state.lines.isNotEmpty())
+                    put("isInstrumental", state.isInstrumental)
+                    put("plainLyrics", state.plainLyrics ?: JSONObject.NULL)
+                    put("translatedLrc", state.translatedLrc ?: JSONObject.NULL)
+                    put("source", state.source)
+                    put("fromCache", state.fromCache)
+                    put("lines", linesArr)
+                }.toString()
+                emitEventToWebView("sonora:android-lyrics", json)
+            } catch (_: Throwable) {
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("found", false)
+                    put("isSynced", false)
+                    put("isInstrumental", false)
+                    put("plainLyrics", JSONObject.NULL)
+                    put("translatedLrc", JSONObject.NULL)
+                    put("source", "error")
+                    put("fromCache", false)
+                    put("lines", JSONArray())
+                }.toString()
+                emitEventToWebView("sonora:android-lyrics", json)
             }
-            val json = JSONObject().apply {
-                put("requestId", requestId)
-                put("found", state.lines.isNotEmpty() || !state.plainLyrics.isNullOrBlank() || state.isInstrumental)
-                put("isSynced", state.lines.isNotEmpty())
-                put("isInstrumental", state.isInstrumental)
-                put("plainLyrics", state.plainLyrics ?: JSONObject.NULL)
-                put("translatedLrc", state.translatedLrc ?: JSONObject.NULL)
-                put("source", state.source)
-                put("fromCache", state.fromCache)
-                put("lines", linesArr)
-            }.toString()
-            emitEventToWebView("sonora:android-lyrics", json)
         }
     }
 

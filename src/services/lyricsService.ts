@@ -231,17 +231,25 @@ export async function resolveLyricsForTrack(
       }, 14_000);
 
       window.addEventListener('sonora:android-lyrics', onEvent);
-      const dispatched = androidBridge.loadNativeLyrics(
-        requestId,
-        track.title,
-        track.artistName,
-        track.fullDurationMs && track.fullDurationMs > track.durationMs ? track.fullDurationMs : track.durationMs,
-        forceRefresh
-      );
-      if (!dispatched) {
-        settled = true;
-        cleanup();
-        resolve(null);
+      try {
+        const dispatched = androidBridge.loadNativeLyrics(
+          requestId,
+          track.title,
+          track.artistName,
+          track.fullDurationMs && track.fullDurationMs > track.durationMs ? track.fullDurationMs : track.durationMs,
+          forceRefresh
+        );
+        if (!dispatched) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      } catch {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
       }
     });
     if (nativeRes) return nativeRes;
