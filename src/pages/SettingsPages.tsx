@@ -36,6 +36,10 @@ import {
   savePersonalCloudConfig,
   testPersonalCloudConnection,
 } from '@/services/personalCloud';
+import {
+  getConfiguredServerUrl,
+  saveConfiguredServerUrl,
+} from '@/services/remoteApi';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -100,6 +104,8 @@ export const GeneralSettingsPage: React.FC = () => {
   const { currentUser } = useLibraryStore();
 
   const initialCloud = getPersonalCloudConfig();
+  const [apiServerUrl, setApiServerUrl] = useState(() => getConfiguredServerUrl());
+  const [savedServerUrl, setSavedServerUrl] = useState(() => getConfiguredServerUrl());
   const [cloudPanelOpen, setCloudPanelOpen] = useState(false);
   const [cloudUrl, setCloudUrl] = useState(initialCloud.serverUrl);
   const [cloudUser, setCloudUser] = useState(initialCloud.username);
@@ -109,6 +115,18 @@ export const GeneralSettingsPage: React.FC = () => {
   const [linkPanelOpen, setLinkPanelOpen] = useState(false);
   const [playlistLink, setPlaylistLink] = useState('');
   const [importingLink, setImportingLink] = useState(false);
+
+  const handleSaveServerUrl = () => {
+    androidBridge.haptic();
+    const saved = saveConfiguredServerUrl(apiServerUrl);
+    setApiServerUrl(saved);
+    setSavedServerUrl(saved);
+    pushToast({
+      tone: saved ? 'success' : 'info',
+      title: saved ? 'Server URL saved' : 'Server URL cleared',
+      description: saved || 'Enter a REST API base URL anytime to enable remote search.',
+    });
+  };
 
   const handleSaveCloud = async () => {
     setTestingCloud(true);
@@ -188,10 +206,53 @@ export const GeneralSettingsPage: React.FC = () => {
           </button>
         </section>
 
-        {/* PERSONAL HI-FI CLOUD & PLAYLISTS (Legal Full-Length Lossless Audio Sources) */}
+        {/* PERSONAL HI-FI CLOUD, SERVER URL & PLAYLISTS */}
         <div className="sn-ios-group">
-          <span className="sn-ios-group__label">MUSIC SOURCES &amp; PERSONAL CLOUD</span>
+          <span className="sn-ios-group__label">MUSIC SOURCES &amp; API SERVER</span>
           <section className="sn-ios-card">
+            <div className="sn-ios-row sn-ios-row--col">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
+                <span className="sn-ios-badge" style={{ backgroundColor: '#0A84FF' }}>
+                  <Cloud size={16} />
+                </span>
+                <div className="sn-ios-row__body">
+                  <span className="sn-ios-row__title">Server URL</span>
+                  <span className="sn-ios-row__desc">
+                    {savedServerUrl
+                      ? `Active · ${savedServerUrl}`
+                      : 'Enter your REST API base URL (/search and /streams/{id})'}
+                  </span>
+                </div>
+              </div>
+              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <Input
+                  aria-label="Server URL"
+                  placeholder="https://your-api-server.example.com"
+                  value={apiServerUrl}
+                  onChange={(e) => setApiServerUrl(e.target.value)}
+                />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Button variant="primary" size="sm" onClick={handleSaveServerUrl}>
+                    Save Server URL
+                  </Button>
+                  {savedServerUrl && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setApiServerUrl('');
+                        saveConfiguredServerUrl('');
+                        setSavedServerUrl('');
+                        pushToast({ tone: 'info', title: 'Server URL cleared' });
+                      }}
+                    >
+                      Clear
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <button
               type="button"
               className="sn-ios-row sn-ios-row--btn"

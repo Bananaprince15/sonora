@@ -65,6 +65,10 @@ interface NativeAndroidInterface {
   pickSafAudioFiles: () => void;
   performHaptic: () => void;
   setSystemBarColors: (statusHex: string, navHex: string) => void;
+  getRemoteServerUrl?: () => string;
+  setRemoteServerUrl?: (url: string) => void;
+  searchRemoteApi?: (requestId: string, query: string) => void;
+  resolveRemoteStream?: (requestId: string, trackId: string) => void;
 }
 
 declare global {
@@ -265,6 +269,36 @@ export const androidBridge = {
 
   pickSafAudioFiles(): void {
     getNativeBridge()?.pickSafAudioFiles();
+  },
+
+  getRemoteServerUrl(): string {
+    try {
+      return getNativeBridge()?.getRemoteServerUrl?.() ?? '';
+    } catch {
+      return '';
+    }
+  },
+
+  setRemoteServerUrl(url: string): void {
+    try {
+      getNativeBridge()?.setRemoteServerUrl?.(url);
+    } catch {
+      // ignore if older bridge
+    }
+  },
+
+  searchRemoteApi(requestId: string, query: string): boolean {
+    const fn = getNativeBridge()?.searchRemoteApi;
+    if (!fn) return false;
+    fn(requestId, query);
+    return true;
+  },
+
+  resolveRemoteStream(requestId: string, trackId: string): boolean {
+    const fn = getNativeBridge()?.resolveRemoteStream;
+    if (!fn) return false;
+    fn(requestId, trackId);
+    return true;
   },
 
   playDesktopStreamUrl(url: string, volume: number, muted: boolean, speed: number, autoPlay: boolean): void {

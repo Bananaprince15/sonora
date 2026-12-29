@@ -330,6 +330,78 @@ class SonoraAndroidBridge(
         }
     }
 
+    // =========================================================================
+    // Configurable Remote REST API Server (SharedPreferences + Native OkHttp/HTTP)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun getRemoteServerUrl(): String {
+        return RemoteServerPrefs.getServerUrl(activity.applicationContext)
+    }
+
+    @JavascriptInterface
+    fun setRemoteServerUrl(url: String) {
+        RemoteServerPrefs.setServerUrl(activity.applicationContext, url)
+    }
+
+    @JavascriptInterface
+    fun searchRemoteApi(requestId: String, query: String) {
+        ioExecutor.execute {
+            val repo = RemoteAudioSourceRepository(activity.applicationContext)
+            val outcome = kotlinx.coroutines.runBlocking {
+                repo.searchTracksDetailed(query)
+            }
+            val json = JSONObject().apply {
+                put("requestId", requestId)
+                put("ok", outcome.ok)
+                put("errorCode", outcome.errorCode ?: JSONObject.NULL)
+                put("error", outcome.errorMessage ?: JSONObject.NULL)
+                val arr = JSONArray()
+                for (t in outcome.tracks) {
+                    arr.put(JSONObject().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("artist", t.artist)
+                        put("album", t.album)
+                        put("durationMs", t.durationMs)
+                        put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
+                    })
+                }
+                put("tracks", arr)
+            }.toString()
+            emitEventToWebView("sonora:android-remote-search", json)
+        }
+    }
+
+    @JavascriptInterface
+    fun resolveRemoteStream(requestId: String, trackId: String) {
+        ioExecutor.execute {
+            val repo = RemoteAudioSourceRepository(activity.applicationContext)
+            val result = kotlinx.coroutines.runBlocking {
+                repo.resolveStreamUrl(trackId)
+            }
+            val json = JSONObject().apply {
+                put("requestId", requestId)
+                result.onSuccess { stream ->
+                    put("ok", true)
+                    put("stream", JSONObject().apply {
+                        put("url", stream.url)
+                        put("mimeType", stream.mimeType ?: JSONObject.NULL)
+                        put("bitrateKbps", stream.bitrateKbps ?: JSONObject.NULL)
+                    })
+                }.onFailure { err ->
+                    put("ok", false)
+                    put(
+                        "errorCode",
+                        if (err is ServerUrlNotConfiguredException) "no_server_url" else "stream_error"
+                    )
+                    put("error", err.localizedMessage ?: "Failed to resolve audio stream")
+                }
+            }.toString()
+            emitEventToWebView("sonora:android-remote-stream", json)
+        }
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val perm = Manifest.permission.POST_NOTIFICATIONS

@@ -169,7 +169,7 @@ class MusicPlaybackService : MediaSessionService() {
  */
 class MusicPlayerController(
     private val context: Context,
-    private val sourceRepository: AudioSourceRepository = DemoAudioSourceRepository(context),
+    private val sourceRepository: AudioSourceRepository = RemoteAudioSourceRepository(context),
     val lyricsRepository: LyricsRepository = LyricsRepository()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

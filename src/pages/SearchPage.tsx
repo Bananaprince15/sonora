@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Clock,
+  Cloud,
   Download,
   Globe,
   Link2,
   Play,
   Plus,
+  RefreshCw,
   Search as SearchIcon,
   User,
   X,
@@ -21,6 +23,13 @@ import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
 import { onlineTrackToDomain, searchGlobalCatalog } from '@/services/globalMusic';
 import { importPlaylistOrStreamFromLink } from '@/services/personalCloud';
+import {
+  getConfiguredServerUrl,
+  remoteTrackToDomain,
+  resolveRemoteApiStream,
+  searchRemoteApiTracks,
+  type RemoteApiTrack,
+} from '@/services/remoteApi';
 import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -75,6 +84,14 @@ export const SearchPage: React.FC = () => {
   const [onlineTracks, setOnlineTracks] = useState<OnlineTrackIpc[]>([]);
   const [searchingOnline, setSearchingOnline] = useState(false);
 
+  const [remoteTracks, setRemoteTracks] = useState<RemoteApiTrack[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [resolvingTrackId, setResolvingTrackId] = useState<string | null>(null);
+  const [retryCounter, setRetryCounter] = useState(0);
+
+  const configuredServerUrl = getConfiguredServerUrl();
+
   useEffect(() => {
     if (query !== lastDispatchedRef.current) {
       lastDispatchedRef.current = query;
@@ -99,12 +116,40 @@ export const SearchPage: React.FC = () => {
       void runSearch('');
       setOnlineTracks([]);
       setSearchingOnline(false);
+      setRemoteTracks([]);
+      setRemoteLoading(false);
+      setRemoteError(null);
       return () => controller.abort();
     }
 
     setSearchingOnline(true);
+    const hasServer = Boolean(getConfiguredServerUrl());
+    if (hasServer) {
+      setRemoteLoading(true);
+      setRemoteError(null);
+    } else {
+      setRemoteTracks([]);
+      setRemoteLoading(false);
+      setRemoteError(null);
+    }
+
     const timer = window.setTimeout(() => {
       void runSearch(activeQuery);
+
+      if (hasServer) {
+        void searchRemoteApiTracks(activeQuery, controller.signal).then((res) => {
+          if (controller.signal.aborted) return;
+          setRemoteLoading(false);
+          if (res.ok) {
+            setRemoteTracks(res.tracks);
+            setRemoteError(null);
+          } else {
+            setRemoteTracks([]);
+            setRemoteError(res.error ?? 'Failed to search your configured server.');
+          }
+        });
+      }
+
       void searchGlobalCatalog(
         activeQuery,
         24,
@@ -133,7 +178,24 @@ export const SearchPage: React.FC = () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [activeQuery, runSearch]);
+  }, [activeQuery, runSearch, retryCounter]);
+
+  const playRemoteTrack = async (track: RemoteApiTrack) => {
+    androidBridge.haptic();
+    setResolvingTrackId(track.id);
+    const res = await resolveRemoteApiStream(track.id);
+    setResolvingTrackId(null);
+    if (!res.ok || !res.stream) {
+      pushToast({
+        tone: 'warning',
+        title: 'Stream unavailable',
+        description: res.error ?? 'Could not resolve a direct audio stream for this track.',
+      });
+      return;
+    }
+    const domainTrack = remoteTrackToDomain(track, res.stream);
+    setQueue([domainTrack], 0, true);
+  };
 
   const applyInstantQuery = (nextQuery: string) => {
     androidBridge.haptic();
@@ -219,6 +281,123 @@ export const SearchPage: React.FC = () => {
           </button>
         )}
       </form>
+
+      {/* Clean prompt directing user to Settings when no Server URL is configured */}
+      {!configuredServerUrl && (
+        <section className="sn-oled-banner-card" aria-label="Configure Server URL">
+          <div className="sn-oled-banner-card__top">
+            <span className="sn-oled-banner-card__badge" aria-hidden="true">
+              <span className="sn-oled-banner-card__badge-inner">
+                <Cloud size={14} />
+              </span>
+            </span>
+            <div className="sn-oled-banner-card__text">
+              <div className="sn-oled-banner-card__title">No API Server URL set</div>
+              <div className="sn-oled-banner-card__desc">
+                Add your REST API Server URL in Settings to search tracks and stream highest-bitrate audio directly in the background.
+              </div>
+            </div>
+          </div>
+          <div className="sn-oled-banner-card__actions">
+            <button
+              type="button"
+              className="sn-oled-white-pill"
+              onClick={() => navigate('settings-general')}
+            >
+              Open Settings
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Remote Server API Results (with loading, error, empty & Retry button) */}
+      {activeQuery && !isDirectUrl(activeQuery) && configuredServerUrl && (
+        <section className="sn-oled-section" aria-label="Server API results">
+          <div className="sn-oled-section__row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Cloud size={16} style={{ color: 'var(--accent-primary)' }} />
+              <h2 className="sn-oled-section__title">Server API Results</h2>
+            </div>
+            <button
+              type="button"
+              className="sn-oled-clear-link"
+              onClick={() => setRetryCounter((n) => n + 1)}
+            >
+              <RefreshCw size={14} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+              Retry
+            </button>
+          </div>
+
+          {remoteLoading ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <Skeleton width={52} height={52} />
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <Skeleton width="58%" height={15} />
+                    <Skeleton width="34%" height={12} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : remoteError ? (
+            <EmptyState
+              icon={<Cloud size={26} />}
+              title="Could not reach your API server"
+              description={remoteError}
+              action={
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <Button variant="primary" size="sm" onClick={() => setRetryCounter((n) => n + 1)}>
+                    Retry
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => navigate('settings-general')}>
+                    Edit Server URL
+                  </Button>
+                </div>
+              }
+            />
+          ) : remoteTracks.length === 0 ? (
+            <EmptyState
+              icon={<SearchIcon size={24} />}
+              title={`No server tracks for "${activeQuery}"`}
+              description="Try another search query or retry against your server."
+              action={
+                <Button variant="secondary" size="sm" onClick={() => setRetryCounter((n) => n + 1)}>
+                  Retry
+                </Button>
+              }
+            />
+          ) : (
+            <div className="sn-oled-track-list">
+              {remoteTracks.map((item) => {
+                const active = currentTrack?.id === `remote:${item.id}`;
+                const busy = resolvingTrackId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`sn-song-mix-row ${active ? 'sn-song-mix-row--active' : ''}`.trim()}
+                  >
+                    <button
+                      type="button"
+                      className="sn-song-mix-row__main"
+                      disabled={busy}
+                      onClick={() => void playRemoteTrack(item)}
+                    >
+                      <Artwork src={item.artworkUrl} alt={item.title} size={52} />
+                      <div className="sn-song-mix-row__meta">
+                        <span className="sn-song-mix-row__title">{item.title}</span>
+                        <span className="sn-song-mix-row__artist">
+                          {busy ? 'Resolving highest-bitrate stream…' : `${item.artist}${item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}`}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Direct Audio Stream / M3U Playlist Link Quick Action */}
       {isDirectUrl(activeQuery) && (
