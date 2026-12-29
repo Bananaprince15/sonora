@@ -2,73 +2,65 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   ChevronLeft,
-  Compass,
-  FolderOpen,
-  Heart,
+  FastForward,
   Home,
-  Info,
-  Library,
+  LayoutGrid,
   ListMusic,
-  Mic2,
-  Moon,
-  Plus,
+  Pause,
+  Play,
   RefreshCw,
   Search,
-  Settings,
-  Sliders,
-  Smartphone,
-  Sparkles,
-  Sun,
+  Trophy,
   User,
+  Users,
 } from 'lucide-react';
-import { SonoraLogo } from '@/components/brand/SonoraLogo';
 import { Artwork } from '@/components/media/MediaPrimitives';
-import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { MobileNowPlayingSheet } from '@/components/mobile/MobileNowPlayingSheet';
 import { PageRouter } from '@/pages/PageRouter';
 import { androidBridge } from '@/services/androidBridge';
-import { useLayoutStore } from '@/stores/layoutStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
-import { isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
-import { useThemeStore } from '@/stores/themeStore';
-import { useUiStore } from '@/stores/uiStore';
+import { usePlayerStore } from '@/stores/playerStore';
 import type { AppRoute } from '@/types/domain';
 import {
   DEFAULT_SONORA_PALETTE,
   extractArtworkPalette,
   type AmbientPalette,
 } from '@/utils/colorExtract';
+import { getTimeGreeting } from '@/utils/format';
 import { SONORA_SPRING, SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motion';
 
-const ROOT_MOBILE_ROUTES = new Set<AppRoute>(['home', 'search', 'library', 'discover']);
+const ROOT_DOCK_ROUTES = new Set<AppRoute>([
+  'home',
+  'discover',
+  'library',
+  'friends-activity',
+  'search',
+]);
 
-const ROUTE_TITLES: Partial<Record<AppRoute, string>> = {
-  library: 'Your Library',
-  discover: 'Top Charts',
-  'liked-songs': 'Liked Songs',
-  'recently-played': 'Recently Played',
+const SUBPAGE_TITLES: Partial<Record<AppRoute, string>> = {
+  'liked-songs': 'Liked songs',
+  'recently-played': 'History',
   albums: 'Albums',
   artists: 'Artists',
   playlists: 'Playlists',
   'playlist-detail': 'Playlist',
   'album-detail': 'Album',
   'artist-detail': 'Artist',
-  'track-detail': 'Song Info',
-  equalizer: 'Equalizer',
+  'track-detail': 'Song',
+  equalizer: 'Sound effects',
   queue: 'Queue',
   lyrics: 'Lyrics',
   downloads: 'Downloads',
-  'local-files': 'Local Music',
+  'local-files': 'On this phone',
   podcasts: 'Podcasts',
   audiobooks: 'Audiobooks',
-  profile: 'Profile',
-  'friends-activity': 'Friends',
+  profile: 'Account',
   'settings-general': 'Settings',
-  'settings-audio': 'Audio Settings',
+  'settings-audio': 'Playback & Sound',
   'settings-privacy': 'Privacy',
   'settings-account': 'Account',
-  about: 'About SONORA',
+  about: 'About',
   'update-center': 'Updates',
 };
 
@@ -77,23 +69,16 @@ export const MobileLayout: React.FC = () => {
   const {
     currentTrack,
     status,
-    positionMs,
-    durationMs,
     togglePlayPause,
     nextTrack,
     previousTrack,
-    toggleCurrentTrackLike,
   } = usePlayerStore();
-  const { currentUser, hydrateAll, refreshRecommendations } = useLibraryStore();
-  const { theme, toggleTheme } = useThemeStore();
-  const setCreatePlaylistModalOpen = useLayoutStore((s) => s.setCreatePlaylistModalOpen);
-  const pushToast = useUiStore((s) => s.pushToast);
+  const { hydrateAll, refreshRecommendations } = useLibraryStore();
   const motionSafe = useMotionSafe();
 
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
-  const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
-  const [accountDrawerOpen, setAccountDrawerOpen] = useState(false);
   const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
+  const [scrolledY, setScrolledY] = useState(0);
 
   // Pull-to-refresh touch tracking
   const scrollRef = useRef<HTMLElement | null>(null);
@@ -101,9 +86,14 @@ export const MobileLayout: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
+    androidBridge.setSystemBars('#000000', '#000000');
+  }, []);
+
+  useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
+    setScrolledY(0);
   }, [current.route, current.entityId]);
 
   useEffect(() => {
@@ -123,29 +113,20 @@ export const MobileLayout: React.FC = () => {
     };
   }, [currentTrack]);
 
-  // Smoothly open Full-Screen Now Playing when a YouTube full-length track begins playing
-  // so the embedded 16:9 video player sits cleanly inside Now Playing (never floating over Search).
-  const lastAutoOpenedYtRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (currentTrack && isYouTubeTrack(currentTrack) && status === 'playing') {
-      if (lastAutoOpenedYtRef.current !== currentTrack.id) {
-        lastAutoOpenedYtRef.current = currentTrack.id;
-        setNowPlayingOpen(true);
-      }
-    }
-  }, [currentTrack, status]);
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (nowPlayingOpen) setNowPlayingOpen(false);
-        else if (createDrawerOpen) setCreateDrawerOpen(false);
-        else if (accountDrawerOpen) setAccountDrawerOpen(false);
+      if (e.key === 'Escape' && nowPlayingOpen) {
+        setNowPlayingOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nowPlayingOpen, createDrawerOpen, accountDrawerOpen]);
+  }, [nowPlayingOpen]);
+
+  const handleScroll = (e: React.UIEvent<HTMLElement>) => {
+    const top = e.currentTarget.scrollTop;
+    setScrolledY(top);
+  };
 
   const handlePullTouchStart = (e: React.TouchEvent) => {
     const scroller = scrollRef.current;
@@ -161,7 +142,7 @@ export const MobileLayout: React.FC = () => {
     touchStartYRef.current = null;
     if (startY === null || refreshing) return;
     const endY = e.changedTouches[0]?.clientY ?? startY;
-    if (endY - startY > 88 && (scrollRef.current?.scrollTop ?? 0) <= 2) {
+    if (endY - startY > 92 && (scrollRef.current?.scrollTop ?? 0) <= 2) {
       setRefreshing(true);
       androidBridge.haptic();
       void Promise.all([hydrateAll(), refreshRecommendations()]).finally(() => {
@@ -171,426 +152,335 @@ export const MobileLayout: React.FC = () => {
   };
 
   const isPlaying = status === 'playing';
-  const progressPct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : isPlaying ? 100 : 0;
-  const isRootRoute = ROOT_MOBILE_ROUTES.has(current.route);
-  const initial = (currentUser.displayName || 'S').trim().charAt(0).toUpperCase();
+  const isRootRoute = ROOT_DOCK_ROUTES.has(current.route);
+  // Collapse bottom dock into compact [Home Orb] [Mini Pill] [Search Orb] when on subpages or scrolled deep
+  const compactDock = !isRootRoute || (Boolean(currentTrack) && scrolledY > 110);
+  const showStickyHeader = !isRootRoute || scrolledY > 56;
+
+  const stickyTitle =
+    current.route === 'home'
+      ? getTimeGreeting()
+      : current.route === 'library'
+        ? 'Library'
+        : current.route === 'search'
+          ? 'Search'
+          : current.route === 'discover'
+            ? current.entityId === 'ranks'
+              ? 'Ranks'
+              : 'Explore'
+            : current.route === 'friends-activity'
+              ? 'Friends'
+              : SUBPAGE_TITLES[current.route] ?? 'SONORA';
+
+  const isExploreActive = current.route === 'discover' && current.entityId !== 'ranks';
+  const isRanksActive = current.route === 'discover' && current.entityId === 'ranks';
 
   return (
     <LayoutGroup id="sonora-player-morph">
       <div className="sn-mobile-shell" data-mobile-shell="true">
-        {/* Mobile Flat Top Bar (>= 48px touch targets) */}
-        <header className="sn-mobile-header">
-          <div className="sn-mobile-header__left">
-            {!isRootRoute && canGoBack() ? (
+        {/* Subpage Top Bar (< Back Circle + Centered Title) OR Sticky Scrolled Title */}
+        {showStickyHeader && (
+          <header
+            className={`sn-oled-topbar ${!isRootRoute ? 'sn-oled-topbar--subpage' : 'sn-oled-topbar--sticky'}`.trim()}
+          >
+            {!isRootRoute ? (
               <button
                 type="button"
-                className="sn-nav-circle-btn"
+                className="sn-lg-back-orb"
                 aria-label="Go back"
-                onClick={goBack}
+                onClick={() => {
+                  androidBridge.haptic();
+                  if (canGoBack()) goBack();
+                  else navigate('home');
+                }}
               >
-                <ChevronLeft size={24} />
+                <ChevronLeft size={22} />
               </button>
             ) : (
+              <span style={{ width: 42 }} aria-hidden="true" />
+            )}
+
+            <span className="sn-oled-topbar__title">{stickyTitle}</span>
+
+            {!isRootRoute && current.route !== 'settings-general' ? (
               <button
                 type="button"
-                className="sn-avatar-btn"
-                aria-label="Account and settings menu"
-                onClick={() => setAccountDrawerOpen(true)}
+                className="sn-oled-avatar-btn"
+                aria-label="Open Settings"
+                onClick={() => navigate('settings-general')}
               >
-                {initial}
+                <User size={18} />
               </button>
-            )}
-
-            {current.route === 'home' ? (
-              <SonoraLogo size={26} />
-            ) : current.route === 'search' ? (
-              <span className="sn-mobile-header__title">Search</span>
             ) : (
-              <span className="sn-mobile-header__title">
-                {ROUTE_TITLES[current.route] ?? 'SONORA'}
-              </span>
+              <span style={{ width: 42 }} aria-hidden="true" />
             )}
-          </div>
+          </header>
+        )}
 
-          <div className="sn-mobile-header__actions">
-            <button
-              type="button"
-              className="sn-transport-icon"
-              aria-label="Import audio files"
-              title="Import MP3, FLAC, or M4A files"
-              onClick={() => {
-                androidBridge.haptic();
-                if (androidBridge.isAndroid()) {
-                  androidBridge.pickSafAudioFiles();
-                } else {
-                  navigate('local-files');
-                }
-              }}
-            >
-              <Plus size={22} />
-            </button>
-            <button
-              type="button"
-              className="sn-transport-icon"
-              aria-label="Open Equalizer"
-              onClick={() => navigate('equalizer')}
-            >
-              <Sliders size={21} />
-            </button>
-            <button
-              type="button"
-              className="sn-transport-icon"
-              aria-label="Open Settings"
-              onClick={() => navigate('settings-general')}
-            >
-              <Settings size={21} />
-            </button>
-          </div>
-        </header>
-
-        {/* Main Scrollable Page Content with Pull-to-Refresh */}
+        {/* Main Pure-Black OLED Scrollable Viewport */}
         <main
           ref={scrollRef}
-          className="sn-mobile-scroll"
+          className={`sn-mobile-scroll ${!isRootRoute ? 'sn-mobile-scroll--subpage' : ''}`.trim()}
+          onScroll={handleScroll}
           onTouchStart={handlePullTouchStart}
           onTouchEnd={handlePullTouchEnd}
         >
           {refreshing && (
             <div className="sn-ptr-pill" role="status">
               <RefreshCw size={15} className="sn-spin" />
-              <span>Refreshing library…</span>
+              <span>Refreshing…</span>
             </div>
           )}
           <PageRouter />
         </main>
 
-        {/* Floating Artwork-Tinted Mini-Player + Clean 5-Tab Bottom Bar */}
-        <div className="sn-mobile-chrome-dock">
-          <AnimatePresence>
-            {currentTrack && !nowPlayingOpen && (
-              <motion.div
-                key="mobile-mini-player"
-                role="region"
-                aria-label="Mini player"
-                className="sn-mobile-mini"
-                style={{ backgroundColor: palette.surfaceTint }}
-                initial={motionSafe ? { opacity: 0, y: 16 } : undefined}
-                animate={motionSafe ? { opacity: 1, y: 0 } : undefined}
-                exit={motionSafe ? { opacity: 0, y: 12 } : undefined}
-                transition={SONORA_SPRING}
-                drag={motionSafe ? 'x' : false}
-                dragConstraints={{ left: 0, right: 0 }}
-                dragElastic={0.25}
-                onDragEnd={(_, info) => {
-                  if (info.offset.x < -64) {
-                    androidBridge.haptic();
-                    nextTrack();
-                  } else if (info.offset.x > 64) {
-                    androidBridge.haptic();
-                    previousTrack();
-                  }
-                }}
+        {/* Morphing iOS 26 Liquid Glass Bottom Chrome */}
+        <div className="sn-lg-dock-host">
+          {compactDock ? (
+            /* COMPACT DOCK: [Home Orb] + [Compact Mini-Player Pill] + [Search Orb] (Screenshots 2, 5, 6, 8, 10) */
+            <nav className="sn-lg-compact-bar" aria-label="Mobile navigation">
+              <button
+                type="button"
+                className="sn-lg-orb sn-lg-orb--accent"
+                aria-label="Home"
                 onClick={() => {
                   androidBridge.haptic();
-                  setNowPlayingOpen(true);
+                  navigate('home');
                 }}
               >
-                <motion.div
-                  layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
-                  transition={SONORA_SPRING_SHEET}
-                  style={{ width: 46, height: 46, borderRadius: 6, overflow: 'hidden', flexShrink: 0 }}
-                >
-                  <Artwork src={currentTrack.artworkPath} alt={currentTrack.albumTitle} size={46} sharp />
-                </motion.div>
+                <Home size={22} fill="currentColor" strokeWidth={1.6} />
+              </button>
 
-                <div className="sn-mobile-mini__meta">
-                  <span className="sn-mobile-mini__title">{currentTrack.title}</span>
-                  <span className="sn-mobile-mini__artist">{currentTrack.artistName}</span>
-                </div>
-
-                <AnimatedLikeButton
-                  liked={currentTrack.liked}
-                  size={20}
-                  ariaLabel={currentTrack.liked ? 'Unlike current track' : 'Like current track'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleCurrentTrackLike();
-                  }}
-                  style={{
-                    minWidth: 48,
-                    minHeight: 48,
-                    color: currentTrack.liked ? 'var(--accent-coral)' : 'var(--text-primary)',
-                  }}
-                />
-
-                <motion.button
-                  type="button"
-                  whileTap={motionSafe ? { scale: 0.9 } : undefined}
-                  className="sn-transport-icon"
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    androidBridge.haptic();
-                    togglePlayPause();
-                  }}
-                  style={{ minWidth: 48, minHeight: 48, color: 'var(--text-primary)' }}
-                >
-                  <AnimatedPlayIcon isPlaying={isPlaying} size={22} />
-                </motion.button>
-
-                <div className="sn-mobile-mini__progress" aria-hidden="true">
-                  <div className="sn-mobile-mini__progress-fill" style={{ width: `${progressPct}%` }} />
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Apple Music-Inspired 3-Tab Frosted Glass Bottom Navigation */}
-          <nav className="sn-mobile-nav" aria-label="Mobile navigation">
-            {(
-              [
-                { id: 'home', label: 'Home', icon: <Home size={22} />, route: 'home' as AppRoute },
-                { id: 'search', label: 'Search', icon: <Search size={22} />, route: 'search' as AppRoute },
-                { id: 'library', label: 'Library', icon: <Library size={22} />, route: 'library' as AppRoute },
-              ] as const
-            ).map((tab) => {
-              const active = current.route === tab.route && !createDrawerOpen;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={`sn-mobile-nav__btn ${active ? 'sn-mobile-nav__btn--active' : ''}`.trim()}
-                  aria-current={active ? 'page' : undefined}
+              {currentTrack && !nowPlayingOpen ? (
+                <div
+                  role="region"
+                  aria-label="Mini player"
+                  className="sn-lg-mini-compact"
+                  style={{ backgroundColor: palette.surfaceTint || undefined }}
                   onClick={() => {
                     androidBridge.haptic();
-                    navigate(tab.route);
+                    setNowPlayingOpen(true);
                   }}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId={motionSafe ? 'sonora-mobile-nav-indicator' : undefined}
-                      transition={SONORA_SPRING}
-                      className="sn-mobile-nav__indicator"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="sn-mobile-nav__content">
-                    {tab.icon}
-                    <span>{tab.label}</span>
-                  </span>
+                  <motion.div
+                    layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
+                    transition={SONORA_SPRING_SHEET}
+                    className="sn-lg-mini-compact__art"
+                  >
+                    <Artwork src={currentTrack.artworkPath} alt={currentTrack.albumTitle} size={38} circle />
+                  </motion.div>
+                  <span className="sn-lg-mini-compact__title">{currentTrack.title}</span>
+                  <button
+                    type="button"
+                    className="sn-lg-mini-btn"
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      androidBridge.haptic();
+                      togglePlayPause();
+                    }}
+                  >
+                    {isPlaying ? (
+                      <Pause size={20} fill="#FFFFFF" strokeWidth={0} />
+                    ) : (
+                      <Play size={20} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="sn-lg-mini-compact sn-lg-mini-compact--idle"
+                  aria-label="Library"
+                  onClick={() => {
+                    androidBridge.haptic();
+                    navigate('library');
+                  }}
+                >
+                  <ListMusic size={18} style={{ color: 'var(--accent-primary)' }} />
+                  <span className="sn-lg-mini-compact__title">SONORA Library</span>
                 </button>
-              );
-            })}
-          </nav>
+              )}
+
+              <button
+                type="button"
+                className={`sn-lg-orb ${!isRootRoute || current.route === 'search' ? 'sn-lg-orb--accent-stroke' : ''}`.trim()}
+                aria-label="Search"
+                onClick={() => {
+                  androidBridge.haptic();
+                  navigate('search');
+                }}
+              >
+                <Search size={22} />
+              </button>
+            </nav>
+          ) : (
+            /* EXPANDED DOCK: Floating Full Liquid Glass Mini-Player + [5-Tab Capsule] + [Detached Search Orb] (Screenshots 1, 3, 4, 7, 9) */
+            <>
+              <AnimatePresence>
+                {currentTrack && !nowPlayingOpen && (
+                  <motion.div
+                    key="lg-mini-expanded"
+                    role="region"
+                    aria-label="Mini player"
+                    className="sn-lg-mini"
+                    style={{ backgroundColor: palette.surfaceTint || undefined }}
+                    initial={motionSafe ? { opacity: 0, y: 14 } : undefined}
+                    animate={motionSafe ? { opacity: 1, y: 0 } : undefined}
+                    exit={motionSafe ? { opacity: 0, y: 10 } : undefined}
+                    transition={SONORA_SPRING}
+                    drag={motionSafe ? 'x' : false}
+                    dragConstraints={{ left: 0, right: 0 }}
+                    dragElastic={0.22}
+                    onDragEnd={(_, info) => {
+                      if (info.offset.x < -64) {
+                        androidBridge.haptic();
+                        nextTrack();
+                      } else if (info.offset.x > 64) {
+                        androidBridge.haptic();
+                        previousTrack();
+                      }
+                    }}
+                    onClick={() => {
+                      androidBridge.haptic();
+                      setNowPlayingOpen(true);
+                    }}
+                  >
+                    <motion.div
+                      layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
+                      transition={SONORA_SPRING_SHEET}
+                      className="sn-lg-mini__art"
+                    >
+                      <Artwork src={currentTrack.artworkPath} alt={currentTrack.albumTitle} size={44} />
+                    </motion.div>
+
+                    <div className="sn-lg-mini__meta">
+                      <span className="sn-lg-mini__title">{currentTrack.title}</span>
+                      <span className="sn-lg-mini__artist">{currentTrack.artistName}</span>
+                    </div>
+
+                    <div className="sn-lg-mini__controls">
+                      <button
+                        type="button"
+                        className="sn-lg-mini-btn"
+                        aria-label={isPlaying ? 'Pause' : 'Play'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          androidBridge.haptic();
+                          togglePlayPause();
+                        }}
+                      >
+                        {isPlaying ? (
+                          <Pause size={21} fill="#FFFFFF" strokeWidth={0} />
+                        ) : (
+                          <Play size={21} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-lg-mini-btn"
+                        aria-label="Next track"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          androidBridge.haptic();
+                          nextTrack();
+                        }}
+                      >
+                        <FastForward size={21} fill="#FFFFFF" strokeWidth={0} />
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <nav className="sn-lg-nav-row" aria-label="Mobile navigation">
+                <div className="sn-lg-capsule">
+                  {(
+                    [
+                      {
+                        id: 'home',
+                        label: 'Home',
+                        active: current.route === 'home',
+                        icon: <Home size={20} fill={current.route === 'home' ? 'currentColor' : 'none'} />,
+                        onSelect: () => navigate('home'),
+                      },
+                      {
+                        id: 'explore',
+                        label: 'Explore',
+                        active: isExploreActive,
+                        icon: <LayoutGrid size={20} fill={isExploreActive ? 'currentColor' : 'none'} />,
+                        onSelect: () => navigate('discover', { entityId: 'explore' }),
+                      },
+                      {
+                        id: 'library',
+                        label: 'Library',
+                        active: current.route === 'library',
+                        icon: <ListMusic size={20} />,
+                        onSelect: () => navigate('library'),
+                      },
+                      {
+                        id: 'friends',
+                        label: 'Friends',
+                        active: current.route === 'friends-activity',
+                        icon: <Users size={20} />,
+                        onSelect: () => navigate('friends-activity'),
+                      },
+                      {
+                        id: 'ranks',
+                        label: 'Ranks',
+                        active: isRanksActive,
+                        icon: <Trophy size={20} fill={isRanksActive ? 'currentColor' : 'none'} />,
+                        onSelect: () => navigate('discover', { entityId: 'ranks' }),
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={`sn-lg-tab ${tab.active ? 'sn-lg-tab--active' : ''}`.trim()}
+                      aria-current={tab.active ? 'page' : undefined}
+                      onClick={() => {
+                        androidBridge.haptic();
+                        tab.onSelect();
+                      }}
+                    >
+                      {tab.active && (
+                        <motion.span
+                          layoutId={motionSafe ? 'sonora-lg-active-bubble' : undefined}
+                          transition={SONORA_SPRING}
+                          className="sn-lg-tab__bubble"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="sn-lg-tab__icon">{tab.icon}</span>
+                      <span className="sn-lg-tab__label">{tab.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className={`sn-lg-search-orb ${current.route === 'search' ? 'sn-lg-search-orb--active' : ''}`.trim()}
+                  aria-label="Search"
+                  aria-current={current.route === 'search' ? 'page' : undefined}
+                  onClick={() => {
+                    androidBridge.haptic();
+                    navigate('search');
+                  }}
+                >
+                  <Search size={23} />
+                </button>
+              </nav>
+            </>
+          )}
         </div>
 
-        {/* Immersive Shared-Element Full-Screen Now Playing Sheet */}
+        {/* Full-Screen Immersive Now Playing Sheet */}
         <MobileNowPlayingSheet
           open={nowPlayingOpen}
           palette={palette}
           onClose={() => setNowPlayingOpen(false)}
         />
-
-        {/* Create Action Bottom Sheet */}
-        <AnimatePresence>
-          {createDrawerOpen && (
-            <motion.div
-              className="sn-drawer-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setCreateDrawerOpen(false)}
-            >
-              <motion.div
-                role="dialog"
-                aria-label="Create and import"
-                className="sn-drawer"
-                initial={motionSafe ? { y: '100%' } : undefined}
-                animate={motionSafe ? { y: 0 } : undefined}
-                exit={motionSafe ? { y: '100%' } : undefined}
-                transition={SONORA_SPRING_SHEET}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="sn-drawer__grabber" />
-                <button
-                  type="button"
-                  className="sn-drawer__item"
-                  onClick={() => {
-                    setCreateDrawerOpen(false);
-                    setCreatePlaylistModalOpen(true);
-                  }}
-                >
-                  <ListMusic size={24} style={{ color: 'var(--accent-hover)' }} />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>Playlist</div>
-                    <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                      Build a custom playlist or rule-based Smart Playlist
-                    </div>
-                  </div>
-                </button>
-
-                {androidBridge.isAndroid() ? (
-                  <>
-                    <button
-                      type="button"
-                      className="sn-drawer__item"
-                      onClick={() => {
-                        setCreateDrawerOpen(false);
-                        androidBridge.scanDeviceMusic();
-                        pushToast({ tone: 'info', title: 'Scanning music on your Android phone…' });
-                      }}
-                    >
-                      <Smartphone size={24} style={{ color: 'var(--accent-coral)' }} />
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 16 }}>Scan Phone Music</div>
-                        <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                          Index all MP3, FLAC, WAV, M4A &amp; OGG songs on your device
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="sn-drawer__item"
-                      onClick={() => {
-                        setCreateDrawerOpen(false);
-                        androidBridge.pickSafMusicFolder();
-                      }}
-                    >
-                      <FolderOpen size={24} style={{ color: 'var(--text-secondary)' }} />
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 16 }}>Pick Music Folder</div>
-                        <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                          Choose a specific folder via Android Storage Access Framework
-                        </div>
-                      </div>
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="sn-drawer__item"
-                    onClick={() => {
-                      setCreateDrawerOpen(false);
-                      navigate('local-files');
-                    }}
-                  >
-                    <FolderOpen size={24} style={{ color: 'var(--accent-coral)' }} />
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 16 }}>Import Local Music</div>
-                      <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                        Add local folders and audio files to your library
-                      </div>
-                    </div>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className="sn-drawer__item"
-                  onClick={() => {
-                    setCreateDrawerOpen(false);
-                    navigate('podcasts');
-                  }}
-                >
-                  <Mic2 size={24} style={{ color: 'var(--text-secondary)' }} />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>Subscribe to Podcast RSS</div>
-                    <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                      Stream episodes or download for offline playback
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  className="sn-drawer__item"
-                  onClick={() => {
-                    setCreateDrawerOpen(false);
-                    navigate('discover');
-                  }}
-                >
-                  <Sparkles size={24} style={{ color: 'var(--accent-hover)' }} />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>Stream Full Global Music</div>
-                    <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                      Discover Audius full tracks, Jamendo, and live radio worldwide
-                    </div>
-                  </div>
-                </button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Mobile Profile / Quick Navigation Drawer */}
-        <AnimatePresence>
-          {accountDrawerOpen && (
-            <motion.div
-              className="sn-drawer-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setAccountDrawerOpen(false)}
-            >
-              <motion.div
-                role="dialog"
-                aria-label="Account and app menu"
-                className="sn-drawer"
-                initial={motionSafe ? { y: '100%' } : undefined}
-                animate={motionSafe ? { y: 0 } : undefined}
-                exit={motionSafe ? { y: '100%' } : undefined}
-                transition={SONORA_SPRING_SHEET}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="sn-drawer__grabber" />
-                <div style={{ padding: '4px 12px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontWeight: 800, fontSize: 17 }}>{currentUser.displayName}</div>
-                  <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                    {currentUser.isGuest ? 'Offline Guest Profile' : `@${currentUser.username}`}
-                  </div>
-                </div>
-
-                {[
-                  { label: 'Liked Songs', icon: <Heart size={21} />, route: 'liked-songs' as AppRoute },
-                  { label: 'Local Music & Storage', icon: <FolderOpen size={21} />, route: 'local-files' as AppRoute },
-                  { label: 'Downloads & Offline', icon: <Compass size={21} />, route: 'downloads' as AppRoute },
-                  { label: 'Equalizer & Audio DSP', icon: <Sliders size={21} />, route: 'equalizer' as AppRoute },
-                  { label: 'Profile & Account', icon: <User size={21} />, route: 'profile' as AppRoute },
-                  { label: 'Settings', icon: <Settings size={21} />, route: 'settings-general' as AppRoute },
-                  { label: 'About SONORA', icon: <Info size={21} />, route: 'about' as AppRoute },
-                ].map((item) => (
-                  <button
-                    key={item.route}
-                    type="button"
-                    className="sn-drawer__item"
-                    onClick={() => {
-                      setAccountDrawerOpen(false);
-                      navigate(item.route);
-                    }}
-                  >
-                    {item.icon}
-                    <span style={{ fontWeight: 600, fontSize: 15.5 }}>{item.label}</span>
-                  </button>
-                ))}
-
-                <button
-                  type="button"
-                  className="sn-drawer__item"
-                  onClick={() => {
-                    toggleTheme();
-                    setAccountDrawerOpen(false);
-                  }}
-                >
-                  {theme === 'dark' ? <Sun size={21} /> : <Moon size={21} />}
-                  <span style={{ fontWeight: 600, fontSize: 15.5 }}>
-                    {theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                  </span>
-                </button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
     </LayoutGroup>
   );

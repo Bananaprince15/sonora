@@ -1549,6 +1549,7 @@ pub async fn search_jamendo_tracks(
     Ok(parse_jamendo_tracks_json(&json))
 }
 
+#[allow(dead_code)]
 fn parse_itunes_tracks_json(json: &serde_json::Value) -> Vec<OnlineTrackRecord> {
     let items = json
         .get("results")
@@ -1666,9 +1667,93 @@ pub async fn fetch_global_trending_tracks(
     Ok(parse_audius_tracks_json(&json))
 }
 
-/// Searches full-length Audius tracks, official YouTube IFrame full-song videos, and mainstream catalog metadata.
-/// Top mainstream catalog hits are automatically upgraded from 30s previews to full-length YouTube IFrame playback
-/// whenever an embed-permitted official video exists, preserving `preview_url` as a clearly labeled fallback.
+fn parse_hearthis_tracks_json(json: &serde_json::Value) -> Vec<OnlineTrackRecord> {
+    let Some(items) = json.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(stream_url) = item
+            .get("stream_url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+        else {
+            continue;
+        };
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())))
+            .unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let dur_sec = item
+            .get("duration")
+            .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
+            .unwrap_or(0);
+        if dur_sec > 0 && dur_sec < 15 {
+            continue;
+        }
+        let duration_ms = dur_sec.max(0) * 1000;
+        let title = item
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled Track")
+            .trim()
+            .to_string();
+        let artist_name = item
+            .get("user")
+            .and_then(|u| u.get("username"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("Independent Artist")
+            .trim()
+            .to_string();
+        let genre = item
+            .get("genre")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let album_title = genre
+            .as_deref()
+            .map(|g| format!("Hi-Fi · {g}"))
+            .unwrap_or_else(|| "Hi-Fi Full Stream".into());
+        let artwork_url = item
+            .get("artwork_url")
+            .or_else(|| item.get("thumb"))
+            .and_then(|v| v.as_str())
+            .filter(|u| u.starts_with("http"))
+            .map(str::to_string);
+        let downloadable = item
+            .get("downloadable")
+            .and_then(|v| v.as_str().map(|s| s == "1").or_else(|| v.as_bool()))
+            .unwrap_or(false);
+
+        out.push(OnlineTrackRecord {
+            id: format!("hearthis:{id}"),
+            provider_id: "hearthis".into(),
+            provider_name: "Hearthis Hi-Fi".into(),
+            title,
+            artist_name,
+            album_title,
+            duration_ms,
+            full_duration_ms: duration_ms,
+            artwork_url,
+            stream_url: stream_url.to_string(),
+            preview_url: None,
+            youtube_video_id: None,
+            youtube_candidates: Vec::new(),
+            genre,
+            is_preview: false,
+            downloadable,
+        });
+    }
+    out
+}
+
+/// Searches 100% full-length audio streams across Audius Open Network and Hearthis.at Official API v2.
+/// Zero 30-second previews and zero YouTube video embeds.
 pub async fn search_global_music(query: &str, limit: usize) -> SonoraResult<Vec<OnlineTrackRecord>> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
@@ -1684,7 +1769,7 @@ pub async fn search_global_music(query: &str, limit: usize) -> SonoraResult<Vec<
     let audius_fut = async {
         let resp = client
             .get("https://api.audius.co/v1/tracks/search")
-            .header("User-Agent", "SONORA/0.2.0")
+            .header("User-Agent", "SONORA/0.3.1")
             .query(&[
                 ("query", trimmed),
                 ("app_name", "SONORA"),
@@ -1700,15 +1785,14 @@ pub async fn search_global_music(query: &str, limit: usize) -> SonoraResult<Vec<
         Some(parse_audius_tracks_json(&json))
     };
 
-    let itunes_fut = async {
+    let hearthis_fut = async {
         let resp = client
-            .get("https://itunes.apple.com/search")
-            .header("User-Agent", "SONORA/0.2.0")
+            .get("https://api-v2.hearthis.at/search")
+            .header("User-Agent", "SONORA/0.3.1")
             .query(&[
-                ("term", trimmed),
-                ("media", "music"),
-                ("entity", "song"),
-                ("limit", &per_source.to_string()),
+                ("t", trimmed),
+                ("page", "1"),
+                ("count", &per_source.to_string()),
             ])
             .send()
             .await
@@ -1717,25 +1801,22 @@ pub async fn search_global_music(query: &str, limit: usize) -> SonoraResult<Vec<
             return None;
         }
         let json: serde_json::Value = resp.json().await.ok()?;
-        Some(parse_itunes_tracks_json(&json))
+        Some(parse_hearthis_tracks_json(&json))
     };
 
-    let (audius_res, itunes_res) = tokio::join!(audius_fut, itunes_fut);
-    if audius_res.is_none() && itunes_res.is_none() {
+    let (audius_res, hearthis_res) = tokio::join!(audius_fut, hearthis_fut);
+    if audius_res.is_none() && hearthis_res.is_none() {
         return Err(SonoraError::ProviderUnavailable(
             "Global music providers are unreachable. Check your internet connection.".into(),
         ));
     }
 
     let mut combined = Vec::new();
-
-    // Put original mainstream catalog songs first, followed by Audius free full tracks.
-    // Do not auto-convert search results to YouTube video playback.
-    if let Some(catalog_tracks) = itunes_res {
-        combined.extend(catalog_tracks);
-    }
     if let Some(full_audius) = audius_res {
         combined.extend(full_audius);
+    }
+    if let Some(full_hearthis) = hearthis_res {
+        combined.extend(full_hearthis);
     }
 
     Ok(combined)

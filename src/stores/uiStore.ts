@@ -10,17 +10,111 @@ export interface ToastItem {
   durationMs: number;
 }
 
-interface UiState {
+export const SONORA_ACCENT_SWATCHES: { hex: string; label: string }[] = [
+  { hex: '#ff7a3d', label: 'Sunset Coral' },
+  { hex: '#fa2d48', label: 'Crimson Rose' },
+  { hex: '#a78bfa', label: 'Soft Lavender' },
+  { hex: '#4da3ff', label: 'Sky Blue' },
+  { hex: '#2dd4bf', label: 'Mint Teal' },
+  { hex: '#7ed957', label: 'Spring Lime' },
+  { hex: '#fbbf24', label: 'Warm Gold' },
+];
+
+const UI_PREFS_KEY = 'sonora.ui_prefs.v4';
+
+interface PersistedUiPrefs {
+  liteMode: boolean;
+  christmasSnow: boolean;
+  accentHex: string;
+  feelTheBeat: boolean;
+  coverMovesWithBass: boolean;
+  coloursFromCover: boolean;
+  hiResOutput: boolean;
+  wifiQuality: 'Low' | 'High' | 'Lossless';
+  mobileDataQuality: 'Low' | 'Normal' | 'High';
+  downloadQuality: 'High' | 'Lossless';
+  romaniseLyrics: boolean;
+  autoplaySimilar: boolean;
+  skipSilence: boolean;
+  autoUpdate: boolean;
+}
+
+const DEFAULT_PREFS: PersistedUiPrefs = {
+  liteMode: false,
+  christmasSnow: true,
+  accentHex: '#fa2d48',
+  feelTheBeat: false,
+  coverMovesWithBass: true,
+  coloursFromCover: true,
+  hiResOutput: true,
+  wifiQuality: 'High',
+  mobileDataQuality: 'Low',
+  downloadQuality: 'High',
+  romaniseLyrics: false,
+  autoplaySimilar: true,
+  skipSilence: false,
+  autoUpdate: true,
+};
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return `rgba(250, 45, 72, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16) || 250;
+  const g = parseInt(clean.slice(2, 4), 16) || 45;
+  const b = parseInt(clean.slice(4, 6), 16) || 72;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function applyUiPrefsToDom(prefs: Pick<PersistedUiPrefs, 'accentHex' | 'liteMode'>): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.style.setProperty('--accent-primary', prefs.accentHex);
+  root.style.setProperty('--accent-hover', prefs.accentHex);
+  root.style.setProperty('--accent-coral', prefs.accentHex);
+  root.style.setProperty('--accent-soft', hexToRgba(prefs.accentHex, 0.18));
+  root.style.setProperty('--accent-soft-hover', hexToRgba(prefs.accentHex, 0.26));
+  if (prefs.liteMode) {
+    root.setAttribute('data-lite-mode', 'true');
+  } else {
+    root.removeAttribute('data-lite-mode');
+  }
+}
+
+function loadSavedPrefs(): PersistedUiPrefs {
+  if (typeof window === 'undefined') return DEFAULT_PREFS;
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<PersistedUiPrefs>;
+    return { ...DEFAULT_PREFS, ...parsed };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+function savePrefs(prefs: PersistedUiPrefs): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(UI_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+interface UiState extends PersistedUiPrefs {
   toasts: ToastItem[];
   animationsEnabled: boolean;
   pushToast: (toast: Omit<ToastItem, 'id' | 'durationMs'> & { durationMs?: number }) => string;
   dismissToast: (id: string) => void;
   setAnimationsEnabled: (enabled: boolean) => void;
+  updateUiPrefs: (patch: Partial<PersistedUiPrefs>) => void;
+  hydrateAppearance: () => void;
 }
 
 let toastCounter = 0;
 
 export const useUiStore = create<UiState>((set, get) => ({
+  ...DEFAULT_PREFS,
   toasts: [],
   animationsEnabled: true,
   pushToast: ({ title, description, tone, durationMs = 3800 }) => {
@@ -41,4 +135,37 @@ export const useUiStore = create<UiState>((set, get) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
     })),
   setAnimationsEnabled: (enabled) => set({ animationsEnabled: enabled }),
+  updateUiPrefs: (patch) =>
+    set((state) => {
+      const next: PersistedUiPrefs = {
+        liteMode: patch.liteMode ?? state.liteMode,
+        christmasSnow: patch.christmasSnow ?? state.christmasSnow,
+        accentHex: patch.accentHex ?? state.accentHex,
+        feelTheBeat: patch.feelTheBeat ?? state.feelTheBeat,
+        coverMovesWithBass: patch.coverMovesWithBass ?? state.coverMovesWithBass,
+        coloursFromCover: patch.coloursFromCover ?? state.coloursFromCover,
+        hiResOutput: patch.hiResOutput ?? state.hiResOutput,
+        wifiQuality: patch.wifiQuality ?? state.wifiQuality,
+        mobileDataQuality: patch.mobileDataQuality ?? state.mobileDataQuality,
+        downloadQuality: patch.downloadQuality ?? state.downloadQuality,
+        romaniseLyrics: patch.romaniseLyrics ?? state.romaniseLyrics,
+        autoplaySimilar: patch.autoplaySimilar ?? state.autoplaySimilar,
+        skipSilence: patch.skipSilence ?? state.skipSilence,
+        autoUpdate: patch.autoUpdate ?? state.autoUpdate,
+      };
+      savePrefs(next);
+      applyUiPrefsToDom(next);
+      return {
+        ...patch,
+        animationsEnabled: next.liteMode ? false : state.animationsEnabled,
+      };
+    }),
+  hydrateAppearance: () => {
+    const loaded = loadSavedPrefs();
+    applyUiPrefsToDom(loaded);
+    set({
+      ...loaded,
+      animationsEnabled: loaded.liteMode ? false : get().animationsEnabled,
+    });
+  },
 }));

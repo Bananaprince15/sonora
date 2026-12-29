@@ -120,7 +120,9 @@ export interface PlayerState {
   currentTrack: Track | null;
   status: PlaybackStatus;
   positionMs: number;
+  bufferedPositionMs: number;
   durationMs: number;
+  audioQualityLabel: string | null;
   volume: number;
   muted: boolean;
   shuffle: boolean;
@@ -190,7 +192,9 @@ export interface PlayerState {
         PlayerState,
         | 'status'
         | 'positionMs'
+        | 'bufferedPositionMs'
         | 'durationMs'
+        | 'audioQualityLabel'
         | 'volume'
         | 'muted'
         | 'playbackSpeed'
@@ -320,7 +324,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentTrack: null,
   status: 'stopped',
   positionMs: 0,
+  bufferedPositionMs: 0,
   durationMs: 0,
+  audioQualityLabel: null,
   volume: 0.85,
   muted: false,
   shuffle: false,

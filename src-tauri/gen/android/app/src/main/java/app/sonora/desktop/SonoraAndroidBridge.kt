@@ -173,12 +173,7 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getSnapshotJson(): String {
-        return SonoraPlaybackCoordinator.service?.buildSnapshotJsonString()
-            ?: JSONObject().apply {
-                put("status", "stopped")
-                put("positionMs", 0)
-                put("durationMs", 0)
-            }.toString()
+        return SonoraPlaybackCoordinator.latestSnapshotJson
     }
 
     // =========================================================================

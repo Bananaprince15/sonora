@@ -1,67 +1,71 @@
 /* ============================================================================
-   SONORA Design System Tokens — Warm Obsidian & Hi-Fi Vermilion (#FA2D48)
-   Zero gradients, zero neon glows, zero glassmorphism clutter.
+   SONORA Design System Tokens — Pitch OLED Black (#000000) & Liquid Glass
+   Zero CSS gradients in stylesheet tokens; pure OLED contrast & crisp surfaces.
    ============================================================================ */
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Warm Obsidian Matte Surfaces */
-  --bg-frame: #090a0d;
-  --bg-canvas: #0d0e11;
-  --bg-sidebar: #090a0d;
-  --bg-surface: #16181e;
-  --bg-surface-elevated: #1e2129;
-  --bg-surface-secondary: #242833;
-  --bg-surface-hover: #2c313f;
-  --bg-surface-active: #343a4b;
-  --bg-player: #090a0d;
-  --bg-popover: #1e2129;
-  --bg-overlay: rgba(5, 6, 8, 0.76);
-  --bg-tile: #191c24;
-  --bg-tile-hover: #242833;
+  /* Pure Pitch OLED Black Canvas & iOS Grouped Dark Card Surfaces (#1C1C1E) */
+  --bg-frame: #000000;
+  --bg-canvas: #000000;
+  --bg-sidebar: #000000;
+  --bg-surface: #1c1c1e;
+  --bg-surface-elevated: #252528;
+  --bg-surface-secondary: #2c2c2e;
+  --bg-surface-hover: #343438;
+  --bg-surface-active: #3c3c42;
+  --bg-player: #09090b;
+  --bg-popover: #1c1c1e;
+  --bg-overlay: rgba(0, 0, 0, 0.78);
+  --bg-tile: #1c1c1e;
+  --bg-tile-hover: #252528;
+  --bg-obsidian-legacy: #0d0e11;
 
-  /* Crisp Hairline Borders */
+  /* Subtle Hairline Dividers & Liquid Glass Specular Borders */
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.13);
+  --border-default: rgba(255, 255, 255, 0.14);
   --border-strong: rgba(255, 255, 255, 0.24);
+  --glass-bg: rgba(34, 34, 38, 0.56);
+  --glass-border: rgba(255, 255, 255, 0.18);
+  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.22);
 
-  /* High-Contrast Warm Alabaster Typography */
-  --text-primary: #f5f4f0;
-  --text-secondary: #9a9da8;
-  --text-tertiary: #666a76;
-  --text-inverse: #ffffff;
+  /* Crisp Pure White & Cool Secondary Typography */
+  --text-primary: #ffffff;
+  --text-secondary: #8e8e93;
+  --text-tertiary: #636366;
+  --text-inverse: #000000;
 
-  /* Intentional Signature Hi-Fi Vermilion Accent (Zero Gradients) */
+  /* Dynamic Signature Accent (Default Crimson Rose #FA2D48, User-Customizable) */
   --accent-primary: #fa2d48;
-  --accent-hover: #ff445d;
+  --accent-hover: #ff455e;
   --accent-active: #e01f3a;
   --accent-coral: #fa2d48;
-  --accent-soft: rgba(250, 45, 72, 0.14);
-  --accent-soft-hover: rgba(250, 45, 72, 0.22);
+  --accent-soft: rgba(250, 45, 72, 0.18);
+  --accent-soft-hover: rgba(250, 45, 72, 0.26);
 
-  /* Semantic Status (Flat, Crisp) */
-  --status-success: #2dd4a0;
-  --status-success-soft: rgba(45, 212, 160, 0.14);
-  --status-warning: #f59e0b;
-  --status-warning-soft: rgba(245, 158, 11, 0.14);
-  --status-danger: #f43f5e;
-  --status-danger-soft: rgba(244, 63, 94, 0.14);
-  --status-info: #9a9da8;
+  /* Semantic Status */
+  --status-success: #30d158;
+  --status-success-soft: rgba(48, 209, 88, 0.16);
+  --status-warning: #ff9f0a;
+  --status-warning-soft: rgba(255, 159, 10, 0.16);
+  --status-danger: #ff453a;
+  --status-danger-soft: rgba(255, 69, 58, 0.16);
+  --status-info: #8e8e93;
   --status-info-soft: rgba(255, 255, 255, 0.08);
 
-  /* Minimal Functional Elevation */
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34);
-  --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.46);
-  --shadow-lg: 0 16px 34px rgba(0, 0, 0, 0.58);
+  /* Elevation */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 10px 26px rgba(0, 0, 0, 0.62);
+  --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.76);
 
   /* Focus Ring */
-  --focus-ring: 0 0 0 2px #fa2d48;
+  --focus-ring: 0 0 0 2px var(--accent-primary);
 
-  /* Clean Sans Typography */
-  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* Clean Apple-Class Sans Typography */
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, monospace;
 
   /* Consistent Spacing Scale */
@@ -73,65 +77,73 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* Restrained Radii */
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 14px;
+  /* Rounded iOS / Liquid Glass Radii */
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
   --radius-full: 9999px;
 
   /* Crisp Motion */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --duration-fast: 120ms;
   --duration-normal: 180ms;
-  --duration-slow: 240ms;
+  --duration-slow: 260ms;
+}
+
+/* Lite Mode disables heavy frosted glass blurs on low-memory devices */
+[data-lite-mode='true'] {
+  --glass-bg: #1c1c1e;
 }
 
 [data-theme='light'] {
   color-scheme: light;
 
-  --bg-frame: #f2f1ec;
-  --bg-canvas: #f8f7f4;
-  --bg-sidebar: #f2f1ec;
+  --bg-frame: #f2f2f7;
+  --bg-canvas: #f2f2f7;
+  --bg-sidebar: #ffffff;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #eeede8;
-  --bg-surface-secondary: #e5e4de;
-  --bg-surface-hover: #dcdbd4;
-  --bg-surface-active: #d1d0c8;
+  --bg-surface-elevated: #e5e5ea;
+  --bg-surface-secondary: #d1d1d6;
+  --bg-surface-hover: #e5e5ea;
+  --bg-surface-active: #d1d1d6;
   --bg-player: #ffffff;
   --bg-popover: #ffffff;
   --bg-overlay: rgba(0, 0, 0, 0.42);
   --bg-tile: #ffffff;
-  --bg-tile-hover: #eeede8;
+  --bg-tile-hover: #e5e5ea;
 
-  --border-subtle: rgba(17, 19, 24, 0.08);
-  --border-default: rgba(17, 19, 24, 0.14);
-  --border-strong: rgba(17, 19, 24, 0.26);
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-default: rgba(0, 0, 0, 0.14);
+  --border-strong: rgba(0, 0, 0, 0.24);
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(0, 0, 0, 0.12);
+  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.9);
 
-  --text-primary: #14151a;
-  --text-secondary: #555866;
-  --text-tertiary: #7b7f8e;
+  --text-primary: #000000;
+  --text-secondary: #6c6c70;
+  --text-tertiary: #8e8e93;
   --text-inverse: #ffffff;
 
-  --accent-primary: #e11d3f;
-  --accent-hover: #f4284b;
-  --accent-active: #c41433;
-  --accent-coral: #e11d3f;
-  --accent-soft: rgba(225, 29, 63, 0.1);
-  --accent-soft-hover: rgba(225, 29, 63, 0.16);
+  --accent-primary: #fa2d48;
+  --accent-hover: #ff455e;
+  --accent-active: #d91b38;
+  --accent-coral: #fa2d48;
+  --accent-soft: rgba(250, 45, 72, 0.12);
+  --accent-soft-hover: rgba(250, 45, 72, 0.18);
 
-  --status-success: #059669;
-  --status-success-soft: rgba(5, 150, 105, 0.12);
-  --status-warning: #d97706;
-  --status-warning-soft: rgba(217, 119, 6, 0.12);
-  --status-danger: #dc2626;
-  --status-danger-soft: rgba(220, 38, 38, 0.12);
-  --status-info: #555866;
+  --status-success: #28cd41;
+  --status-success-soft: rgba(40, 205, 65, 0.12);
+  --status-warning: #ff9500;
+  --status-warning-soft: rgba(255, 149, 0, 0.12);
+  --status-danger: #ff3b30;
+  --status-danger-soft: rgba(255, 59, 48, 0.12);
+  --status-info: #6c6c70;
   --status-info-soft: rgba(0, 0, 0, 0.06);
 
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.07);
-  --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.11);
-  --shadow-lg: 0 14px 28px rgba(0, 0, 0, 0.15);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 14px 30px rgba(0, 0, 0, 0.15);
 
-  --focus-ring: 0 0 0 2px #e11d3f;
+  --focus-ring: 0 0 0 2px var(--accent-primary);
 }

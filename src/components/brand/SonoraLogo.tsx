@@ -3,45 +3,47 @@ import React from 'react';
 interface SonoraLogoProps {
   size?: number;
   showWordmark?: boolean;
+  mutedWordmark?: boolean;
 }
 
 /**
- * Clean, flat minimalist SONORA emblem and wordmark (zero gradients, zero glow).
+ * Boutique SONORA musical-note glyph & lowercase wordmark (`s sonora`).
  */
 export const SonoraLogo: React.FC<SonoraLogoProps> = ({
-  size = 26,
+  size = 24,
   showWordmark = true,
+  mutedWordmark = false,
 }) => {
   return (
     <div
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 9,
+        gap: Math.max(7, Math.round(size * 0.34)),
         userSelect: 'none',
       }}
     >
       <svg
         width={size}
         height={size}
-        viewBox="0 0 64 64"
+        viewBox="0 0 32 32"
         fill="none"
         aria-hidden="true"
       >
-        <rect x="4" y="4" width="56" height="56" rx="14" fill="var(--accent-primary)" />
+        {/* Clean vertical musical stem + S-arch + warm note-head dot */}
         <path
-          d="M19 38C19 30.8203 24.8203 25 32 25C39.1797 25 45 30.8203 45 38"
+          d="M9 5.5V22.5"
           stroke="#FFFFFF"
-          strokeWidth="4.4"
+          strokeWidth="3.1"
           strokeLinecap="round"
         />
         <path
-          d="M25 38C25 34.134 28.134 31 32 31C35.866 31 39 34.134 39 38"
+          d="M9 15.5C9 12.1863 11.6863 9.5 15 9.5C18.3137 9.5 21 12.1863 21 15.5V22.5"
           stroke="#FFFFFF"
-          strokeWidth="4.4"
+          strokeWidth="3.1"
           strokeLinecap="round"
         />
-        <circle cx="32" cy="40.5" r="3.8" fill="#FFFFFF" />
+        <circle cx="21.5" cy="23.5" r="3.6" fill="var(--accent-primary)" />
       </svg>
 
       {showWordmark && (
@@ -49,13 +51,13 @@ export const SonoraLogo: React.FC<SonoraLogoProps> = ({
           style={{
             fontFamily: 'var(--font-display)',
             fontWeight: 700,
-            fontSize: Math.round(size * 0.66),
-            letterSpacing: '-0.02em',
-            color: 'var(--text-primary)',
+            fontSize: Math.round(size * 0.78),
+            letterSpacing: '-0.03em',
+            color: mutedWordmark ? 'rgba(255, 255, 255, 0.56)' : 'var(--text-primary)',
             lineHeight: 1,
           }}
         >
-          SONORA
+          sonora
         </span>
       )}
     </div>

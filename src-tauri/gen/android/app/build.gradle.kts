@@ -29,8 +29,8 @@ android {
         applicationId = "app.sonora.desktop"
         minSdk = 30
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.1.0")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "400").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.4.0")
     }
 
     signingConfigs {
@@ -104,11 +104,15 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     // Native Android Background Audio, Foreground Service, Lock-Screen & Bluetooth MediaSession
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-datasource:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
 
     testImplementation("junit:junit:4.13.2")

@@ -26,6 +26,7 @@ export function useAudioSync(): void {
   const lastEndedSeqRef = useRef<number>(0);
   const lastNotifiedTrackIdRef = useRef<string | null>(null);
   const lastAndroidTrackIdRef = useRef<string | null>(null);
+  const lastErrorKeyRef = useRef<string | null>(null);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
 
@@ -86,7 +87,9 @@ export function useAudioSync(): void {
       usePlayerStore.getState().syncFromBackend({
         status: detail.status,
         positionMs: detail.positionMs,
+        bufferedPositionMs: detail.bufferedPositionMs ?? 0,
         durationMs: detail.durationMs || usePlayerStore.getState().durationMs,
+        audioQualityLabel: detail.audioQualityLabel ?? null,
         volume: detail.volume,
         muted: detail.muted,
         playbackSpeed: detail.playbackSpeed,
@@ -95,6 +98,15 @@ export function useAudioSync(): void {
         trackId: detail.trackId,
         queueIndex: detail.queueIndex,
       });
+
+      if (detail.error && detail.trackId && lastErrorKeyRef.current !== `${detail.trackId}:${detail.error}`) {
+        lastErrorKeyRef.current = `${detail.trackId}:${detail.error}`;
+        useUiStore.getState().pushToast({
+          tone: 'warning',
+          title: 'Stream unavailable — trying next source',
+          description: detail.error,
+        });
+      }
 
       if (
         detail.status === 'playing' &&

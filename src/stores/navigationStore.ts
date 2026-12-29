@@ -11,7 +11,7 @@ interface NavigationState {
   history: RouteEntry[];
   index: number;
   current: RouteEntry;
-  navigate: (route: AppRoute, params?: { entityId?: string; query?: string }) => void;
+  navigate: (route: AppRoute, params?: { entityId?: string; query?: string; replace?: boolean }) => void;
   goBack: () => void;
   goForward: () => void;
   canGoBack: () => boolean;
@@ -36,6 +36,15 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
       current.entityId === next.entityId &&
       current.query === next.query
     ) {
+      return;
+    }
+    if (params?.replace || (current.route === 'search' && next.route === 'search')) {
+      const copy = [...history];
+      copy[index] = next;
+      set({
+        history: copy,
+        current: next,
+      });
       return;
     }
     const sliced = history.slice(0, index + 1);

@@ -4,15 +4,26 @@ import { tauriClient } from '@/services/tauriClient';
 export type ArtworkSizeHint = 'thumb' | 'card' | 'full';
 
 /**
- * Downsizes remote CDN artwork URLs (e.g. Apple/iTunes 600x600bb -> 160x160bb or 240x240bb)
- * for list rows and grid cards so covers load 5-6x faster on mobile networks, while keeping
- * full 600x600 resolution for the Full-Screen Now Playing stage.
+ * Downsizes remote CDN artwork URLs (Apple mzstatic, Hearthis.at, Audius) for list rows
+ * and grid cards so covers load 5-6x faster on mobile networks, while keeping full
+ * high-resolution artwork for the Full-Screen Now Playing stage.
  */
 function optimizeRemoteArtworkUrl(url: string, sizeHint: ArtworkSizeHint): string {
-  if (sizeHint === 'full') return url;
+  if (sizeHint === 'full') {
+    if (url.includes('img.hearthis.at')) {
+      return url.replace('w200_h200', 'w500_h500');
+    }
+    return url;
+  }
   if (url.includes('mzstatic.com') && /\d+x\d+bb/.test(url)) {
     const dim = sizeHint === 'thumb' ? '160x160bb' : '240x240bb';
     return url.replace(/\d+x\d+bb/, dim);
+  }
+  if (sizeHint === 'thumb' && url.includes('img.hearthis.at')) {
+    return url.replace('w500_h500', 'w200_h200');
+  }
+  if (sizeHint === 'thumb' && url.includes('/1000x1000.')) {
+    return url.replace('/1000x1000.', '/150x150.');
   }
   return url;
 }

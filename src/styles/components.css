@@ -1934,7 +1934,7 @@
 }
 
 .sn-apple-pick-card {
-  flex: 0 0 228px;
+  flex: 0 0 232px;
   scroll-snap-align: start;
   display: flex;
   flex-direction: column;
@@ -1942,13 +1942,22 @@
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--shadow-sm);
   text-align: left;
   padding: 0;
-  transition: border-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
 }
 
 .sn-apple-pick-card:hover {
   border-color: var(--border-default);
+  background-color: var(--bg-surface-elevated);
+}
+
+.sn-apple-pick-card--active {
+  border-color: var(--accent-primary);
 }
 
 .sn-apple-pick-card__media {
@@ -1979,14 +1988,14 @@
   position: absolute;
   right: 12px;
   bottom: 12px;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: 999px;
-  background-color: rgba(13, 14, 17, 0.78);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background-color: rgba(13, 14, 17, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2036,6 +2045,7 @@
   border-radius: 16px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-default);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 @media (max-width: 560px) {
@@ -2056,6 +2066,519 @@
   flex-shrink: 0;
 }
 
+/* --- Editorial Headers & Mono Eyebrows ------------------------------------- */
+
+.sn-eyebrow-mono {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-primary);
+  margin-bottom: 3px;
+}
+
+.sn-page-hero-title {
+  font-size: clamp(28px, 3.2vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.sn-listen-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sn-listen-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* --- Apple Music 2-Column / Horizontal Snap Trending Full Songs Grid ------- */
+
+.sn-quick-tracks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+
+@media (max-width: 820px) {
+  .sn-quick-tracks-grid {
+    grid-auto-flow: column;
+    grid-template-rows: repeat(3, auto);
+    grid-auto-columns: 86%;
+    grid-template-columns: unset;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    margin: 0 -16px;
+    padding: 2px 16px 6px;
+    gap: 8px 12px;
+  }
+
+  .sn-quick-tracks-grid::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.sn-quick-track-cell {
+  scroll-snap-align: start;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 64px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.sn-quick-track-cell:hover {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-default);
+}
+
+.sn-quick-track-cell--active {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--accent-primary);
+}
+
+.sn-quick-track-cell__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+}
+
+.sn-quick-track-cell__rank {
+  width: 22px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.sn-quick-track-cell__meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sn-quick-track-cell__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-quick-track-cell--active .sn-quick-track-cell__title {
+  color: var(--accent-primary);
+}
+
+.sn-quick-track-cell__sub {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-quick-track-cell__queue {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sn-quick-track-cell__queue:hover {
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+/* --- Search Hero, Anodized Browse Tiles & Full-Length Song Result Rows ----- */
+
+.sn-search-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sn-search-hero__top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sn-direct-stream-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--accent-primary);
+}
+
+.sn-browse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 820px) {
+  .sn-browse-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+.sn-browse-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 98px;
+  padding: 14px 14px 14px 18px;
+  border-radius: 14px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  text-align: left;
+  overflow: hidden;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    transform 100ms ease;
+}
+
+.sn-browse-tile:hover {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-default);
+}
+
+.sn-browse-tile:active {
+  transform: scale(0.98);
+}
+
+.sn-browse-tile__accent {
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+}
+
+.sn-browse-tile__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sn-browse-tile__icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background-color: var(--bg-surface-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sn-browse-tile__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sn-browse-tile__title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.sn-browse-tile__sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.sn-top-match-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.sn-top-match-card:hover {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-strong);
+}
+
+.sn-top-match-card__meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sn-top-match-card__title {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.sn-top-match-card__sub {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-song-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sn-song-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 66px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.sn-song-result-row:hover {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-default);
+}
+
+.sn-song-result-row--active {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--accent-primary);
+}
+
+.sn-song-result-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+}
+
+.sn-song-result-row__art {
+  width: 52px;
+  height: 52px;
+  border-radius: 9px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.sn-song-result-row__meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sn-song-result-row__title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sn-song-result-row__title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-song-result-row--active .sn-song-result-row__title {
+  color: var(--accent-primary);
+}
+
+.sn-song-result-row__sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.sn-song-result-row__artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-song-result-row__badge {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent-primary);
+}
+
+.sn-song-result-row__dur {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.sn-song-result-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* --- Apple Music Library Quick-Access Category List ------------------------ */
+
+.sn-apple-lib-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .sn-apple-lib-nav {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    border-radius: 14px;
+    overflow: hidden;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+  }
+}
+
+.sn-apple-lib-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  text-align: left;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+@media (max-width: 820px) {
+  .sn-apple-lib-row {
+    border-radius: 0;
+    border: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .sn-apple-lib-row:last-child {
+    border-bottom: none;
+  }
+}
+
+.sn-apple-lib-row:hover {
+  background-color: var(--bg-surface-elevated);
+}
+
+.sn-apple-lib-row__icon {
+  color: var(--accent-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sn-apple-lib-row__label {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sn-apple-lib-row__count {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.sn-apple-lib-row__chevron {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
 /* --- Now Playing 4-Mode Pill Switcher & Signature Hi-Fi Decks -------------- */
 
 .sn-np-mode-pills {
@@ -2063,14 +2586,14 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
-  margin: 6px auto 12px;
+  margin: 4px auto 8px;
   width: 100%;
   max-width: 340px;
   border-radius: 999px;
-  background-color: rgba(0, 0, 0, 0.34);
+  background-color: rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .sn-np-mode-pill {
@@ -2085,16 +2608,16 @@
 }
 
 .sn-np-mode-pill--active {
-  background-color: rgba(255, 255, 255, 0.18);
+  background-color: rgba(255, 255, 255, 0.2);
   color: #ffffff;
 }
 
 /* Vinyl Turntable */
 .sn-turntable {
   width: 100%;
-  max-width: 320px;
+  max-width: 296px;
   aspect-ratio: 1 / 1;
-  margin: 10px auto 18px;
+  margin: 8px auto 14px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2166,8 +2689,8 @@
 
 .sn-turntable__arm-pivot {
   position: absolute;
-  top: 22px;
-  right: 22px;
+  top: 20px;
+  right: 20px;
   width: 26px;
   height: 26px;
   border-radius: 999px;
@@ -2181,17 +2704,17 @@
   top: 12px;
   left: 10px;
   width: 4px;
-  height: 136px;
+  height: 126px;
   border-radius: 4px;
   background-color: #d1d5db;
 }
 
 .sn-turntable__arm-head {
   position: absolute;
-  top: 138px;
+  top: 128px;
   left: 4px;
   width: 16px;
-  height: 24px;
+  height: 22px;
   border-radius: 4px;
   background-color: #fa2d48;
 }
@@ -2213,8 +2736,8 @@
 /* Retro Hi-Fi Cassette Deck */
 .sn-cassette {
   width: 100%;
-  max-width: 332px;
-  margin: 18px auto 22px;
+  max-width: 320px;
+  margin: 12px auto 16px;
 }
 
 .sn-cassette__shell {
@@ -2370,19 +2893,45 @@
   color: rgba(255, 255, 255, 0.42);
 }
 
-/* --- 1-Tap Studio EQ & Sound Sheet inside Now Playing ---------------------- */
+/* --- Slide-Up Modal Studio EQ & Sound Bottom Sheet ------------------------- */
+
+.sn-sound-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  background-color: rgba(4, 5, 8, 0.66);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
 
 .sn-sound-sheet {
-  margin-top: 10px;
   padding: 16px;
   border-radius: 16px;
-  background-color: rgba(13, 14, 17, 0.72);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: rgba(18, 20, 26, 0.96);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 -18px 44px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.sn-sound-sheet--modal {
+  width: 100%;
+  max-width: 520px;
+  border-radius: 22px 22px 0 0;
+  border-bottom: none;
+  padding: 12px 18px calc(var(--safe-bottom, 0px) + 24px);
+}
+
+.sn-sound-sheet .sn-chip {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
 }
 
 .sn-sound-sheet__bands {
@@ -2390,21 +2939,27 @@
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 4px;
   align-items: end;
-  padding: 8px 0 4px;
+  padding: 6px 0 4px;
 }
 
 .sn-sound-sheet__band {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+}
+
+.sn-sound-sheet__db {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .sn-sound-sheet__band input[type='range'] {
   writing-mode: vertical-lr;
   direction: rtl;
   width: 22px;
-  height: 88px;
+  height: 92px;
   accent-color: #fa2d48;
   cursor: pointer;
 }

@@ -56,7 +56,7 @@ describe('SONORA Android Mobile & Global Streaming', () => {
     expect(screen.getAllByText(/Created by Banana Prince/i).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('renders Apple Music-inspired 3-tab mobile bottom navigation on Android', async () => {
+  it('renders OLED Liquid Glass 5-tab capsule + detached Search orb navigation on Android', async () => {
     mockAndroidBridge();
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
 
@@ -64,11 +64,14 @@ describe('SONORA Android Mobile & Global Streaming', () => {
 
     expect(screen.getByRole('navigation', { name: /Mobile navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Explore' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Library' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Friends' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ranks' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    expect(await screen.findByPlaceholderText(/Search any song/i)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/Songs, artists, albums/i)).toBeInTheDocument();
   });
 
   it('routes playback and DSP settings through native Android Media3 bridge', () => {

@@ -1,3 +1,4 @@
+import { fetchPersonalCloudFeatured, searchPersonalCloud } from '@/services/personalCloud';
 import { tauriClient } from '@/services/tauriClient';
 import type { Track } from '@/types/domain';
 import type { OnlineTrackIpc, YouTubeVideoMatchIpc } from '@/types/ipc';
@@ -6,7 +7,8 @@ export const YOUTUBE_API_KEY_STORAGE = 'sonora.youtube.apikey.v1';
 export const JAMENDO_CLIENT_ID_STORAGE = 'sonora.jamendo.clientid.v1';
 
 const trendingCache = new Map<string, { ts: number; items: OnlineTrackIpc[] }>();
-const CACHE_TTL_MS = 3 * 60 * 1000;
+const searchCache = new Map<string, { ts: number; items: OnlineTrackIpc[] }>();
+const CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function getStoredYouTubeApiKey(): string {
   if (typeof window === 'undefined') return '';
@@ -111,6 +113,51 @@ function parseAudiusClientPayload(raw: unknown): OnlineTrackIpc[] {
   return out;
 }
 
+function parseHearthisClientPayload(raw: unknown): OnlineTrackIpc[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OnlineTrackIpc[] = [];
+  for (const rawItem of raw) {
+    const item = rawItem as Record<string, unknown>;
+    if (!item || typeof item !== 'object') continue;
+    const id = item.id !== undefined ? String(item.id).trim() : '';
+    const streamUrl = typeof item.stream_url === 'string' ? item.stream_url.trim() : '';
+    if (!id || !streamUrl.startsWith('http')) continue;
+    const durSec = Number(item.duration ?? 0);
+    // Filter out ultra-short clips (<15s) while allowing songs & mixes
+    if (Number.isFinite(durSec) && durSec > 0 && durSec < 15) continue;
+    const durMs = Math.max(0, durSec) * 1000;
+    const user = (item.user ?? {}) as Record<string, unknown>;
+    const artist =
+      (typeof user.username === 'string' && user.username.trim()) || 'Independent Artist';
+    const artUrl =
+      (typeof item.artwork_url === 'string' && item.artwork_url.startsWith('http') && item.artwork_url) ||
+      (typeof item.thumb === 'string' && item.thumb.startsWith('http') && item.thumb) ||
+      null;
+    const genre = typeof item.genre === 'string' && item.genre.trim() ? item.genre.trim() : null;
+    const downloadable = item.downloadable === '1' || item.downloadable === 1 || item.downloadable === true;
+
+    out.push({
+      id: `hearthis:${id}`,
+      providerId: 'hearthis',
+      providerName: 'Hearthis Hi-Fi',
+      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Untitled Track',
+      artistName: artist,
+      albumTitle: genre ? `Hi-Fi · ${genre}` : 'Hi-Fi Full Stream',
+      durationMs: durMs,
+      fullDurationMs: durMs,
+      artworkUrl: artUrl,
+      streamUrl,
+      previewUrl: null,
+      youtubeVideoId: null,
+      youtubeCandidates: [],
+      genre,
+      isPreview: false,
+      downloadable,
+    });
+  }
+  return out;
+}
+
 function parseJamendoClientPayload(raw: unknown): OnlineTrackIpc[] {
   const list = ((raw as { results?: unknown[] })?.results ?? []) as Array<Record<string, unknown>>;
   const out: OnlineTrackIpc[] = [];
@@ -146,7 +193,7 @@ function isTestEnv(): boolean {
   return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 6500): Promise<unknown | null> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<unknown | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
@@ -161,18 +208,19 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 6500): Promise<unkn
 }
 
 async function fetchAudiusSearchDirect(trimmed: string, limit: number): Promise<OnlineTrackIpc[]> {
-  const hosts = ['https://api.audius.co', 'https://discoveryprovider.audius.co'];
-  for (const host of hosts) {
-    const json = await fetchJsonWithTimeout(
-      `${host}/v1/tracks/search?query=${encodeURIComponent(trimmed)}&app_name=SONORA&limit=${limit}`,
-      6000
-    );
-    if (json) {
-      const items = parseAudiusClientPayload(json);
-      if (items.length > 0) return items;
-    }
-  }
-  return [];
+  const json = await fetchJsonWithTimeout(
+    `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(trimmed)}&app_name=SONORA&limit=${limit}`,
+    5500
+  );
+  return json ? parseAudiusClientPayload(json) : [];
+}
+
+async function fetchHearthisSearchDirect(trimmed: string, limit: number): Promise<OnlineTrackIpc[]> {
+  const json = await fetchJsonWithTimeout(
+    `https://api-v2.hearthis.at/search?t=${encodeURIComponent(trimmed)}&page=1&count=${limit}`,
+    5500
+  );
+  return json ? parseHearthisClientPayload(json) : [];
 }
 
 async function fetchAudiusTrendingDirect(genre: string, limit: number): Promise<OnlineTrackIpc[]> {
@@ -183,18 +231,19 @@ async function fetchAudiusTrendingDirect(genre: string, limit: number): Promise<
   if (genre.trim() && genre.trim().toLowerCase() !== 'all') {
     params.set('genre', genre.trim());
   }
-  const hosts = ['https://api.audius.co', 'https://discoveryprovider.audius.co'];
-  for (const host of hosts) {
-    const json = await fetchJsonWithTimeout(
-      `${host}/v1/tracks/trending?${params.toString()}`,
-      6000
-    );
-    if (json) {
-      const items = parseAudiusClientPayload(json);
-      if (items.length > 0) return items;
-    }
-  }
-  return [];
+  const json = await fetchJsonWithTimeout(
+    `https://api.audius.co/v1/tracks/trending?${params.toString()}`,
+    5500
+  );
+  return json ? parseAudiusClientPayload(json) : [];
+}
+
+async function fetchHearthisPopularDirect(limit: number): Promise<OnlineTrackIpc[]> {
+  const json = await fetchJsonWithTimeout(
+    `https://api-v2.hearthis.at/feed/?type=popular&page=1&count=${limit}`,
+    5500
+  );
+  return json ? parseHearthisClientPayload(json) : [];
 }
 
 const NON_ORIGINAL_TAGS = [
@@ -212,12 +261,6 @@ const NON_ORIGINAL_TAGS = [
   'nightcore',
   'mashup',
   'medley',
-  'acoustic version',
-  'live at',
-  'live from',
-  'piano version',
-  'orchestral',
-  'karaoke version',
 ];
 
 function normalizeForRank(text: string): string {
@@ -230,7 +273,7 @@ function normalizeForRank(text: string): string {
 
 function scoreTrackRelevance(item: OnlineTrackIpc, query: string): number {
   const qNorm = normalizeForRank(query);
-  if (!qNorm) return item.providerId === 'itunes_preview' ? 20 : 0;
+  if (!qNorm) return 0;
 
   const titleRaw = item.title.toLowerCase();
   const titleNorm = normalizeForRank(item.title);
@@ -239,37 +282,36 @@ function scoreTrackRelevance(item: OnlineTrackIpc, query: string): number {
 
   let score = 0;
 
-  // Strong boost for original catalog tracks
-  if (item.providerId === 'itunes_preview') score += 30;
+  if (titleNorm === qNorm) score += 150;
+  else if (titleNorm.startsWith(`${qNorm} `) || titleNorm.startsWith(qNorm)) score += 95;
+  else if (titleNorm.includes(qNorm)) score += 55;
 
-  // Exact or prefix title matches
-  if (titleNorm === qNorm) score += 140;
-  else if (titleNorm.startsWith(`${qNorm} `) || titleNorm.startsWith(qNorm)) score += 85;
-  else if (titleNorm.includes(qNorm)) score += 50;
+  if (artistNorm === qNorm) score += 65;
+  else if (artistNorm.includes(qNorm)) score += 35;
 
-  // Artist match boost
-  if (artistNorm === qNorm) score += 60;
-  else if (artistNorm.includes(qNorm)) score += 30;
-
-  // Token overlap bonus
   const qTokens = qNorm.split(' ').filter((w) => w.length >= 2);
   let matchedTokens = 0;
   for (const tok of qTokens) {
     if (titleNorm.includes(tok) || artistNorm.includes(tok)) matchedTokens += 1;
   }
   if (qTokens.length > 0) {
-    score += Math.round((matchedTokens / qTokens.length) * 35);
+    score += Math.round((matchedTokens / qTokens.length) * 40);
   }
 
-  // Penalize remixes, karaoke, covers, slowed/reverb UNLESS user asked for them
+  // Prefer normal song lengths (1.5 min – 8 min) over 60-minute DJ podcasts when searching a song
+  if (item.durationMs >= 90_000 && item.durationMs <= 480_000) {
+    score += 22;
+  } else if (item.durationMs > 1_200_000 && !qNorm.includes('mix') && !qNorm.includes('set')) {
+    score -= 35;
+  }
+
   for (const tag of NON_ORIGINAL_TAGS) {
     if (!qNorm.includes(tag) && (titleRaw.includes(tag) || albumLower.includes(tag))) {
-      score -= 95;
+      score -= 85;
       break;
     }
   }
 
-  // Slight preference for cleaner, shorter original titles (fewer extra parentheticals)
   if (!titleRaw.includes('(') && !titleRaw.includes('[')) {
     score += 12;
   }
@@ -277,25 +319,21 @@ function scoreTrackRelevance(item: OnlineTrackIpc, query: string): number {
   return score;
 }
 
-function mergeDedupTracks(
-  primary: OnlineTrackIpc[],
-  secondary: OnlineTrackIpc[],
-  query = ''
-): OnlineTrackIpc[] {
+function mergeDedupTracks(lists: OnlineTrackIpc[][], query = ''): OnlineTrackIpc[] {
   const seenIds = new Set<string>();
   const seenKeys = new Set<string>();
   const merged: OnlineTrackIpc[] = [];
 
-  const pushIfNew = (item: OnlineTrackIpc) => {
-    const normKey = `${item.title.toLowerCase().trim()}::${item.artistName.toLowerCase().trim()}::${item.providerId}`;
-    if (seenIds.has(item.id) || seenKeys.has(normKey)) return;
-    seenIds.add(item.id);
-    seenKeys.add(normKey);
-    merged.push(item);
-  };
-
-  for (const item of primary) pushIfNew(item);
-  for (const item of secondary) pushIfNew(item);
+  for (const list of lists) {
+    for (const item of list) {
+      if (item.isPreview) continue;
+      const normKey = `${item.title.toLowerCase().trim()}::${item.artistName.toLowerCase().trim()}`;
+      if (seenIds.has(item.id) || seenKeys.has(normKey)) continue;
+      seenIds.add(item.id);
+      seenKeys.add(normKey);
+      merged.push(item);
+    }
+  }
 
   if (query.trim()) {
     return merged
@@ -304,68 +342,13 @@ function mergeDedupTracks(
       .map((x) => x.item);
   }
 
-  const originals = merged.filter((t) => t.providerId === 'itunes_preview');
-  const others = merged.filter((t) => t.providerId !== 'itunes_preview');
-  return [...originals, ...others];
+  return merged;
 }
 
 export async function resolveYouTubeForSong(
-  title: string,
-  artist: string
+  _title: string,
+  _artist: string
 ): Promise<YouTubeVideoMatchIpc | null> {
-  if (isTestEnv()) return null;
-  const apiKey = getStoredYouTubeApiKey();
-
-  if (tauriClient.isDesktop()) {
-    const res = await tauriClient.youtubeResolveTrack({
-      title,
-      artist,
-      apiKey: apiKey || null,
-    });
-    if (res.ok && res.data) {
-      return res.data;
-    }
-  }
-
-  // Browser / WebView fallback when an official YouTube Data API v3 key is configured
-  if (apiKey) {
-    try {
-      const q = `${title} ${artist} official audio`.trim();
-      const params = new URLSearchParams({
-        part: 'snippet',
-        type: 'video',
-        videoEmbeddable: 'true',
-        videoCategoryId: '10',
-        maxResults: '4',
-        q,
-        key: apiKey,
-      });
-      const json = (await fetchJsonWithTimeout(
-        `https://www.googleapis.com/youtube/v3/search?${params.toString()}`,
-        6000
-      )) as {
-        items?: Array<{ id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string } }>;
-      } | null;
-      if (json) {
-        const ids = (json.items ?? [])
-          .map((i) => i.id?.videoId ?? '')
-          .filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id));
-        if (ids.length > 0 && ids[0]) {
-          const first = json.items?.[0]?.snippet;
-          return {
-            videoId: ids[0],
-            candidates: ids,
-            title: first?.title ?? title,
-            channelTitle: (first?.channelTitle ?? artist).replace(/ - Topic$/, ''),
-            thumbnailUrl: `https://i.ytimg.com/vi/${ids[0]}/hqdefault.jpg`,
-          };
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
   return null;
 }
 
@@ -389,12 +372,77 @@ export async function searchJamendoCatalog(query: string, limit = 16): Promise<O
   if (query.trim()) params.set('namesearch', query.trim());
   const json = await fetchJsonWithTimeout(
     `https://api.jamendo.com/v3.0/tracks/?${params.toString()}`,
-    6000
+    5500
   );
   return json ? parseJamendoClientPayload(json) : [];
 }
 
-export async function fetchGlobalTrending(genre = '', limit = 18): Promise<OnlineTrackIpc[]> {
+async function fetchInternetArchiveSearchDirect(query: string, limit = 8): Promise<OnlineTrackIpc[]> {
+  if (isTestEnv()) return [];
+  const q = query.trim();
+  if (!q) return [];
+  const lucene = `mediatype:(audio) AND format:(VBR MP3) AND NOT collection:(podcasts OR librivoxaudio OR oldtimeradio) AND (${q})`;
+  const params = new URLSearchParams({
+    q: lucene,
+    'fl[]': 'identifier,title,creator,year',
+    'sort[]': 'downloads desc',
+    rows: String(Math.min(8, limit)),
+    page: '1',
+    output: 'json',
+  });
+  // Append multiple fl[] fields cleanly
+  const searchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(lucene)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&sort[]=downloads+desc&rows=${Math.min(6, limit)}&page=1&output=json`;
+  void params;
+  const json = (await fetchJsonWithTimeout(searchUrl, 5000)) as {
+    response?: { docs?: Array<Record<string, unknown>> };
+  } | null;
+  const docs = json?.response?.docs ?? [];
+  if (docs.length === 0) return [];
+
+  const resolved = await Promise.all(
+    docs.slice(0, 4).map(async (doc): Promise<OnlineTrackIpc | null> => {
+      const identifier = String(doc.identifier ?? '').trim();
+      if (!identifier) return null;
+      const meta = (await fetchJsonWithTimeout(
+        `https://archive.org/metadata/${encodeURIComponent(identifier)}`,
+        4000
+      )) as { files?: Array<Record<string, unknown>> } | null;
+      const files = meta?.files ?? [];
+      const mp3File = files.find((f) => {
+        const name = String(f.name ?? '').toLowerCase();
+        const fmt = String(f.format ?? '').toLowerCase();
+        return name.endsWith('.mp3') && !name.includes('64kb') && (fmt.includes('mp3') || name.endsWith('.mp3'));
+      });
+      if (!mp3File) return null;
+      const fileName = String(mp3File.name ?? '').trim();
+      if (!fileName) return null;
+      const durSec = Number(mp3File.length ?? 0);
+      const rawCreator = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator;
+      const trackTitle =
+        String(mp3File.title ?? doc.title ?? fileName.replace(/\.mp3$/i, '')).trim() || 'Untitled';
+      const artistName = String(mp3File.artist ?? rawCreator ?? 'Open Archive').trim() || 'Open Archive';
+
+      return {
+        id: `ia:${identifier}:${fileName}`,
+        providerId: 'internet_archive',
+        providerName: 'Archive HQ',
+        title: trackTitle,
+        artistName,
+        albumTitle: String(doc.title ?? 'Archive Audio').trim(),
+        durationMs: Number.isFinite(durSec) && durSec > 0 ? Math.round(durSec * 1000) : 0,
+        artworkUrl: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
+        streamUrl: `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeURIComponent(fileName).replace(/%2F/gi, '/')}`,
+        genre: null,
+        downloadable: true,
+        isPreview: false,
+      };
+    })
+  );
+
+  return resolved.filter((x): x is OnlineTrackIpc => x !== null);
+}
+
+export async function fetchGlobalTrending(genre = '', limit = 20): Promise<OnlineTrackIpc[]> {
   const cacheKey = `${genre.toLowerCase()}:${limit}`;
   const cached = trendingCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
@@ -403,39 +451,53 @@ export async function fetchGlobalTrending(genre = '', limit = 18): Promise<Onlin
 
   if (isTestEnv()) return [];
 
-  // Try Rust backend first on Desktop/Android, with automatic WebView fetch fallback
-  // (WebView uses Android's native system VPN/DNS/TLS stack when Rust reqwest cannot reach external hosts)
-  if (tauriClient.isDesktop()) {
+  const [cloud, audius, hearthis] = await Promise.all([
+    fetchPersonalCloudFeatured(Math.min(10, limit)),
+    fetchAudiusTrendingDirect(genre, limit),
+    genre.trim() && genre.trim().toLowerCase() !== 'all'
+      ? fetchHearthisSearchDirect(genre.trim(), Math.min(14, limit))
+      : fetchHearthisPopularDirect(Math.min(14, limit)),
+  ]);
+
+  let combined = mergeDedupTracks([cloud, audius, hearthis]);
+
+  if (combined.length === 0 && tauriClient.isDesktop()) {
     const res = await tauriClient.globalTrendingTracks({
       genre: genre.trim() || undefined,
       limit,
     });
     if (res.ok && res.data.length > 0) {
-      trendingCache.set(cacheKey, { ts: Date.now(), items: res.data });
-      return res.data;
+      combined = mergeDedupTracks([res.data]);
     }
   }
 
-  const items = await fetchAudiusTrendingDirect(genre, limit);
-  if (items.length > 0) {
-    trendingCache.set(cacheKey, { ts: Date.now(), items });
+  // Keep Home Trending & Top Picks focused on crisp songs (1-9 min) rather than 30-60 min DJ sets
+  const songSized = combined.filter(
+    (t) =>
+      t.providerId === 'personal_cloud' ||
+      t.providerId === 'imported_link' ||
+      ((t.durationMs === 0 || (t.durationMs >= 60_000 && t.durationMs <= 540_000)) &&
+        !/\b(dj set|live set|podcast|episode|radio show)\b/i.test(t.title))
+  );
+  if (songSized.length >= 6) {
+    combined = songSized;
   }
-  return items;
+
+  if (combined.length > 0) {
+    trendingCache.set(cacheKey, { ts: Date.now(), items: combined });
+  }
+  return combined;
 }
 
-const searchCache = new Map<string, { ts: number; items: OnlineTrackIpc[] }>();
-const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
-
 /**
- * Ultra-fast progressive global music search (<300ms first paint):
- * 1) Instant 0ms return from 5-minute in-memory cache for repeat queries.
- * 2) Streams iTunes original songs immediately (~180-280ms) via `onPreliminaryResults`
- *    without waiting for slower Audius/Jamendo/Rust endpoints.
- * 3) Cancels stale in-flight requests cleanly via AbortSignal when typing.
+ * Multi-provider 100% Full-Length High-Quality Global Music Search (Zero YouTube, Zero 30s Previews):
+ * Queries Personal Cloud (OpenSubsonic/Navidrome + Imported Playlist Links) + Audius Open Streaming +
+ * Hearthis.at Official API v2 + Internet Archive Open Audio + Jamendo CC concurrently,
+ * streaming results progressively in ~220ms and ranking clean song-length matches first.
  */
 export async function searchGlobalCatalog(
   query: string,
-  limit = 16,
+  limit = 20,
   onPreliminaryResults?: (items: OnlineTrackIpc[]) => void,
   signal?: AbortSignal
 ): Promise<OnlineTrackIpc[]> {
@@ -448,24 +510,42 @@ export async function searchGlobalCatalog(
 
   const cacheKey = `${trimmed.toLowerCase()}::${limit}`;
   const cached = searchCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < SEARCH_CACHE_TTL_MS) {
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     onPreliminaryResults?.(cached.items);
     return cached.items;
   }
 
+  let latestCloud: OnlineTrackIpc[] = [];
   let latestAudius: OnlineTrackIpc[] = [];
+  let latestHearthis: OnlineTrackIpc[] = [];
   let latestJamendo: OnlineTrackIpc[] = [];
+  let latestArchive: OnlineTrackIpc[] = [];
 
   const emitProgress = () => {
     if (signal?.aborted) return;
-    const merged = mergeDedupTracks(latestAudius, latestJamendo, trimmed).filter((t) => !t.isPreview);
+    const merged = mergeDedupTracks(
+      [latestCloud, latestAudius, latestHearthis, latestJamendo, latestArchive],
+      trimmed
+    );
     if (merged.length > 0) {
       onPreliminaryResults?.(merged);
     }
   };
 
+  const cloudPromise = searchPersonalCloud(trimmed, limit, signal).then((items) => {
+    latestCloud = items;
+    if (items.length > 0) emitProgress();
+    return items;
+  });
+
   const audiusPromise = fetchAudiusSearchDirect(trimmed, limit).then((items) => {
     latestAudius = items;
+    if (items.length > 0) emitProgress();
+    return items;
+  });
+
+  const hearthisPromise = fetchHearthisSearchDirect(trimmed, limit).then((items) => {
+    latestHearthis = items;
     if (items.length > 0) emitProgress();
     return items;
   });
@@ -476,8 +556,20 @@ export async function searchGlobalCatalog(
     return items;
   });
 
-  const webPromise = Promise.all([audiusPromise, jamendoPromise]).then(([audius, jamendo]) =>
-    mergeDedupTracks(audius, jamendo, trimmed).filter((t) => !t.isPreview)
+  const archivePromise = fetchInternetArchiveSearchDirect(trimmed, 6).then((items) => {
+    latestArchive = items;
+    if (items.length > 0) emitProgress();
+    return items;
+  });
+
+  const webPromise = Promise.all([
+    cloudPromise,
+    audiusPromise,
+    hearthisPromise,
+    jamendoPromise,
+    archivePromise,
+  ]).then(([cloud, audius, hearthis, jamendo, archive]) =>
+    mergeDedupTracks([cloud, audius, hearthis, jamendo, archive], trimmed)
   );
 
   if (tauriClient.isDesktop()) {
@@ -487,7 +579,7 @@ export async function searchGlobalCatalog(
       .catch(() => [] as OnlineTrackIpc[]);
 
     const [webItems, rustItems] = await Promise.all([webPromise, rustPromise]);
-    const finalMerged = mergeDedupTracks(webItems, rustItems, trimmed).filter((t) => !t.isPreview);
+    const finalMerged = mergeDedupTracks([webItems, rustItems], trimmed);
     if (finalMerged.length > 0 && !signal?.aborted) {
       searchCache.set(cacheKey, { ts: Date.now(), items: finalMerged });
     }

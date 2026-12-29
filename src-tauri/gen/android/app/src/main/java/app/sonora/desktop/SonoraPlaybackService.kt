@@ -15,11 +15,15 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.json.JSONArray
@@ -44,6 +48,13 @@ object SonoraPlaybackCoordinator {
     var service: SonoraPlaybackService? = null
     var snapshotListener: ((String) -> Unit)? = null
 
+    @Volatile
+    var latestSnapshotJson: String = JSONObject().apply {
+        put("status", "stopped")
+        put("positionMs", 0)
+        put("durationMs", 0)
+    }.toString()
+
     fun ensureServiceStarted(context: Context, onReady: (SonoraPlaybackService) -> Unit) {
         mainHandler.post {
             val existing = service
@@ -53,7 +64,14 @@ object SonoraPlaybackCoordinator {
             }
             pendingActions.add(onReady)
             val intent = Intent(context.applicationContext, SonoraPlaybackService::class.java)
-            context.applicationContext.startService(intent)
+            try {
+                context.applicationContext.startService(intent)
+            } catch (_: Throwable) {
+                try {
+                    androidx.core.content.ContextCompat.startForegroundService(context.applicationContext, intent)
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 
@@ -75,6 +93,7 @@ object SonoraPlaybackCoordinator {
     }
 
     fun emitSnapshot(json: String) {
+        latestSnapshotJson = json
         snapshotListener?.invoke(json)
     }
 }
@@ -105,6 +124,7 @@ class SonoraPlaybackService : MediaSessionService() {
     private var userVolume: Float = 0.85f
     private var isMuted: Boolean = false
     private var lastError: String? = null
+    private var activeAudioQuality: AudioQualityInfo? = null
 
     private val progressTicker = object : Runnable {
         override fun run() {
@@ -134,12 +154,25 @@ class SonoraPlaybackService : MediaSessionService() {
             }
         }
 
+        // Enable cross-domain & cross-protocol 301/302 redirects (required for Audius creator nodes,
+        // Hearthis.at stream CDNs, Internet Archive mirrors, and Jamendo audio servers).
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(16_000)
+            .setUserAgent("SONORA/0.4.0 (Android; Hi-Fi Audio)")
+
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(dataSourceFactory)
+
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
         player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -148,6 +181,11 @@ class SonoraPlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 audioEffects.attachToSession(audioSessionId)
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                activeAudioQuality = MusicPlayerController.extractActiveAudioQuality(tracks)
+                broadcastSnapshot(persist = false)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -164,6 +202,7 @@ class SonoraPlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                activeAudioQuality = null
                 broadcastSnapshot(persist = true)
             }
 
@@ -420,12 +459,16 @@ class SonoraPlaybackService : MediaSessionService() {
             put("trackId", activeTrack?.id ?: JSONObject.NULL)
             put("queueIndex", if (player.mediaItemCount > 0) idx else -1)
             put("positionMs", player.currentPosition.coerceAtLeast(0L))
+            put("bufferedPositionMs", player.bufferedPosition.coerceAtLeast(0L))
             put("durationMs", durationMs)
             put("volume", userVolume.toDouble())
             put("muted", isMuted)
             put("shuffle", player.shuffleModeEnabled)
             put("repeatMode", repeatStr)
             put("playbackSpeed", player.playbackParameters.speed.toDouble())
+            put("audioQualityLabel", activeAudioQuality?.formatBadge() ?: JSONObject.NULL)
+            put("bitrateKbps", activeAudioQuality?.bitrateKbps ?: JSONObject.NULL)
+            put("sampleRateHz", activeAudioQuality?.sampleRateHz ?: JSONObject.NULL)
             put("error", lastError ?: JSONObject.NULL)
         }.toString()
     }

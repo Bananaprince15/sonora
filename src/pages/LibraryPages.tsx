@@ -1,16 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ChevronRight,
   Clock,
   Disc3,
-  FolderOpen,
+  Download,
   Grid,
   Heart,
-  Library,
+  History,
   List,
   ListMusic,
+  ListPlus,
+  Mic2,
+  Music2,
   Plus,
   Search,
   Shuffle,
+  Smartphone,
+  Sparkles,
   Upload,
   User,
 } from 'lucide-react';
@@ -23,6 +29,7 @@ import {
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Input, Modal, Tabs } from '@/components/ui';
 import { ContextMenu } from '@/components/ui/ContextMenu';
+import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
@@ -44,6 +51,8 @@ export const LibraryPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const setCreatePlaylistModalOpen = useLayoutStore((s) => s.setCreatePlaylistModalOpen);
 
+  const likedCount = useMemo(() => tracks.filter((t) => t.liked).length, [tracks]);
+
   const filteredTracks = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
     if (!q) return tracks;
@@ -57,90 +66,192 @@ export const LibraryPage: React.FC = () => {
     void refreshTracks(next);
   };
 
+  const libraryRows: {
+    label: string;
+    icon: React.ReactNode;
+    onClick: () => void;
+  }[] = [
+    { label: 'Playlists', icon: <ListMusic size={21} />, onClick: () => navigate('playlists') },
+    { label: 'Artists', icon: <Mic2 size={21} />, onClick: () => navigate('artists') },
+    { label: 'Albums', icon: <Disc3 size={21} />, onClick: () => navigate('albums') },
+    { label: 'Liked songs', icon: <Music2 size={21} />, onClick: () => navigate('liked-songs') },
+    { label: 'Downloads', icon: <Download size={21} />, onClick: () => navigate('downloads') },
+    { label: 'On this phone', icon: <Smartphone size={21} />, onClick: () => navigate('local-files') },
+    { label: 'History', icon: <History size={21} />, onClick: () => navigate('recently-played') },
+    {
+      label: 'Wrapped',
+      icon: <Sparkles size={21} />,
+      onClick: () => navigate('discover', { entityId: 'ranks' }),
+    },
+    {
+      label: 'Import playlist or Cloud',
+      icon: <ListPlus size={21} />,
+      onClick: () => navigate('settings-general'),
+    },
+  ];
+
   return (
-    <div className="sn-page-container">
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <h1 style={{ fontSize: 28, fontWeight: 700 }}>Your Library</h1>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Input
-            aria-label="Filter library"
-            leadingIcon={<Search size={14} />}
-            placeholder="Search in library"
-            value={filterQuery}
-            onChange={(e) => setFilterQuery(e.target.value)}
-            style={{ width: 180 }}
-          />
-          {tab === 'tracks' && (
-            <select
-              aria-label="Sort tracks"
-              className="sn-select"
-              value={sortBy}
-              onChange={(e) => handleSort(e.target.value as SortKey)}
-            >
-              <option value="title">Title</option>
-              <option value="artist">Artist</option>
-              <option value="album">Album</option>
-              <option value="date_added">Date added</option>
-              <option value="duration">Duration</option>
-            </select>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="List view"
-            onClick={() => setViewMode('list')}
-            style={{ color: viewMode === 'list' ? 'var(--text-primary)' : undefined }}
-          >
-            <List size={17} />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Grid view"
-            onClick={() => setViewMode('grid')}
-            style={{ color: viewMode === 'grid' ? 'var(--text-primary)' : undefined }}
-          >
-            <Grid size={17} />
-          </Button>
-          <Button variant="primary" size="sm" leftIcon={<Plus size={15} />} onClick={() => setCreatePlaylistModalOpen(true)}>
-            New Playlist
-          </Button>
-        </div>
+    <div className="sn-oled-page">
+      {/* Large Library Header + Profile Avatar (Screenshot 3) */}
+      <div className="sn-oled-hero-header">
+        <h1 className="sn-oled-display-title">Library</h1>
+        <button
+          type="button"
+          className="sn-oled-avatar-btn"
+          aria-label="Open Settings"
+          onClick={() => {
+            androidBridge.haptic();
+            navigate('settings-general');
+          }}
+        >
+          <User size={19} />
+        </button>
       </div>
 
-      <Tabs<LibraryTab>
-        layoutId="library-tabs"
-        value={tab}
-        onChange={setTab}
-        options={[
-          { id: 'tracks', label: `Songs (${filteredTracks.length})` },
-          { id: 'playlists', label: `Playlists (${playlists.length})` },
-          { id: 'albums', label: `Albums (${albums.length})` },
-          { id: 'artists', label: `Artists (${artists.length})` },
-        ]}
-      />
+      {/* Exact 9-Row Full-Bleed OLED Library List with Accent Outline Icons & Chevrons (Screenshot 3) */}
+      <nav className="sn-oled-lib-menu" aria-label="Library sections">
+        {libraryRows.map((row) => (
+          <button
+            key={row.label}
+            type="button"
+            className="sn-oled-lib-item"
+            onClick={() => {
+              androidBridge.haptic();
+              row.onClick();
+            }}
+          >
+            <span className="sn-oled-lib-item__icon">{row.icon}</span>
+            <span className="sn-oled-lib-item__label">{row.label}</span>
+            <ChevronRight size={18} className="sn-oled-lib-item__chevron" />
+          </button>
+        ))}
+      </nav>
 
-      {tab === 'tracks' && (
-        <TrackList
-          tracks={filteredTracks}
-          emptyFallback={
-            <EmptyState
-              icon={<Library size={30} />}
-              title="No songs in your library"
-              description="Add a local music folder to index FLAC, MP3, WAV, OGG, and M4A tracks."
-              action={
-                <Button variant="primary" size="sm" leftIcon={<FolderOpen size={14} />} onClick={() => navigate('local-files')}>
-                  Add local folder
-                </Button>
-              }
+      {/* Your playlists > Section with Coral Liked Songs Tile + User Playlists (Screenshot 3 Bottom) */}
+      <section className="sn-oled-section">
+        <div className="sn-oled-section__row">
+          <button
+            type="button"
+            className="sn-oled-section__heading-btn"
+            onClick={() => navigate('playlists')}
+          >
+            <span>Your playlists</span>
+            <ChevronRight size={20} style={{ color: 'var(--text-secondary)' }} />
+          </button>
+          <button
+            type="button"
+            className="sn-oled-clear-link"
+            onClick={() => setCreatePlaylistModalOpen(true)}
+          >
+            + New
+          </button>
+        </div>
+
+        <div className="sn-oled-rail">
+          <button
+            type="button"
+            className="sn-oled-square-card"
+            onClick={() => navigate('liked-songs')}
+          >
+            <div className="sn-liked-square-tile">
+              <Heart size={42} fill="#FFFFFF" strokeWidth={0} />
+            </div>
+            <span className="sn-oled-square-caption">Liked songs</span>
+            <span className="sn-oled-square-sub">{likedCount} songs</span>
+          </button>
+
+          {playlists.map((pl) => (
+            <button
+              key={pl.id}
+              type="button"
+              className="sn-oled-square-card"
+              onClick={() => navigate('playlist-detail', { entityId: pl.id })}
+            >
+              <div className="sn-oled-square-card__art">
+                <Artwork src={pl.artworkPath} alt={pl.name} size={168} fallbackKind="playlist" />
+              </div>
+              <span className="sn-oled-square-caption">{pl.name}</span>
+              <span className="sn-oled-square-sub">{pl.trackCount} songs</span>
+            </button>
+          ))}
+
+          <button
+            type="button"
+            className="sn-oled-square-card"
+            onClick={() => setCreatePlaylistModalOpen(true)}
+          >
+            <div className="sn-new-playlist-tile">
+              <Plus size={36} />
+            </div>
+            <span className="sn-oled-square-caption">Create playlist</span>
+            <span className="sn-oled-square-sub">Custom or Smart</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Desktop / Expanded Collection Browser */}
+      {tracks.length > 0 && (
+        <section className="sn-oled-section">
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <Tabs<LibraryTab>
+              layoutId="library-tabs"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { id: 'tracks', label: `Songs (${filteredTracks.length})` },
+                { id: 'playlists', label: `Playlists (${playlists.length})` },
+                { id: 'albums', label: `Albums (${albums.length})` },
+                { id: 'artists', label: `Artists (${artists.length})` },
+              ]}
             />
-          }
-        />
-      )}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Input
+                aria-label="Filter library"
+                leadingIcon={<Search size={14} />}
+                placeholder="Filter library…"
+                value={filterQuery}
+                onChange={(e) => setFilterQuery(e.target.value)}
+                style={{ width: 170 }}
+              />
+              {tab === 'tracks' && (
+                <select
+                  aria-label="Sort tracks"
+                  className="sn-select"
+                  value={sortBy}
+                  onChange={(e) => handleSort(e.target.value as SortKey)}
+                >
+                  <option value="title">Title</option>
+                  <option value="artist">Artist</option>
+                  <option value="album">Album</option>
+                  <option value="date_added">Date added</option>
+                  <option value="duration">Duration</option>
+                </select>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="List view"
+                onClick={() => setViewMode('list')}
+              >
+                <List size={17} />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Grid view"
+                onClick={() => setViewMode('grid')}
+              >
+                <Grid size={17} />
+              </Button>
+            </div>
+          </div>
 
-      {tab === 'albums' && <AlbumsGrid viewMode={viewMode} filterQuery={filterQuery} />}
-      {tab === 'artists' && <ArtistsGrid viewMode={viewMode} filterQuery={filterQuery} />}
-      {tab === 'playlists' && <PlaylistsSection viewMode={viewMode} filterQuery={filterQuery} showCreateButton={false} />}
+          {tab === 'tracks' && <TrackList tracks={filteredTracks} />}
+          {tab === 'albums' && <AlbumsGrid viewMode={viewMode} filterQuery={filterQuery} />}
+          {tab === 'artists' && <ArtistsGrid viewMode={viewMode} filterQuery={filterQuery} />}
+          {tab === 'playlists' && <PlaylistsSection viewMode={viewMode} filterQuery={filterQuery} showCreateButton={false} />}
+        </section>
+      )}
     </div>
   );
 };

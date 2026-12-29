@@ -86,6 +86,7 @@ interface LibraryState {
   addTrackToPlaylist: (playlistId: string, trackId: string) => Promise<void>;
   runSearch: (query: string) => Promise<void>;
   clearSearchHistory: () => Promise<void>;
+  removeSearchHistoryItem: (term: string) => void;
   setCurrentUser: (user: UserProfileIpc, sessionToken?: string | null) => void;
 }
 
@@ -386,6 +387,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }
     set({ searchHistory: [] });
   },
+
+  removeSearchHistoryItem: (term) =>
+    set((s) => ({
+      searchHistory: s.searchHistory.filter((item) => item !== term),
+    })),
 
   setCurrentUser: (user, sessionToken = null) => set({ currentUser: user, sessionToken }),
 }));

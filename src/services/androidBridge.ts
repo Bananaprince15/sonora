@@ -6,12 +6,16 @@ export interface AndroidPlaybackSnapshot {
   trackId: string | null;
   queueIndex: number;
   positionMs: number;
+  bufferedPositionMs?: number;
   durationMs: number;
   volume: number;
   muted: boolean;
   shuffle: boolean;
   repeatMode: RepeatMode;
   playbackSpeed: number;
+  audioQualityLabel?: string | null;
+  bitrateKbps?: number | null;
+  sampleRateHz?: number | null;
   error: string | null;
 }
 

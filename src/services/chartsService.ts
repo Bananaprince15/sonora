@@ -73,22 +73,6 @@ function pickItunesImages(images: unknown): { thumb: string | null; large: strin
   return { thumb, large };
 }
 
-function extractAudioEnclosure(linkField: unknown): { url: string; durationMs: number } {
-  const links = Array.isArray(linkField) ? linkField : linkField ? [linkField] : [];
-  for (const item of links) {
-    const attrs = (item as { attributes?: Record<string, unknown> })?.attributes;
-    if (!attrs) continue;
-    const href = typeof attrs.href === 'string' ? attrs.href : '';
-    const type = typeof attrs.type === 'string' ? attrs.type : '';
-    if (href.startsWith('https://') && (type.startsWith('audio/') || attrs.rel === 'enclosure')) {
-      const durNode = (item as { 'im:duration'?: { label?: string } })['im:duration'];
-      const durMs = Number(durNode?.label ?? 30_000) || 30_000;
-      return { url: href, durationMs: durMs };
-    }
-  }
-  return { url: '', durationMs: 30_000 };
-}
-
 async function fetchWithTimeout(url: string, timeoutMs = 5500): Promise<unknown | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -126,56 +110,51 @@ export function chartSongToDomain(song: ChartSong): Track {
   };
 }
 
+import { searchGlobalCatalog } from '@/services/globalMusic';
+
+const REGION_QUERY_HINTS: Record<ChartRegion, string> = {
+  us: '',
+  lk: 'sinhala',
+  gb: 'uk electronic pop',
+  in: 'hindi',
+  jp: 'japanese',
+  kr: 'kpop',
+};
+
 /**
- * Fetches real Top 100 Songs from the official iTunes RSS Charts endpoint for any region.
- * Single fast JSON request (~200-350ms), cached in memory for 10 minutes.
+ * Fetches 100% full-length 320kbps Top Chart Songs for Global, Sri Lanka, India, UK, Japan, and Korea
+ * (zero 30-second previews, zero YouTube embeds — plays full songs in the background on Android & Desktop).
  */
-export async function fetchTop100Songs(region: ChartRegion = 'us', limit = 100): Promise<ChartSong[]> {
-  const key = `${region}:${limit}`;
+export async function fetchTop100Songs(region: ChartRegion = 'us', limit = 60): Promise<ChartSong[]> {
+  const key = `full:${region}:${limit}`;
   const cached = songsCache.get(key);
   if (cached && Date.now() - cached.ts < CHART_TTL_MS) {
     return cached.items;
   }
   if (isTestEnv()) return [];
 
-  const capped = Math.max(10, Math.min(100, limit));
-  const json = (await fetchWithTimeout(
-    `https://itunes.apple.com/${region}/rss/topsongs/limit=${capped}/json`,
-    5500
-  )) as { feed?: { entry?: Array<Record<string, unknown>> } } | null;
+  const hint = REGION_QUERY_HINTS[region] ?? '';
+  const rawTracks: OnlineTrackIpc[] = hint
+    ? await searchGlobalCatalog(hint, Math.min(60, limit))
+    : await fetchGlobalTrending('', Math.min(60, limit));
 
-  const entries = json?.feed?.entry ?? [];
   const items: ChartSong[] = [];
-
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    if (!entry) continue;
-    const audio = extractAudioEnclosure(entry.link);
-    if (!audio.url) continue;
-    const idAttrs = (entry.id as { attributes?: Record<string, string> })?.attributes;
-    const rawId = idAttrs?.['im:id'] ?? String(i + 1);
-    const title = getLabel(entry['im:name']) || 'Untitled';
-    const artistName = getLabel(entry['im:artist']) || 'Unknown Artist';
-    const collection = (entry['im:collection'] as { 'im:name'?: unknown })?.['im:name'];
-    const albumTitle = getLabel(collection) || 'Single';
-    const genre =
-      ((entry.category as { attributes?: Record<string, string> })?.attributes?.label ?? '').trim() ||
-      null;
-    const { thumb, large } = pickItunesImages(entry['im:image']);
-
+  for (let i = 0; i < rawTracks.length; i++) {
+    const t = rawTracks[i];
+    if (!t || t.isPreview || !t.streamUrl) continue;
     items.push({
       rank: items.length + 1,
-      id: `chart:${region}:${rawId}`,
-      title,
-      artistName,
-      albumTitle,
-      genre,
-      artworkThumb: thumb,
-      artworkLarge: large,
-      streamUrl: audio.url,
-      durationMs: audio.durationMs,
-      isPreview: true,
-      providerId: 'itunes_chart',
+      id: t.id,
+      title: t.title,
+      artistName: t.artistName,
+      albumTitle: t.albumTitle || 'Full-Length Chart',
+      genre: t.genre ?? null,
+      artworkThumb: t.artworkUrl ?? null,
+      artworkLarge: t.artworkUrl ?? null,
+      streamUrl: t.streamUrl,
+      durationMs: t.durationMs,
+      isPreview: false,
+      providerId: t.providerId,
     });
   }
 

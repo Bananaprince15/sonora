@@ -1,5 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Globe, Play, Plus, Search as SearchIcon, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Clock,
+  Download,
+  Globe,
+  Link2,
+  Play,
+  Plus,
+  Search as SearchIcon,
+  User,
+  X,
+} from 'lucide-react';
 import {
   Artwork,
   MediaCard,
@@ -8,7 +18,9 @@ import {
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
+import { androidBridge } from '@/services/androidBridge';
 import { onlineTrackToDomain, searchGlobalCatalog } from '@/services/globalMusic';
+import { importPlaylistOrStreamFromLink } from '@/services/personalCloud';
 import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -20,81 +32,132 @@ import { formatDuration } from '@/utils/format';
 
 type SearchFilter = 'all' | 'online' | 'tracks' | 'artists' | 'albums' | 'playlists';
 
-const BROWSE_CATEGORIES: { label: string; color: string; route?: AppRoute; query?: string }[] = [
-  { label: 'Top 100 Charts', color: '#C81E3A', route: 'discover' },
-  { label: 'Pop', color: '#2B4C7E', query: 'pop' },
-  { label: 'Hip-Hop', color: '#7B341E', query: 'hip hop' },
-  { label: 'Electronic', color: '#285E61', query: 'electronic' },
-  { label: 'Lo-Fi Beats', color: '#4A5568', query: 'lofi' },
-  { label: 'R&B / Soul', color: '#6B3A5B', query: 'r&b' },
-  { label: 'Rock', color: '#742A2A', query: 'rock' },
-  { label: 'Jazz', color: '#5A4A2F', query: 'jazz' },
-  { label: 'Local Files', color: '#276749', route: 'local-files' },
-  { label: 'Podcasts', color: '#2C5282', route: 'podcasts' },
-  { label: 'Liked Songs', color: '#22543D', route: 'liked-songs' },
-  { label: 'Downloads', color: '#3B4A54', route: 'downloads' },
+const BROWSE_CATEGORIES: {
+  label: string;
+  bgHex: string;
+  pattern: 'rings' | 'arc' | 'bars';
+  route?: AppRoute;
+  query?: string;
+}[] = [
+  { label: 'Chill', bgHex: '#23498D', pattern: 'rings', query: 'chill lofi' },
+  { label: 'Commute', bgHex: '#8C7A2B', pattern: 'arc', query: 'pop upbeat' },
+  { label: 'Workout', bgHex: '#8E6D24', pattern: 'bars', query: 'workout electronic' },
+  { label: 'Party', bgHex: '#1F7A2E', pattern: 'bars', query: 'dance club' },
+  { label: 'Sinhala & South Asian', bgHex: '#7F1D3A', pattern: 'rings', query: 'sinhala' },
+  { label: 'Hindi Hits', bgHex: '#8A3B1E', pattern: 'arc', query: 'hindi' },
+  { label: 'Hip-Hop', bgHex: '#4C2882', pattern: 'rings', query: 'hip hop' },
+  { label: 'Focus', bgHex: '#1D5B6B', pattern: 'arc', query: 'ambient piano' },
+  { label: 'Rock & Indie', bgHex: '#7A2424', pattern: 'bars', query: 'indie rock' },
+  { label: 'On this phone', bgHex: '#27364B', pattern: 'rings', route: 'local-files' },
 ];
+
+function isDirectUrl(raw: string): boolean {
+  return /^https?:\/\/\S+$/i.test(raw.trim());
+}
 
 export const SearchPage: React.FC = () => {
   const query = useNavigationStore((s) => s.current.query ?? '');
   const navigate = useNavigationStore((s) => s.navigate);
-  const { tracks, searchResults, searchHistory, runSearch, clearSearchHistory } = useLibraryStore();
+  const {
+    searchResults,
+    searchHistory,
+    runSearch,
+    clearSearchHistory,
+    removeSearchHistoryItem,
+  } = useLibraryStore();
   const { setQueue, addToQueue, currentTrack, status } = usePlayerStore();
   const pushToast = useUiStore((s) => s.pushToast);
+
+  const [inputValue, setInputValue] = useState(query);
+  const lastDispatchedRef = useRef(query);
 
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [onlineTracks, setOnlineTracks] = useState<OnlineTrackIpc[]>([]);
   const [searchingOnline, setSearchingOnline] = useState(false);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const trimmedQuery = query.trim();
+    if (query !== lastDispatchedRef.current) {
+      lastDispatchedRef.current = query;
+      setInputValue(query);
+    }
+  }, [query]);
+
+  useEffect(() => {
+    if (inputValue === lastDispatchedRef.current) return;
     const timer = window.setTimeout(() => {
-      void runSearch(query);
-      if (trimmedQuery) {
-        setSearchingOnline(true);
-        void searchGlobalCatalog(
-          trimmedQuery,
-          18,
-          (preliminary) => {
-            if (!controller.signal.aborted && preliminary.length > 0) {
-              setOnlineTracks(preliminary);
-              setSearchingOnline(false);
-            }
-          },
-          controller.signal
-        )
-          .then((items) => {
-            if (!controller.signal.aborted) {
-              setOnlineTracks(items);
-              setSearchingOnline(false);
-            }
-          })
-          .catch(() => {
-            if (!controller.signal.aborted) {
-              setSearchingOnline(false);
-            }
-          });
-      } else {
-        setOnlineTracks([]);
-        setSearchingOnline(false);
-      }
-    }, 130);
+      lastDispatchedRef.current = inputValue;
+      navigate('search', { query: inputValue, replace: true });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [inputValue, navigate]);
+
+  const activeQuery = inputValue.trim();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!activeQuery || isDirectUrl(activeQuery)) {
+      void runSearch('');
+      setOnlineTracks([]);
+      setSearchingOnline(false);
+      return () => controller.abort();
+    }
+
+    setSearchingOnline(true);
+    const timer = window.setTimeout(() => {
+      void runSearch(activeQuery);
+      void searchGlobalCatalog(
+        activeQuery,
+        24,
+        (preliminary) => {
+          if (!controller.signal.aborted && preliminary.length > 0) {
+            setOnlineTracks(preliminary);
+            setSearchingOnline(false);
+          }
+        },
+        controller.signal
+      )
+        .then((items) => {
+          if (!controller.signal.aborted) {
+            setOnlineTracks(items);
+            setSearchingOnline(false);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setSearchingOnline(false);
+          }
+        });
+    }, 110);
+
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [query, runSearch]);
+  }, [activeQuery, runSearch]);
 
-  const genres = useMemo(() => {
-    const set = new Set<string>();
-    for (const t of tracks) {
-      if (t.genre?.trim()) set.add(t.genre.trim());
+  const applyInstantQuery = (nextQuery: string) => {
+    androidBridge.haptic();
+    lastDispatchedRef.current = nextQuery;
+    setInputValue(nextQuery);
+    navigate('search', { query: nextQuery, replace: true });
+  };
+
+  const handleImportLink = async (url: string) => {
+    androidBridge.haptic();
+    const res = await importPlaylistOrStreamFromLink(url);
+    if (res.ok && res.tracks.length > 0) {
+      setQueue(res.tracks.map(onlineTrackToDomain), 0, true);
+      pushToast({ tone: 'success', title: res.message });
+    } else {
+      pushToast({ tone: 'warning', title: 'Could not import link', description: res.message });
     }
-    return Array.from(set).slice(0, 6);
-  }, [tracks]);
+  };
 
-  const trimmed = query.trim();
+  const playOnlineIndex = (idx: number) => {
+    androidBridge.haptic();
+    setQueue(onlineTracks.map(onlineTrackToDomain), idx, true);
+  };
+
   const localHits = searchResults
     ? searchResults.tracks.length +
       searchResults.albums.length +
@@ -102,98 +165,176 @@ export const SearchPage: React.FC = () => {
       searchResults.playlists.length
     : 0;
   const totalHits = localHits + onlineTracks.length;
-
   const topTrack = searchResults?.tracks[0] ?? null;
-  const topArtist = searchResults?.artists[0] ?? null;
   const topOnline = onlineTracks[0] ?? null;
 
-  const playOnlineIndex = (idx: number) => {
-    const queue = onlineTracks.map(onlineTrackToDomain);
-    setQueue(queue, idx, true);
-  };
-
   return (
-    <div className="sn-page-container">
-      {/* Inline Search Input (always accessible on mobile and quick focus on desktop) */}
-      <div className="sn-search-inline-bar">
-        <SearchIcon size={17} className="sn-search-inline-bar__icon" />
+    <div className="sn-oled-page">
+      {/* Large Search Title + Profile Avatar (Screenshot 4) */}
+      <div className="sn-oled-hero-header">
+        <h1 className="sn-oled-display-title">Search</h1>
+        <button
+          type="button"
+          className="sn-oled-avatar-btn"
+          aria-label="Open Settings"
+          onClick={() => {
+            androidBridge.haptic();
+            navigate('settings-general');
+          }}
+        >
+          <User size={19} />
+        </button>
+      </div>
+
+      {/* Rounded Dark #1C1C1E Search Input (Screenshot 4) */}
+      <form
+        className="sn-oled-search-box"
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          applyInstantQuery(inputValue);
+        }}
+      >
+        <SearchIcon size={18} className="sn-oled-search-box__icon" />
         <input
           type="search"
-          aria-label="Search global songs, artists, albums, or local files"
-          placeholder="Search any song, artist, genre, or local file…"
-          value={query}
-          onChange={(e) => navigate('search', { query: e.target.value })}
-          className="sn-search-inline-bar__input"
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-label="Search any song, artist, or album"
+          placeholder="Songs, artists, albums"
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
+          className="sn-oled-search-box__input"
         />
-        {query && (
+        {inputValue && (
           <button
             type="button"
-            className="sn-search-inline-bar__clear"
+            className="sn-oled-search-box__clear"
             aria-label="Clear search"
-            onClick={() => navigate('search', { query: '' })}
+            onClick={() => applyInstantQuery('')}
           >
             <X size={16} />
           </button>
         )}
-      </div>
+      </form>
 
-      {!trimmed ? (
-        <>
-          {searchHistory.length > 0 && (
-            <ShelfSection
-              title="Recent searches"
-              actionLabel="Clear"
-              onAction={() => void clearSearchHistory()}
+      {/* Direct Audio Stream / M3U Playlist Link Quick Action */}
+      {isDirectUrl(activeQuery) && (
+        <div className="sn-direct-stream-card">
+          <div className="sn-apple-import-card__icon">
+            <Link2 size={20} />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+              Play or Import Stream / Playlist Link
+            </div>
+            <div
+              style={{
+                fontSize: 12.5,
+                color: 'var(--text-secondary)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
             >
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {searchHistory.map((term) => (
-                  <button
-                    key={term}
-                    type="button"
-                    className="sn-chip"
-                    onClick={() => navigate('search', { query: term })}
-                  >
-                    {term}
-                  </button>
+              {activeQuery}
+            </div>
+          </div>
+          <Button variant="primary" size="sm" leftIcon={<Play size={14} />} onClick={() => void handleImportLink(activeQuery)}>
+            Play Link
+          </Button>
+        </div>
+      )}
+
+      {!activeQuery ? (
+        <>
+          {/* Vertical Recent Searches List with Clock Icon & Individual X (Screenshot 4) */}
+          {searchHistory.length > 0 && (
+            <section className="sn-oled-section">
+              <div className="sn-oled-section__row">
+                <h2 className="sn-oled-section__title">Recent searches</h2>
+                <button
+                  type="button"
+                  className="sn-oled-clear-link"
+                  onClick={() => void clearSearchHistory()}
+                >
+                  Clear
+                </button>
+              </div>
+
+              <div className="sn-recent-list">
+                {searchHistory.slice(0, 6).map((term) => (
+                  <div key={term} className="sn-recent-row">
+                    <button
+                      type="button"
+                      className="sn-recent-row__main"
+                      onClick={() => applyInstantQuery(term)}
+                    >
+                      <Clock size={18} className="sn-recent-row__clock" />
+                      <span className="sn-recent-row__term">{term}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-recent-row__remove"
+                      aria-label={`Remove ${term} from recent searches`}
+                      onClick={() => removeSearchHistoryItem(term)}
+                    >
+                      <X size={17} />
+                    </button>
+                  </div>
                 ))}
               </div>
-            </ShelfSection>
+            </section>
           )}
 
-          <ShelfSection title="Browse all">
-            <div className="sn-category-grid">
+          {/* Browse categories 2-Column Colored Tiles with Geometric Line-Art Watermarks (Screenshot 4) */}
+          <section className="sn-oled-section">
+            <h2 className="sn-oled-section__title">Browse categories</h2>
+            <div className="sn-cat-cards-grid">
               {BROWSE_CATEGORIES.map((cat) => (
                 <button
                   key={cat.label}
                   type="button"
-                  className="sn-category-tile"
-                  style={{ backgroundColor: cat.color }}
+                  className="sn-cat-card"
+                  style={{ backgroundColor: cat.bgHex }}
                   onClick={() => {
+                    androidBridge.haptic();
                     if (cat.route) navigate(cat.route);
-                    else if (cat.query) navigate('search', { query: cat.query });
+                    else if (cat.query) applyInstantQuery(cat.query);
                   }}
                 >
-                  {cat.label}
+                  <svg
+                    className="sn-cat-card__watermark"
+                    viewBox="0 0 100 100"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    {cat.pattern === 'rings' ? (
+                      <>
+                        <circle cx="84" cy="18" r="22" stroke="rgba(255,255,255,0.24)" strokeWidth="2.5" />
+                        <circle cx="84" cy="18" r="34" stroke="rgba(255,255,255,0.2)" strokeWidth="2.5" />
+                        <circle cx="84" cy="18" r="46" stroke="rgba(255,255,255,0.16)" strokeWidth="2.5" />
+                      </>
+                    ) : cat.pattern === 'arc' ? (
+                      <circle cx="96" cy="24" r="38" stroke="rgba(255,255,255,0.24)" strokeWidth="2.5" />
+                    ) : (
+                      <>
+                        <rect x="52" y="10" width="7" height="28" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
+                        <rect x="64" y="10" width="7" height="38" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
+                        <rect x="76" y="10" width="7" height="34" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
+                        <rect x="88" y="10" width="7" height="26" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
+                      </>
+                    )}
+                  </svg>
+                  <span className="sn-cat-card__label">{cat.label}</span>
                 </button>
               ))}
-              {genres.map((genre, i) => {
-                const palette = ['#4A5568', '#553C4E', '#3D5A45', '#5D4E37'];
-                return (
-                  <button
-                    key={genre}
-                    type="button"
-                    className="sn-category-tile"
-                    style={{ backgroundColor: palette[i % palette.length] }}
-                    onClick={() => navigate('search', { query: genre })}
-                  >
-                    {genre}
-                  </button>
-                );
-              })}
             </div>
-          </ShelfSection>
+          </section>
         </>
-      ) : (
+      ) : !isDirectUrl(activeQuery) ? (
         <>
           <Tabs<SearchFilter>
             layoutId="search-filter-tabs"
@@ -202,22 +343,21 @@ export const SearchPage: React.FC = () => {
             ariaLabel="Search result categories"
             options={[
               { id: 'all', label: 'All' },
-              { id: 'online', label: `Global (${onlineTracks.length})` },
-              { id: 'tracks', label: 'Local Songs' },
+              { id: 'online', label: `Full Songs (${onlineTracks.length})` },
+              { id: 'tracks', label: `On Phone (${searchResults?.tracks.length ?? 0})` },
               { id: 'artists', label: 'Artists' },
               { id: 'albums', label: 'Albums' },
-              { id: 'playlists', label: 'Playlists' },
             ]}
           />
 
           {searchingOnline && totalHits === 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} aria-label="Searching global music">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '6px 8px' }}>
-                  <Skeleton width={48} height={48} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Searching global music">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '6px 4px' }}>
+                  <Skeleton width={52} height={52} />
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <Skeleton width="42%" height={16} />
-                    <Skeleton width="26%" height={13} />
+                    <Skeleton width="48%" height={16} />
+                    <Skeleton width="30%" height={13} />
                   </div>
                 </div>
               ))}
@@ -225,66 +365,67 @@ export const SearchPage: React.FC = () => {
           ) : totalHits === 0 && !searchingOnline ? (
             <EmptyState
               icon={<SearchIcon size={28} />}
-              title={`No results found for "${trimmed}"`}
-              description="Try another song or artist name, browse Global Trending & Live Radio, or scan local music folders."
+              title={`No songs matched "${activeQuery}"`}
+              description="Try another artist or song name, connect your Personal Cloud in Settings, or import audio files stored on this phone."
               action={
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-                  <Button variant="primary" size="sm" onClick={() => navigate('discover')}>
-                    Open Discover
+                  <Button variant="primary" size="sm" onClick={() => navigate('settings-general')}>
+                    Personal Cloud &amp; Links
                   </Button>
-                  <Button variant="secondary" size="sm" onClick={() => navigate('local-files')}>
-                    Manage local folders
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      if (androidBridge.isAndroid()) androidBridge.pickSafAudioFiles();
+                      else navigate('local-files');
+                    }}
+                  >
+                    On this phone
                   </Button>
                 </div>
               }
             />
           ) : (
             <>
-              {/* Top Result + Quick Songs */}
-              {filter === 'all' && (topTrack || topArtist || topOnline) && (
-                <div className="sn-grid-2" style={{ alignItems: 'start', gap: 24 }}>
-                  <section className="sn-shelf">
-                    <h2 className="sn-shelf__title">Top result</h2>
-                    {topTrack ? (
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        className="sn-card sn-card--interactive sn-media-card"
-                        style={{ padding: 20, gap: 14, position: 'relative' }}
-                        onClick={() => navigate('track-detail', { entityId: topTrack.id })}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            navigate('track-detail', { entityId: topTrack.id });
-                          }
-                        }}
-                      >
-                        <Artwork src={topTrack.artworkPath} alt={topTrack.title} size={92} />
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <div style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.15 }}>
-                            {topTrack.title}
-                          </div>
-                          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-                            Local Song · <strong style={{ color: 'var(--text-primary)' }}>{topTrack.artistName}</strong>
-                          </div>
+              {filter === 'all' && (topTrack || topOnline) && (
+                <section className="sn-oled-section">
+                  <h2 className="sn-oled-section__title">Top result</h2>
+                  {topTrack ? (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      className="sn-top-match-card"
+                      onClick={() => setQueue([toDomainTrack(topTrack)], 0, true)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setQueue([toDomainTrack(topTrack)], 0, true);
+                        }
+                      }}
+                    >
+                      <Artwork src={topTrack.artworkPath} alt={topTrack.title} size={76} />
+                      <div className="sn-top-match-card__meta">
+                        <span className="sn-eyebrow-mono">ON THIS PHONE · LOSSLESS</span>
+                        <div className="sn-top-match-card__title">{topTrack.title}</div>
+                        <div className="sn-top-match-card__sub">
+                          {topTrack.artistName} · {formatDuration(topTrack.durationMs)}
                         </div>
-                        <PlayFab
-                          size="md"
-                          className="sn-media-card__play"
-                          style={{ right: 20, bottom: 20 }}
-                          aria-label={`Play ${topTrack.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setQueue([toDomainTrack(topTrack)], 0, true);
-                          }}
-                        />
                       </div>
-                    ) : topOnline ? (
+                      <PlayFab
+                        size="md"
+                        aria-label={`Play ${topTrack.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQueue([toDomainTrack(topTrack)], 0, true);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    topOnline && (
                       <div
                         role="button"
                         tabIndex={0}
-                        className="sn-card sn-card--interactive sn-media-card"
-                        style={{ padding: 20, gap: 14, position: 'relative' }}
+                        className="sn-top-match-card"
                         onClick={() => playOnlineIndex(0)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
@@ -293,21 +434,19 @@ export const SearchPage: React.FC = () => {
                           }
                         }}
                       >
-                        <Artwork src={topOnline.artworkUrl} alt={topOnline.title} size={92} />
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1.15 }}>
-                            {topOnline.title}
-                          </div>
-                          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <strong style={{ color: 'var(--text-primary)' }}>{topOnline.artistName}</strong>
-                            <span>·</span>
-                            <span>{topOnline.albumTitle || 'Song'}</span>
+                        <Artwork src={topOnline.artworkUrl} alt={topOnline.title} size={76} />
+                        <div className="sn-top-match-card__meta">
+                          <span className="sn-eyebrow-mono">
+                            FULL SONG · {topOnline.providerName.toUpperCase()}
+                          </span>
+                          <div className="sn-top-match-card__title">{topOnline.title}</div>
+                          <div className="sn-top-match-card__sub">
+                            {topOnline.artistName}
+                            {topOnline.durationMs > 0 ? ` · ${formatDuration(topOnline.durationMs)}` : ''}
                           </div>
                         </div>
                         <PlayFab
                           size="md"
-                          className="sn-media-card__play"
-                          style={{ right: 20, bottom: 20 }}
                           aria-label={`Play ${topOnline.title}`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -315,230 +454,158 @@ export const SearchPage: React.FC = () => {
                           }}
                         />
                       </div>
-                    ) : (
-                      topArtist && (
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          className="sn-card sn-card--interactive sn-media-card"
-                          style={{ padding: 20, gap: 14, position: 'relative' }}
-                          onClick={() => navigate('artist-detail', { entityId: topArtist.id })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              navigate('artist-detail', { entityId: topArtist.id });
-                            }
-                          }}
-                        >
-                          <Artwork src={topArtist.artworkPath} alt={topArtist.name} size={92} circle fallbackKind="artist" />
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <div style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.15 }}>
-                              {topArtist.name}
-                            </div>
-                            <div style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>Artist</div>
-                          </div>
-                        </div>
-                      )
-                    )}
-                  </section>
-
-                  {searchResults && searchResults.tracks.length > 0 && (
-                    <section className="sn-shelf">
-                      <h2 className="sn-shelf__title">Your Library Songs</h2>
-                      <TrackList
-                        tracks={searchResults.tracks.slice(0, 4)}
-                        showHeader={false}
-                        showAlbum={false}
-                      />
-                    </section>
-                  )}
-                </div>
-              )}
-
-              {/* Global Streaming Results (Audius Full Tracks + iTunes 30s Previews) */}
-              {(filter === 'all' || filter === 'online') && (
-                <section className="sn-shelf">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Globe size={16} style={{ color: 'var(--accent-primary)' }} />
-                      <h2 className="sn-shelf__title">
-                        {searchingOnline ? 'Searching global catalog…' : 'Global Streaming Results'}
-                      </h2>
-                    </div>
-                    {onlineTracks.length > 0 && (
-                      <Button variant="ghost" size="sm" onClick={() => playOnlineIndex(0)}>
-                        Play all
-                      </Button>
-                    )}
-                  </div>
-
-                  {onlineTracks.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {onlineTracks.map((item, idx) => {
-                        const active = currentTrack?.id === item.id;
-                        return (
-                          <div
-                            key={item.id}
-                            className={`sn-lib-row ${active ? 'sn-lib-row--active' : ''}`.trim()}
-                            style={{ padding: '7px 10px', justifyContent: 'space-between' }}
-                          >
-                            <button
-                              type="button"
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 12,
-                                flex: 1,
-                                minWidth: 0,
-                                border: 'none',
-                                background: 'transparent',
-                                textAlign: 'left',
-                                padding: 0,
-                              }}
-                              onClick={() => playOnlineIndex(idx)}
-                            >
-                              <Artwork src={item.artworkUrl} alt={item.title} size={46} sharp />
-                              <div className="sn-lib-row__meta">
-                                <span className="sn-lib-row__title">{item.title}</span>
-                                <span className="sn-lib-row__sub" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {item.artistName}
-                                  </span>
-                                  <span style={{ opacity: 0.55 }}>·</span>
-                                  <span
-                                    style={{
-                                      color: item.isPreview ? 'var(--status-warning)' : 'var(--accent-primary)',
-                                      fontWeight: 600,
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    {item.isPreview
-                                      ? '30s Preview Only'
-                                      : item.youtubeVideoId
-                                        ? 'YouTube Full'
-                                        : `${item.providerName} Full`}
-                                  </span>
-                                </span>
-                              </div>
-                            </button>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                              <span className="sn-hide-mobile" style={{ fontSize: 12, color: 'var(--text-muted)', minWidth: 38, textAlign: 'right' }}>
-                                {formatDuration(item.durationMs)}
-                              </span>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Add ${item.title} to queue`}
-                                style={{ width: 32, height: 32 }}
-                                onClick={() => {
-                                  addToQueue(onlineTrackToDomain(item));
-                                  pushToast({ tone: 'info', title: 'Added to queue', description: item.title });
-                                }}
-                              >
-                                <Plus size={16} />
-                              </Button>
-                              {item.downloadable && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label={`Download ${item.title}`}
-                                  style={{ width: 32, height: 32 }}
-                                  onClick={() => {
-                                    void tauriClient
-                                      .downloadStart({
-                                        entityType: 'track',
-                                        entityId: item.id,
-                                        sourceUrl: item.streamUrl,
-                                      })
-                                      .then((r) => {
-                                        if (r.ok) {
-                                          pushToast({ tone: 'success', title: 'Download queued', description: item.title });
-                                        }
-                                      });
-                                  }}
-                                >
-                                  <Download size={14} />
-                                </Button>
-                              )}
-                              <Button
-                                variant={active && status === 'playing' ? 'primary' : 'ghost'}
-                                size="icon"
-                                className="sn-hide-mobile"
-                                aria-label={`Play ${item.title}`}
-                                style={{ width: 30, height: 30 }}
-                                onClick={() => playOnlineIndex(idx)}
-                              >
-                                <Play size={14} fill="currentColor" strokeWidth={0} style={{ marginLeft: 1 }} />
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    )
                   )}
                 </section>
               )}
 
-              {filter === 'tracks' && searchResults && searchResults.tracks.length > 0 && (
-                <TrackList tracks={searchResults.tracks} />
+              {(filter === 'all' || filter === 'online') && onlineTracks.length > 0 && (
+                <section className="sn-oled-section">
+                  <div className="sn-oled-section__row">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Globe size={16} style={{ color: 'var(--accent-primary)' }} />
+                      <h2 className="sn-oled-section__title">Songs</h2>
+                    </div>
+                    <button
+                      type="button"
+                      className="sn-oled-clear-link"
+                      onClick={() => playOnlineIndex(0)}
+                    >
+                      Play all
+                    </button>
+                  </div>
+
+                  <div className="sn-oled-track-list">
+                    {onlineTracks.map((item, idx) => {
+                      const active = currentTrack?.id === item.id;
+                      const playingThis = active && status === 'playing';
+                      return (
+                        <div
+                          key={item.id}
+                          className={`sn-song-mix-row ${active ? 'sn-song-mix-row--active' : ''}`.trim()}
+                        >
+                          <button
+                            type="button"
+                            className="sn-song-mix-row__main"
+                            onClick={() => playOnlineIndex(idx)}
+                          >
+                            <Artwork src={item.artworkUrl} alt={item.title} size={52} />
+                            <div className="sn-song-mix-row__meta">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                {playingThis && (
+                                  <span className="sn-eq-bars" aria-hidden="true">
+                                    <span />
+                                    <span />
+                                    <span />
+                                    <span />
+                                  </span>
+                                )}
+                                <span className="sn-song-mix-row__title">{item.title}</span>
+                              </div>
+                              <span className="sn-song-mix-row__artist">
+                                {item.artistName} · {item.providerName}
+                                {item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}
+                              </span>
+                            </div>
+                          </button>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="sn-more-pill"
+                              aria-label={`Add ${item.title} to queue`}
+                              onClick={() => {
+                                androidBridge.haptic();
+                                addToQueue(onlineTrackToDomain(item));
+                                pushToast({ tone: 'info', title: 'Added to queue', description: item.title });
+                              }}
+                            >
+                              <Plus size={15} />
+                            </button>
+                            {item.downloadable && (
+                              <button
+                                type="button"
+                                className="sn-more-pill"
+                                aria-label={`Download ${item.title}`}
+                                onClick={() => {
+                                  void tauriClient
+                                    .downloadStart({
+                                      entityType: 'track',
+                                      entityId: item.id,
+                                      sourceUrl: item.streamUrl,
+                                    })
+                                    .then((r) => {
+                                      if (r.ok) {
+                                        pushToast({
+                                          tone: 'success',
+                                          title: 'Saved to Downloads',
+                                          description: item.title,
+                                        });
+                                      }
+                                    });
+                                }}
+                              >
+                                <Download size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
               )}
 
-              {(filter === 'all' || filter === 'artists') && searchResults && searchResults.artists.length > 0 && (
-                <ShelfSection title="Artists">
-                  <div className="sn-shelf__grid">
-                    {searchResults.artists.map((ar) => (
-                      <MediaCard
-                        key={ar.id}
-                        title={ar.name}
-                        subtitle="Artist"
-                        artworkSrc={ar.artworkPath}
-                        circle
-                        fallbackKind="artist"
-                        onClick={() => navigate('artist-detail', { entityId: ar.id })}
-                      />
-                    ))}
-                  </div>
-                </ShelfSection>
-              )}
+              {(filter === 'all' || filter === 'tracks') &&
+                searchResults &&
+                searchResults.tracks.length > 0 && (
+                  <ShelfSection title="On this phone">
+                    <TrackList tracks={searchResults.tracks} showAlbum={false} />
+                  </ShelfSection>
+                )}
 
-              {(filter === 'all' || filter === 'albums') && searchResults && searchResults.albums.length > 0 && (
-                <ShelfSection title="Albums">
-                  <div className="sn-shelf__grid">
-                    {searchResults.albums.map((al) => (
-                      <MediaCard
-                        key={al.id}
-                        title={al.title}
-                        subtitle={`${al.releaseYear ? `${al.releaseYear} · ` : ''}${al.artistName}`}
-                        artworkSrc={al.artworkPath}
-                        fallbackKind="album"
-                        onClick={() => navigate('album-detail', { entityId: al.id })}
-                      />
-                    ))}
-                  </div>
-                </ShelfSection>
-              )}
+              {(filter === 'all' || filter === 'artists') &&
+                searchResults &&
+                searchResults.artists.length > 0 && (
+                  <ShelfSection title="Artists">
+                    <div className="sn-shelf__grid">
+                      {searchResults.artists.map((ar) => (
+                        <MediaCard
+                          key={ar.id}
+                          title={ar.name}
+                          subtitle="Artist"
+                          artworkSrc={ar.artworkPath}
+                          circle
+                          fallbackKind="artist"
+                          onClick={() => navigate('artist-detail', { entityId: ar.id })}
+                        />
+                      ))}
+                    </div>
+                  </ShelfSection>
+                )}
 
-              {(filter === 'all' || filter === 'playlists') && searchResults && searchResults.playlists.length > 0 && (
-                <ShelfSection title="Playlists">
-                  <div className="sn-shelf__grid">
-                    {searchResults.playlists.map((pl) => (
-                      <MediaCard
-                        key={pl.id}
-                        title={pl.name}
-                        subtitle={`${pl.trackCount} songs`}
-                        artworkSrc={pl.artworkPath}
-                        fallbackKind="playlist"
-                        onClick={() => navigate('playlist-detail', { entityId: pl.id })}
-                      />
-                    ))}
-                  </div>
-                </ShelfSection>
-              )}
+              {(filter === 'all' || filter === 'albums') &&
+                searchResults &&
+                searchResults.albums.length > 0 && (
+                  <ShelfSection title="Albums">
+                    <div className="sn-shelf__grid">
+                      {searchResults.albums.map((al) => (
+                        <MediaCard
+                          key={al.id}
+                          title={al.title}
+                          subtitle={al.artistName}
+                          artworkSrc={al.artworkPath}
+                          fallbackKind="album"
+                          onClick={() => navigate('album-detail', { entityId: al.id })}
+                        />
+                      ))}
+                    </div>
+                  </ShelfSection>
+                )}
             </>
           )}
         </>
-      )}
+      ) : null}
     </div>
   );
 };
