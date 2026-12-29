@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   ChevronLeft,
@@ -6,8 +6,6 @@ import {
   Home,
   LayoutGrid,
   ListMusic,
-  Pause,
-  Play,
   RefreshCw,
   Search,
   Trophy,
@@ -15,7 +13,9 @@ import {
   Users,
 } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
+import { AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { MobileNowPlayingSheet } from '@/components/mobile/MobileNowPlayingSheet';
+import { MarqueeText } from '@/components/ui';
 import { PageRouter } from '@/pages/PageRouter';
 import { androidBridge } from '@/services/androidBridge';
 import { useLibraryStore } from '@/stores/libraryStore';
@@ -25,6 +25,7 @@ import type { AppRoute } from '@/types/domain';
 import {
   DEFAULT_SONORA_PALETTE,
   extractArtworkPalette,
+  paletteFromNativeHints,
   type AmbientPalette,
 } from '@/utils/colorExtract';
 import { getTimeGreeting } from '@/utils/format';
@@ -69,6 +70,8 @@ export const MobileLayout: React.FC = () => {
   const {
     currentTrack,
     status,
+    positionMs,
+    durationMs,
     nativePalette,
     playbackError,
     togglePlayPause,
@@ -83,7 +86,6 @@ export const MobileLayout: React.FC = () => {
   const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
   const [scrolledY, setScrolledY] = useState(0);
 
-  // Pull-to-refresh touch tracking
   const scrollRef = useRef<HTMLElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -101,12 +103,7 @@ export const MobileLayout: React.FC = () => {
 
   useEffect(() => {
     if (nativePalette) {
-      setPalette((prev) => ({
-        ...prev,
-        primaryHex: nativePalette.dominantHex,
-        deepHex: nativePalette.darkMutedHex,
-        accentHex: nativePalette.vibrantHex,
-      }));
+      setPalette((prev) => paletteFromNativeHints(nativePalette, prev));
       return;
     }
     if (!currentTrack) {
@@ -136,8 +133,7 @@ export const MobileLayout: React.FC = () => {
   }, [nowPlayingOpen]);
 
   const handleScroll = (e: React.UIEvent<HTMLElement>) => {
-    const top = e.currentTarget.scrollTop;
-    setScrolledY(top);
+    setScrolledY(e.currentTarget.scrollTop);
   };
 
   const handlePullTouchStart = (e: React.TouchEvent) => {
@@ -166,9 +162,9 @@ export const MobileLayout: React.FC = () => {
 
   const isPlaying = status === 'playing';
   const isRootRoute = ROOT_DOCK_ROUTES.has(current.route);
-  // Collapse bottom dock into compact [Home Orb] [Mini Pill] [Search Orb] when on subpages or scrolled deep
-  const compactDock = !isRootRoute || (Boolean(currentTrack) && scrolledY > 110);
   const showStickyHeader = !isRootRoute || scrolledY > 56;
+  const progressPct =
+    durationMs > 0 ? Math.max(0, Math.min(100, (positionMs / durationMs) * 100)) : 0;
 
   const stickyTitle =
     current.route === 'home'
@@ -188,10 +184,64 @@ export const MobileLayout: React.FC = () => {
   const isExploreActive = current.route === 'discover' && current.entityId !== 'ranks';
   const isRanksActive = current.route === 'discover' && current.entityId === 'ranks';
 
+  const dockTabs = useMemo(
+    () => [
+      {
+        id: 'home',
+        label: 'Home',
+        active: current.route === 'home',
+        icon: <Home size={20} fill={current.route === 'home' ? 'currentColor' : 'none'} />,
+        onSelect: () => navigate('home'),
+      },
+      {
+        id: 'explore',
+        label: 'Explore',
+        active: isExploreActive,
+        icon: <LayoutGrid size={20} fill={isExploreActive ? 'currentColor' : 'none'} />,
+        onSelect: () => navigate('discover', { entityId: 'explore' }),
+      },
+      {
+        id: 'library',
+        label: 'Library',
+        active: current.route === 'library',
+        icon: <ListMusic size={20} />,
+        onSelect: () => navigate('library'),
+      },
+      {
+        id: 'friends',
+        label: 'Friends',
+        active: current.route === 'friends-activity',
+        icon: <Users size={20} />,
+        onSelect: () => navigate('friends-activity'),
+      },
+      {
+        id: 'ranks',
+        label: 'Ranks',
+        active: isRanksActive,
+        icon: <Trophy size={20} fill={isRanksActive ? 'currentColor' : 'none'} />,
+        onSelect: () => navigate('discover', { entityId: 'ranks' }),
+      },
+      {
+        id: 'search',
+        label: 'Search',
+        active: current.route === 'search',
+        icon: <Search size={20} />,
+        onSelect: () => navigate('search'),
+      },
+    ],
+    [current.route, isExploreActive, isRanksActive, navigate]
+  );
+
+  const activeTabIndex = Math.max(
+    0,
+    dockTabs.findIndex((t) => t.active)
+  );
+  const hasActiveDockTab = dockTabs.some((t) => t.active);
+
   return (
     <LayoutGroup id="sonora-player-morph">
       <div className="sn-mobile-shell" data-mobile-shell="true">
-        {/* Subpage Top Bar (< Back Circle + Centered Title) OR Sticky Scrolled Title */}
+        {/* Subpage Top Bar (< Back + Centered Title) OR Sticky Scrolled Title */}
         {showStickyHeader && (
           <header
             className={`sn-oled-topbar ${!isRootRoute ? 'sn-oled-topbar--subpage' : 'sn-oled-topbar--sticky'}`.trim()}
@@ -230,7 +280,7 @@ export const MobileLayout: React.FC = () => {
           </header>
         )}
 
-        {/* Main Pure-Black OLED Scrollable Viewport */}
+        {/* Main Obsidian Scrollable Viewport */}
         <main
           ref={scrollRef}
           className={`sn-mobile-scroll ${!isRootRoute ? 'sn-mobile-scroll--subpage' : ''}`.trim()}
@@ -247,290 +297,164 @@ export const MobileLayout: React.FC = () => {
           <PageRouter />
         </main>
 
-        {/* Morphing iOS 26 Liquid Glass Bottom Chrome */}
-        <div className="sn-lg-dock-host">
-          {compactDock ? (
-            /* COMPACT DOCK: [Home Orb] + [Compact Mini-Player Pill] + [Search Orb] */
-            <nav className="sn-lg-compact-bar" aria-label="Mobile navigation">
-              <button
-                type="button"
-                className="sn-lg-orb sn-lg-orb--accent"
-                aria-label="Home"
-                onClick={() => {
-                  androidBridge.haptic();
-                  navigate('home');
-                }}
-              >
-                <Home size={22} fill="currentColor" strokeWidth={1.6} />
-              </button>
-
-              {currentTrack && !nowPlayingOpen ? (
-                <motion.div
-                  role="region"
-                  aria-label="Mini player"
-                  className="sn-lg-mini-compact"
-                  style={{ backgroundColor: palette.surfaceTint || undefined }}
-                  drag={motionSafe ? 'x' : false}
-                  dragConstraints={{ left: 0, right: 0 }}
-                  dragElastic={0.22}
-                  onDragEnd={(_, info) => {
-                    if (info.offset.x < -56 || info.velocity.x < -420) {
-                      androidBridge.haptic();
-                      nextTrack();
-                    } else if (info.offset.x > 56 || info.velocity.x > 420) {
-                      androidBridge.haptic();
-                      previousTrack();
-                    }
-                  }}
-                  onClick={() => {
+        {/* Edge-to-Edge Apple Liquid Glass Bottom Dock + Docked Mini-Player */}
+        <div className="sn-lg-dock-host sn-lg-dock-host--edge">
+          <AnimatePresence>
+            {currentTrack && !nowPlayingOpen && (
+              <motion.div
+                key="lg-mini-docked"
+                role="region"
+                aria-label="Mini player"
+                className="sn-lg-mini"
+                style={
+                  {
+                    backgroundColor: palette.surfaceTint || undefined,
+                    '--mini-accent': palette.vibrantHex || '#FFFFFF',
+                    '--mini-accent-glow': palette.glowRgba || 'rgba(255,255,255,0.45)',
+                  } as React.CSSProperties
+                }
+                initial={motionSafe ? { opacity: 0, y: 14 } : undefined}
+                animate={motionSafe ? { opacity: 1, y: 0 } : undefined}
+                exit={motionSafe ? { opacity: 0, y: 10 } : undefined}
+                transition={SONORA_SPRING}
+                drag={motionSafe ? true : false}
+                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                dragElastic={{ left: 0.22, right: 0.22, top: 0.26, bottom: 0.04 }}
+                onDragEnd={(_, info) => {
+                  if (info.offset.y < -36 || info.velocity.y < -360) {
                     androidBridge.haptic();
                     setNowPlayingOpen(true);
-                  }}
+                  } else if (info.offset.x < -64 || info.velocity.x < -420) {
+                    androidBridge.haptic();
+                    nextTrack();
+                  } else if (info.offset.x > 64 || info.velocity.x > 420) {
+                    androidBridge.haptic();
+                    previousTrack();
+                  }
+                }}
+                onClick={() => {
+                  androidBridge.haptic();
+                  setNowPlayingOpen(true);
+                }}
+              >
+                <motion.div
+                  layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
+                  transition={SONORA_SPRING_SHEET}
+                  className="sn-lg-mini__art"
                 >
-                  <motion.div
-                    layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
-                    transition={SONORA_SPRING_SHEET}
-                    className="sn-lg-mini-compact__art"
-                  >
-                    <Artwork src={currentTrack.artworkPath} alt={currentTrack.albumTitle} size={38} circle />
-                  </motion.div>
-                  <span className="sn-lg-mini-compact__title">{currentTrack.title}</span>
+                  <Artwork src={currentTrack.artworkPath} alt={currentTrack.albumTitle} size={44} />
+                </motion.div>
+
+                <div className="sn-lg-mini__meta">
+                  <MarqueeText text={currentTrack.title} className="sn-lg-mini__title" />
+                  <MarqueeText
+                    text={playbackError ? playbackError : currentTrack.artistName}
+                    className="sn-lg-mini__artist"
+                    style={playbackError ? { color: '#FF6961' } : undefined}
+                  />
+                </div>
+
+                <div className="sn-lg-mini__controls">
+                  {playbackError ? (
+                    <button
+                      type="button"
+                      className="sn-lg-mini-btn"
+                      aria-label="Retry playback"
+                      title="Retry"
+                      style={{
+                        width: 'auto',
+                        padding: '0 10px',
+                        borderRadius: 10,
+                        backgroundColor: 'rgba(10, 132, 255, 0.22)',
+                        border: '1px solid rgba(10, 132, 255, 0.45)',
+                        color: '#FFFFFF',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        gap: 4,
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        androidBridge.haptic();
+                        void retryCurrentTrack();
+                      }}
+                    >
+                      <RefreshCw size={13} />
+                      <span>Retry</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sn-lg-mini-btn"
+                      aria-label={isPlaying ? 'Pause' : 'Play'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        androidBridge.haptic();
+                        togglePlayPause();
+                      }}
+                    >
+                      <AnimatedPlayIcon isPlaying={isPlaying} size={20} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="sn-lg-mini-btn"
-                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                    aria-label="Next track"
                     onClick={(e) => {
                       e.stopPropagation();
                       androidBridge.haptic();
-                      togglePlayPause();
+                      nextTrack();
                     }}
                   >
-                    {isPlaying ? (
-                      <Pause size={20} fill="#FFFFFF" strokeWidth={0} />
-                    ) : (
-                      <Play size={20} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
-                    )}
+                    <FastForward size={20} fill="#FFFFFF" strokeWidth={0} />
                   </button>
-                </motion.div>
-              ) : (
-                <button
-                  type="button"
-                  className="sn-lg-mini-compact sn-lg-mini-compact--idle"
-                  aria-label="Library"
-                  onClick={() => {
-                    androidBridge.haptic();
-                    navigate('library');
-                  }}
-                >
-                  <ListMusic size={18} style={{ color: 'var(--accent-primary)' }} />
-                  <span className="sn-lg-mini-compact__title">SONORA Library</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                className={`sn-lg-orb ${!isRootRoute || current.route === 'search' ? 'sn-lg-orb--accent-stroke' : ''}`.trim()}
-                aria-label="Search"
-                onClick={() => {
-                  androidBridge.haptic();
-                  navigate('search');
-                }}
-              >
-                <Search size={22} />
-              </button>
-            </nav>
-          ) : (
-            /* EXPANDED DOCK: Floating Full Liquid Glass Mini-Player + [5-Tab Capsule] + [Detached Search Orb] (Screenshots 1, 3, 4, 7, 9) */
-            <>
-              <AnimatePresence>
-                {currentTrack && !nowPlayingOpen && (
-                  <motion.div
-                    key="lg-mini-expanded"
-                    role="region"
-                    aria-label="Mini player"
-                    className="sn-lg-mini"
-                    style={{ backgroundColor: palette.surfaceTint || undefined }}
-                    initial={motionSafe ? { opacity: 0, y: 14 } : undefined}
-                    animate={motionSafe ? { opacity: 1, y: 0 } : undefined}
-                    exit={motionSafe ? { opacity: 0, y: 10 } : undefined}
-                    transition={SONORA_SPRING}
-                    drag={motionSafe ? 'x' : false}
-                    dragConstraints={{ left: 0, right: 0 }}
-                    dragElastic={0.22}
-                    onDragEnd={(_, info) => {
-                      if (info.offset.x < -64) {
-                        androidBridge.haptic();
-                        nextTrack();
-                      } else if (info.offset.x > 64) {
-                        androidBridge.haptic();
-                        previousTrack();
-                      }
-                    }}
-                    onClick={() => {
-                      androidBridge.haptic();
-                      setNowPlayingOpen(true);
-                    }}
-                  >
-                    <motion.div
-                      layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
-                      transition={SONORA_SPRING_SHEET}
-                      className="sn-lg-mini__art"
-                    >
-                      <Artwork src={currentTrack.artworkPath} alt={currentTrack.albumTitle} size={44} />
-                    </motion.div>
-
-                    <div className="sn-lg-mini__meta">
-                      <span className="sn-lg-mini__title">{currentTrack.title}</span>
-                      <span
-                        className="sn-lg-mini__artist"
-                        style={playbackError ? { color: '#FF453A' } : undefined}
-                      >
-                        {playbackError ? playbackError : currentTrack.artistName}
-                      </span>
-                    </div>
-
-                    <div className="sn-lg-mini__controls">
-                      {playbackError ? (
-                        <button
-                          type="button"
-                          className="sn-lg-mini-btn"
-                          aria-label="Retry playback"
-                          title="Retry"
-                          style={{
-                            width: 'auto',
-                            padding: '0 10px',
-                            borderRadius: 10,
-                            backgroundColor: 'rgba(10, 132, 255, 0.22)',
-                            border: '1px solid rgba(10, 132, 255, 0.45)',
-                            color: '#FFFFFF',
-                            fontSize: 12,
-                            fontWeight: 600,
-                            gap: 4,
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            androidBridge.haptic();
-                            void retryCurrentTrack();
-                          }}
-                        >
-                          <RefreshCw size={13} />
-                          <span>Retry</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="sn-lg-mini-btn"
-                          aria-label={isPlaying ? 'Pause' : 'Play'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            androidBridge.haptic();
-                            togglePlayPause();
-                          }}
-                        >
-                          {isPlaying ? (
-                            <Pause size={21} fill="#FFFFFF" strokeWidth={0} />
-                          ) : (
-                            <Play size={21} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
-                          )}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="sn-lg-mini-btn"
-                        aria-label="Next track"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          androidBridge.haptic();
-                          nextTrack();
-                        }}
-                      >
-                        <FastForward size={21} fill="#FFFFFF" strokeWidth={0} />
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              <nav className="sn-lg-nav-row" aria-label="Mobile navigation">
-                <div className="sn-lg-capsule">
-                  {(
-                    [
-                      {
-                        id: 'home',
-                        label: 'Home',
-                        active: current.route === 'home',
-                        icon: <Home size={20} fill={current.route === 'home' ? 'currentColor' : 'none'} />,
-                        onSelect: () => navigate('home'),
-                      },
-                      {
-                        id: 'explore',
-                        label: 'Explore',
-                        active: isExploreActive,
-                        icon: <LayoutGrid size={20} fill={isExploreActive ? 'currentColor' : 'none'} />,
-                        onSelect: () => navigate('discover', { entityId: 'explore' }),
-                      },
-                      {
-                        id: 'library',
-                        label: 'Library',
-                        active: current.route === 'library',
-                        icon: <ListMusic size={20} />,
-                        onSelect: () => navigate('library'),
-                      },
-                      {
-                        id: 'friends',
-                        label: 'Friends',
-                        active: current.route === 'friends-activity',
-                        icon: <Users size={20} />,
-                        onSelect: () => navigate('friends-activity'),
-                      },
-                      {
-                        id: 'ranks',
-                        label: 'Ranks',
-                        active: isRanksActive,
-                        icon: <Trophy size={20} fill={isRanksActive ? 'currentColor' : 'none'} />,
-                        onSelect: () => navigate('discover', { entityId: 'ranks' }),
-                      },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      className={`sn-lg-tab ${tab.active ? 'sn-lg-tab--active' : ''}`.trim()}
-                      aria-current={tab.active ? 'page' : undefined}
-                      onClick={() => {
-                        androidBridge.haptic();
-                        tab.onSelect();
-                      }}
-                    >
-                      {tab.active && (
-                        <motion.span
-                          layoutId={motionSafe ? 'sonora-lg-active-bubble' : undefined}
-                          transition={SONORA_SPRING}
-                          className="sn-lg-tab__bubble"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="sn-lg-tab__icon">{tab.icon}</span>
-                      <span className="sn-lg-tab__label">{tab.label}</span>
-                    </button>
-                  ))}
                 </div>
 
-                <button
-                  type="button"
-                  className={`sn-lg-search-orb ${current.route === 'search' ? 'sn-lg-search-orb--active' : ''}`.trim()}
-                  aria-label="Search"
-                  aria-current={current.route === 'search' ? 'page' : undefined}
-                  onClick={() => {
-                    androidBridge.haptic();
-                    navigate('search');
+                {/* 2px Glowing Progress Hairline */}
+                <div
+                  className="sn-lg-mini__progress-hairline"
+                  data-mini-progress="true"
+                  aria-hidden="true"
+                >
+                  <div
+                    className="sn-lg-mini__progress-hairline-fill"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <nav className="sn-lg-edge-dock" aria-label="Mobile navigation">
+            <div className="sn-lg-edge-dock__track">
+              {hasActiveDockTab && (
+                <div
+                  className="sn-lg-edge-dock__slider"
+                  aria-hidden="true"
+                  style={{
+                    transform: `translateX(${activeTabIndex * 100}%)`,
                   }}
                 >
-                  <Search size={23} />
+                  <div className="sn-lg-edge-dock__slider-inner" />
+                </div>
+              )}
+
+              {dockTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`sn-lg-edge-tab ${tab.active ? 'sn-lg-edge-tab--active' : ''}`.trim()}
+                  aria-current={tab.active ? 'page' : undefined}
+                  onClick={() => {
+                    androidBridge.haptic();
+                    tab.onSelect();
+                  }}
+                >
+                  <span className="sn-lg-edge-tab__icon">{tab.icon}</span>
+                  <span className="sn-lg-edge-tab__label">{tab.label}</span>
                 </button>
-              </nav>
-            </>
-          )}
+              ))}
+            </div>
+          </nav>
         </div>
 
         {/* Full-Screen Immersive Now Playing Sheet */}

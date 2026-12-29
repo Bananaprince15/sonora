@@ -53,7 +53,9 @@ describe('SONORA v0.5.3 targeted fixes', () => {
       <MobileNowPlayingSheet open={true} palette={DEFAULT_SONORA_PALETTE} onClose={() => {}} />
     );
 
-    expect(container.querySelector('canvas')).toBeNull();
+    expect(container.querySelector('canvas:not([data-fluid-mesh="true"])')).toBeNull();
+    expect(container.querySelector('.sn-visualizer')).toBeNull();
+    expect(screen.queryByLabelText(/audio .* visualizer/i)).toBeNull();
     expect(screen.queryByLabelText(/Cycle Full Cover, Vinyl/i)).toBeNull();
     expect(screen.getAllByText('Starboy').length).toBeGreaterThan(0);
     expect(screen.getByText('HTTP 403 from stream host')).toBeInTheDocument();

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   Loader2,
+  Play,
   Plus,
   RefreshCw,
   Settings,
@@ -12,6 +13,7 @@ import { SonoraLogo } from '@/components/brand/SonoraLogo';
 import { AlbumDetailSheet } from '@/components/home/AlbumDetailSheet';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { SegmentedControl, TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
+import { MarqueeText } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
 import {
   CHART_REGIONS,
@@ -32,7 +34,12 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { type ChartRegion, useUiStore } from '@/stores/uiStore';
 import type { Track } from '@/types/domain';
 import { getTimeGreeting } from '@/utils/format';
-import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
+import {
+  SONORA_SPRING_SNAPPY,
+  STAGGER_CONTAINER,
+  STAGGER_ITEM,
+  useMotionSafe,
+} from '@/utils/motion';
 
 function chartSongToCatalog(song: ChartSong) {
   return {
@@ -328,7 +335,7 @@ export const HomePage: React.FC = () => {
           <section className="sn-oled-section" aria-label="Top Albums">
             <div className="sn-oled-section__row">
               <div>
-                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.4px' }}>
+                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.03em' }}>
                   Top Albums
                 </h2>
                 <p className="sn-oled-section__eyebrow">
@@ -340,40 +347,84 @@ export const HomePage: React.FC = () => {
             </div>
 
             {loading && topAlbums.length === 0 ? (
-              <div className="sn-oled-rail">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div key={i} className="sn-chart-album-card" style={{ pointerEvents: 'none' }}>
-                    <div className="sn-shimmer-card" style={{ width: 156, height: 156 }} />
-                    <div className="sn-shimmer-card" style={{ width: '82%', height: 14 }} />
-                    <div className="sn-shimmer-card" style={{ width: '58%', height: 12 }} />
-                  </div>
-                ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="sn-shimmer-card" style={{ width: '100%', height: 108, borderRadius: 16 }} />
+                <div className="sn-oled-rail">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="sn-chart-album-card" style={{ pointerEvents: 'none' }}>
+                      <div className="sn-shimmer-card" style={{ width: 156, height: 156 }} />
+                      <div className="sn-shimmer-card" style={{ width: '82%', height: 14 }} />
+                      <div className="sn-shimmer-card" style={{ width: '58%', height: 12 }} />
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : (
-              <div className="sn-oled-rail">
-                {topAlbums.map((album, idx) => (
+              <>
+                {topAlbums[0] && (
                   <motion.button
-                    key={album.id}
                     type="button"
-                    whileTap={motionSafe ? { scale: 0.96 } : undefined}
+                    data-featured-hero="true"
+                    className="sn-home-featured-hero"
+                    initial={motionSafe ? { opacity: 0, y: 12, scale: 0.985 } : undefined}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    whileTap={motionSafe ? { scale: 0.975 } : undefined}
                     transition={SONORA_SPRING_SNAPPY}
-                    className="sn-chart-album-card"
                     onClick={() => {
                       triggerLightHaptic();
-                      setSelectedAlbum(album);
+                      setSelectedAlbum(topAlbums[0]!);
                     }}
                   >
-                    <div className="sn-chart-album-card__art">
-                      <Artwork src={album.artworkUrl} alt={album.title} size={156} />
-                      <span className="sn-chart-rank-badge">#{idx + 1}</span>
+                    <div className="sn-home-featured-hero__art">
+                      <Artwork src={topAlbums[0].artworkUrl} alt={topAlbums[0].title} size={84} />
                     </div>
-                    <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
-                      {album.title}
+                    <div className="sn-home-featured-hero__body">
+                      <span className="sn-home-featured-hero__badge">#1 TOP ALBUM</span>
+                      <MarqueeText
+                        text={topAlbums[0].title}
+                        className="sn-home-featured-hero__title"
+                      />
+                      <span className="sn-home-featured-hero__artist">
+                        {topAlbums[0].artist}
+                      </span>
+                    </div>
+                    <span className="sn-home-featured-hero__play" aria-hidden="true">
+                      <Play size={18} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
                     </span>
-                    <span className="sn-oled-square-sub">{album.artist}</span>
                   </motion.button>
-                ))}
-              </div>
+                )}
+
+                <motion.div
+                  className="sn-oled-rail"
+                  variants={motionSafe ? STAGGER_CONTAINER : undefined}
+                  initial={motionSafe ? 'hidden' : undefined}
+                  animate={motionSafe ? 'show' : undefined}
+                >
+                  {topAlbums.slice(1).map((album, idx) => (
+                    <motion.button
+                      key={album.id}
+                      type="button"
+                      variants={motionSafe ? STAGGER_ITEM : undefined}
+                      whileTap={motionSafe ? { scale: 0.96 } : undefined}
+                      transition={SONORA_SPRING_SNAPPY}
+                      className="sn-chart-album-card sn-chart-album-card--glass"
+                      onClick={() => {
+                        triggerLightHaptic();
+                        setSelectedAlbum(album);
+                      }}
+                    >
+                      <div className="sn-chart-album-card__art">
+                        <Artwork src={album.artworkUrl} alt={album.title} size={140} />
+                        <span className="sn-chart-rank-badge">#{idx + 2}</span>
+                      </div>
+                      <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
+                        {album.title}
+                      </span>
+                      <span className="sn-oled-square-sub">{album.artist}</span>
+                    </motion.button>
+                  ))}
+                </motion.div>
+              </>
             )}
           </section>
 
@@ -471,14 +522,14 @@ export const HomePage: React.FC = () => {
                   <button
                     key={`byp-${album.id}`}
                     type="button"
-                    className="sn-chart-album-card"
+                    className="sn-chart-album-card sn-chart-album-card--glass"
                     onClick={() => {
                       triggerLightHaptic();
                       setSelectedAlbum(album);
                     }}
                   >
                     <div className="sn-chart-album-card__art">
-                      <Artwork src={album.artworkUrl} alt={album.title} size={156} />
+                      <Artwork src={album.artworkUrl} alt={album.title} size={140} />
                     </div>
                     <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
                       {album.title}
@@ -494,7 +545,7 @@ export const HomePage: React.FC = () => {
           {popularReleases.length > 0 && (
             <section className="sn-oled-section" aria-label="Popular Releases">
               <div>
-                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.4px' }}>
+                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.03em' }}>
                   Popular Releases
                 </h2>
                 <p className="sn-oled-section__eyebrow">
@@ -506,14 +557,14 @@ export const HomePage: React.FC = () => {
                   <button
                     key={`pop-${album.id}`}
                     type="button"
-                    className="sn-chart-album-card"
+                    className="sn-chart-album-card sn-chart-album-card--glass"
                     onClick={() => {
                       triggerLightHaptic();
                       setSelectedAlbum(album);
                     }}
                   >
                     <div className="sn-chart-album-card__art">
-                      <Artwork src={album.artworkUrl} alt={album.title} size={156} />
+                      <Artwork src={album.artworkUrl} alt={album.title} size={140} />
                     </div>
                     <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
                       {album.title}

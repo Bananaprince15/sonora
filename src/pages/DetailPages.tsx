@@ -22,7 +22,7 @@ import {
   ShelfSection,
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
-import { Button, EmptyState, Input, Modal, Switch } from '@/components/ui';
+import { Button, EmptyState, Input, MarqueeText, Modal, Switch } from '@/components/ui';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
@@ -31,7 +31,136 @@ import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { SmartRuleIpc, TrackRecordIpc } from '@/types/ipc';
+import { resolveArtworkSrc } from '@/utils/artwork';
+import {
+  type AmbientPalette,
+  DEFAULT_SONORA_PALETTE,
+  extractArtworkPalette,
+} from '@/utils/colorExtract';
 import { formatDuration } from '@/utils/format';
+import { useMotionSafe } from '@/utils/motion';
+
+const ParallaxDetailHero: React.FC<{
+  typeLabel: string;
+  title: string;
+  artworkSrc?: string | null;
+  fallbackIcon: React.ReactNode;
+  meta: React.ReactNode;
+}> = ({ typeLabel, title, artworkSrc, fallbackIcon, meta }) => {
+  const motionSafe = useMotionSafe();
+  const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
+  const [scrollY, setScrollY] = useState(0);
+  const resolved = resolveArtworkSrc(artworkSrc, 'full');
+
+  useEffect(() => {
+    let active = true;
+    void extractArtworkPalette(artworkSrc, title).then((p) => {
+      if (active) setPalette(p);
+    });
+    return () => {
+      active = false;
+    };
+  }, [artworkSrc, title]);
+
+  useEffect(() => {
+    const scroller = document.querySelector('.sn-mobile-scroll');
+    if (!scroller) return;
+    const onScroll = () => setScrollY(scroller.scrollTop);
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const stickyOpacity = Math.max(0, Math.min(1, (scrollY - 120) / 80));
+  const parallaxY = motionSafe ? Math.max(-24, -scrollY * 0.2) : 0;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {stickyOpacity > 0.08 && (
+        <div
+          className="sn-parallax-sticky-bar"
+          style={{ opacity: stickyOpacity, borderRadius: 12 }}
+        >
+          <MarqueeText
+            text={title}
+            style={{ fontSize: 15, fontWeight: 700, color: '#FFFFFF', letterSpacing: '-0.02em' }}
+          />
+          <span style={{ fontSize: 12, color: palette.vibrantHex, fontWeight: 600 }}>
+            {typeLabel}
+          </span>
+        </div>
+      )}
+      <div
+        className="sn-parallax-hero"
+        style={{
+          backgroundColor: '#09090B',
+          backgroundImage: `linear-gradient(180deg, ${palette.darkVibrantHex} 0%, #09090B 95%)`,
+          border: '1px solid rgba(255,255,255,0.1)',
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+        }}
+      >
+        <div
+          className="sn-parallax-hero__art"
+          style={{ transform: `translate3d(0, ${parallaxY}px, 0)` }}
+        >
+          {resolved ? (
+            <img src={resolved} alt={title} />
+          ) : (
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                backgroundColor: '#141418',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'rgba(255,255,255,0.34)',
+              }}
+            >
+              {fallbackIcon}
+            </div>
+          )}
+        </div>
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundImage:
+              'linear-gradient(180deg, rgba(9,9,11,0.08) 0%, rgba(9,9,11,0.36) 56%, #09090B 98%)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          className="sn-parallax-hero__content"
+          style={{ position: 'absolute', left: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', gap: 4 }}
+        >
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              letterSpacing: '0.06em',
+              textTransform: 'uppercase',
+              color: palette.vibrantHex,
+            }}
+          >
+            {typeLabel}
+          </span>
+          <MarqueeText
+            as="h1"
+            text={title}
+            style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.03em', color: '#FFFFFF', lineHeight: 1.1 }}
+          />
+          <div
+            className="sn-tabular"
+            style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13, color: 'rgba(255,255,255,0.68)' }}
+          >
+            {meta}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const PlaylistDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
@@ -413,12 +542,11 @@ export const ArtistDetailPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <EntityHeader
+      <ParallaxDetailHero
         typeLabel="Artist"
         title={artist.name}
         artworkSrc={artist.artworkPath}
-        circle
-        fallbackKind="artist"
+        fallbackIcon={<User size={54} />}
         meta={
           <>
             <span>{artist.albumCount} releases</span>
@@ -555,17 +683,17 @@ export const AlbumDetailPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <EntityHeader
+      <ParallaxDetailHero
         typeLabel={album.albumType.charAt(0).toUpperCase() + album.albumType.slice(1)}
         title={album.title}
         artworkSrc={album.artworkPath}
-        fallbackKind="album"
+        fallbackIcon={<Disc3 size={54} />}
         meta={
           <>
             <button
               type="button"
               className="sn-link-btn"
-              style={{ fontWeight: 700, color: 'var(--text-primary)' }}
+              style={{ fontWeight: 700, color: '#FFFFFF' }}
               onClick={() => navigate('artist-detail', { entityId: album.artistId ?? album.artistName })}
             >
               {album.artistName}

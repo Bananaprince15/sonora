@@ -23,20 +23,22 @@
   --bg-tile-hover: #1c1c22;
   --bg-obsidian-legacy: #09090b;
 
-  /* Subtle Hairline Dividers & Frosted Glass Surfaces */
+  /* Subtle Hairline Dividers & Apple Liquid Glass Surfaces */
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.18);
-  --glass-surface: rgba(255, 255, 255, 0.07);
-  --glass-surface-strong: rgba(255, 255, 255, 0.09);
-  --glass-bg: rgba(20, 20, 24, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.1);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --glass-surface: rgba(255, 255, 255, 0.08);
+  --glass-surface-strong: rgba(255, 255, 255, 0.12);
+  --glass-bg: rgba(18, 18, 22, 0.62);
+  --glass-dock-bg: rgba(18, 18, 22, 0.72);
+  --glass-player-card: rgba(255, 255, 255, 0.08);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 
   /* Crisp Pure White & Cool Secondary Typography */
   --text-primary: #ffffff;
-  --text-secondary: #9898a0;
-  --text-tertiary: #6c6c74;
+  --text-secondary: rgba(255, 255, 255, 0.64);
+  --text-tertiary: rgba(255, 255, 255, 0.44);
   --text-inverse: #ffffff;
 
   /* Primary Accent — Apple Blue (#0A84FF) */
@@ -79,17 +81,19 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* Crisp Rounded Rectangle Radii */
+  /* Crisp Rounded Rectangle Radii (no pill shapes on UI controls) */
   --radius-xs: 8px;
   --radius-sm: 10px;
   --radius-btn: 12px;
   --radius-md: 16px;
-  --radius-lg: 16px;
-  --radius-full: 9999px;
+  --radius-lg: 18px;
+  --radius-full: 14px;
 
-  /* Crisp Spring & Standard Motion */
+  /* Crisp Spring & Liquid Motion */
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-liquid: cubic-bezier(0.32, 1.18, 0.4, 1);
+  --ease-artwork-breathe: cubic-bezier(0.22, 1.25, 0.36, 1);
   --duration-fast: 140ms;
   --duration-normal: 200ms;
   --duration-slow: 280ms;

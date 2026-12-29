@@ -10,3 +10,4 @@ export { Modal, type ModalProps } from './Modal';
 export { ToastViewport } from './ToastViewport';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { Tooltip, type TooltipProps } from './Tooltip';
+export { MarqueeText, type MarqueeTextProps } from './MarqueeText';

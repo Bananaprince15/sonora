@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, Disc3, Heart, Loader2, Play, Settings, X } from 'lucide-react';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
+import { MarqueeText } from '@/components/ui';
 import {
   fetchOfficialAlbumDetail,
   type AlbumDetailTrack,
@@ -16,6 +17,11 @@ import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
+import {
+  type AmbientPalette,
+  DEFAULT_SONORA_PALETTE,
+  extractArtworkPalette,
+} from '@/utils/colorExtract';
 import { formatDuration } from '@/utils/format';
 import { SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motion';
 
@@ -37,6 +43,10 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
   const [tracks, setTracks] = useState<AlbumDetailTrack[]>([]);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [pullZoom, setPullZoom] = useState(0);
+  const touchStartYRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     if (!album) {
@@ -44,6 +54,9 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
       setMeta(null);
       setError(null);
       setStreamError(null);
+      setPalette(DEFAULT_SONORA_PALETTE);
+      setScrollTop(0);
+      setPullZoom(0);
       return;
     }
     let active = true;
@@ -51,6 +64,10 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
     setLoading(true);
     setError(null);
     setStreamError(null);
+    setScrollTop(0);
+    void extractArtworkPalette(album.artworkUrl, `${album.title}-${album.artist}`).then((p) => {
+      if (active) setPalette(p);
+    });
     void fetchOfficialAlbumDetail(album.collectionId, album)
       .then((res) => {
         if (!active) return;
@@ -72,7 +89,9 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
   const handlePlayTrack = async (track: AlbumDetailTrack) => {
     triggerLightHaptic();
     if (getAllConfiguredServerUrls().length === 0) {
-      setStreamError('No Server URL configured. Open Settings to connect your server for full-length playback.');
+      setStreamError(
+        'No Server URL configured. Open Settings to connect your server for full-length playback.'
+      );
       return;
     }
     setResolvingId(track.id);
@@ -90,10 +109,12 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
       } else {
         const msg = res.error ?? 'Could not match an official audio stream.';
         setStreamError(msg);
-        usePlayerStore.getState().showFailedTrack(
-          officialTrackToDomain(track, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
-          msg
-        );
+        usePlayerStore
+          .getState()
+          .showFailedTrack(
+            officialTrackToDomain(track, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
+            msg
+          );
       }
     } catch (err) {
       setStreamError(err instanceof Error ? err.message : 'Playback failed.');
@@ -103,6 +124,10 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
   };
 
   const yearLabel = meta?.releaseDate ? meta.releaseDate.slice(0, 4) : null;
+  const stickyTitleOpacity = Math.max(0, Math.min(1, (scrollTop - 130) / 80));
+  const artScale = motionSafe ? 1 + Math.min(0.18, pullZoom / 260) : 1;
+  const artParallaxY = motionSafe ? Math.max(-28, -scrollTop * 0.22) : 0;
+  const accentHex = palette.vibrantHex || '#0A84FF';
 
   return (
     <AnimatePresence>
@@ -120,25 +145,45 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
             role="dialog"
             aria-label={meta?.title ?? album.title}
             className="sn-album-sheet"
+            style={{
+              backgroundColor: '#09090B',
+              backgroundImage: `linear-gradient(180deg, ${palette.darkVibrantHex} 0%, #09090B 44%, #09090B 100%)`,
+            }}
             initial={motionSafe ? { y: '100%' } : undefined}
             animate={motionSafe ? { y: 0 } : undefined}
             exit={motionSafe ? { y: '100%' } : undefined}
             transition={SONORA_SPRING_SHEET}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header Bar */}
+            {/* Sticky Frosted Header with Scroll-Linked Title Crossfade */}
             <div
+              className="sn-parallax-sticky-bar"
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '12px 16px 8px',
-                borderBottom: '1px solid rgba(255,255,255,0.08)',
+                backgroundColor:
+                  stickyTitleOpacity > 0.1
+                    ? `rgba(9, 9, 11, ${(0.55 + stickyTitleOpacity * 0.28).toFixed(2)})`
+                    : 'rgba(9, 9, 11, 0.34)',
+                borderBottomColor: `rgba(255, 255, 255, ${(0.04 + stickyTitleOpacity * 0.08).toFixed(2)})`,
               }}
             >
-              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                Album
-              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {stickyTitleOpacity > 0.15 ? (
+                  <MarqueeText
+                    text={meta?.title ?? album.title}
+                    style={{
+                      opacity: stickyTitleOpacity,
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: '#FFFFFF',
+                      letterSpacing: '-0.02em',
+                    }}
+                  />
+                ) : (
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.64)' }}>
+                    Album
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 aria-label="Close album details"
@@ -147,77 +192,116 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                   width: 34,
                   height: 34,
                   borderRadius: 10,
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  backgroundColor: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  backgroundColor: 'rgba(255,255,255,0.08)',
                   color: '#FFFFFF',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   cursor: 'pointer',
+                  flexShrink: 0,
                 }}
               >
                 <X size={16} />
               </button>
             </div>
 
-            <div className="sn-album-sheet__scroll">
-              {/* Album Hero */}
-              <div style={{ display: 'flex', gap: 14, alignItems: 'center', padding: '16px 0' }}>
+            <div
+              className="sn-album-sheet__scroll"
+              style={{ padding: '0 16px 20px' }}
+              onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+              onTouchStart={(e) => {
+                if (e.currentTarget.scrollTop <= 1) {
+                  touchStartYRef.current = e.touches[0]?.clientY ?? null;
+                } else {
+                  touchStartYRef.current = null;
+                }
+              }}
+              onTouchMove={(e) => {
+                if (touchStartYRef.current === null || e.currentTarget.scrollTop > 1) return;
+                const dy = (e.touches[0]?.clientY ?? touchStartYRef.current) - touchStartYRef.current;
+                if (dy > 0) setPullZoom(Math.min(120, dy * 0.6));
+              }}
+              onTouchEnd={() => {
+                touchStartYRef.current = null;
+                setPullZoom(0);
+              }}
+            >
+              {/* Parallax Full-Bleed Hero Artwork with Ambient Wash into #09090B */}
+              <div className="sn-parallax-hero" style={{ marginTop: 12 }}>
                 <div
+                  className="sn-parallax-hero__art"
                   style={{
-                    width: 108,
-                    height: 108,
-                    borderRadius: 12,
-                    overflow: 'hidden',
-                    backgroundColor: '#1c1c22',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    flexShrink: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    transform: `translate3d(0, ${artParallaxY}px, 0) scale(${artScale})`,
+                    transition: pullZoom === 0 ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
                   }}
                 >
                   {meta?.artworkUrl ? (
-                    <img
-                      src={meta.artworkUrl}
-                      alt={meta.title}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                    />
+                    <img src={meta.artworkUrl} alt={meta.title} />
                   ) : (
-                    <Disc3 size={34} color="rgba(255,255,255,0.35)" />
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        backgroundColor: '#141418',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Disc3 size={54} color="rgba(255,255,255,0.32)" />
+                    </div>
                   )}
                 </div>
-
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    backgroundImage:
+                      'linear-gradient(180deg, rgba(9,9,11,0.06) 0%, rgba(9,9,11,0.32) 55%, #09090B 98%)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <div
+                  className="sn-parallax-hero__content"
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <MarqueeText
+                    as="h2"
+                    text={meta?.title ?? album.title}
                     style={{
-                      fontSize: 18,
-                      fontWeight: 700,
-                      letterSpacing: '-0.3px',
+                      fontSize: 24,
+                      fontWeight: 800,
+                      letterSpacing: '-0.03em',
                       color: '#FFFFFF',
-                      lineHeight: 1.2,
+                      lineHeight: 1.15,
                     }}
-                  >
-                    {meta?.title}
-                  </div>
-                  <div style={{ fontSize: 14, fontWeight: 500, color: '#0A84FF' }}>
+                  />
+                  <div style={{ fontSize: 15, fontWeight: 600, color: accentHex }}>
                     {meta?.artist}
                   </div>
-                  <div
-                    className="sn-tabular"
-                    style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}
-                  >
+                  <div className="sn-tabular" style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.68)' }}>
                     {[meta?.genre, yearLabel, tracks.length > 0 ? `${tracks.length} tracks` : null]
                       .filter(Boolean)
                       .join(' · ')}
                   </div>
-                  <div style={{ marginTop: 6 }}>
+                  <div style={{ marginTop: 8 }}>
                     <TactileButton
                       variant="primary"
                       size="sm"
                       disabled={tracks.length === 0 || resolvingId !== null}
                       loading={tracks.length > 0 && resolvingId === tracks[0]?.id}
                       leftIcon={<Play size={14} fill="#FFFFFF" strokeWidth={0} />}
+                      style={{ backgroundColor: accentHex, borderColor: accentHex }}
                       onClick={() => {
                         if (tracks[0]) void handlePlayTrack(tracks[0]);
                       }}
@@ -308,7 +392,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                             background: 'transparent',
                             textAlign: 'left',
                             cursor: 'pointer',
-                            color: isPlayingThis ? '#0A84FF' : '#FFFFFF',
+                            color: isPlayingThis ? accentHex : '#FFFFFF',
                           }}
                         >
                           <span
@@ -317,7 +401,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                               width: 24,
                               textAlign: 'center',
                               fontSize: 13,
-                              color: isPlayingThis ? '#0A84FF' : 'var(--text-secondary)',
+                              color: isPlayingThis ? accentHex : 'var(--text-secondary)',
                               flexShrink: 0,
                             }}
                           >
@@ -342,7 +426,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                             <div
                               style={{
                                 fontSize: 12.5,
-                                color: 'var(--text-secondary)',
+                                color: 'rgba(255,255,255,0.64)',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
@@ -353,7 +437,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                           </div>
                           <span
                             className="sn-tabular"
-                            style={{ fontSize: 12.5, color: 'var(--text-secondary)', flexShrink: 0 }}
+                            style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.6)', flexShrink: 0 }}
                           >
                             {t.durationMs > 0 ? formatDuration(t.durationMs) : ''}
                           </span>
@@ -373,7 +457,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                             borderRadius: 10,
                             border: 'none',
                             background: 'transparent',
-                            color: isLiked ? '#0A84FF' : 'rgba(255,255,255,0.55)',
+                            color: isLiked ? accentHex : 'rgba(255,255,255,0.55)',
                             display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -381,7 +465,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                             flexShrink: 0,
                           }}
                         >
-                          <Heart size={16} fill={isLiked ? '#0A84FF' : 'none'} />
+                          <Heart size={16} fill={isLiked ? accentHex : 'none'} />
                         </button>
                       </div>
                     );
