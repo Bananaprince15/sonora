@@ -10,17 +10,19 @@ export interface ToastItem {
   durationMs: number;
 }
 
+export type ChartRegion = 'lk' | 'in' | 'us' | 'gb';
+
 export const SONORA_ACCENT_SWATCHES: { hex: string; label: string }[] = [
-  { hex: '#ff7a3d', label: 'Sunset Coral' },
-  { hex: '#fa2d48', label: 'Crimson Rose' },
-  { hex: '#a78bfa', label: 'Soft Lavender' },
-  { hex: '#4da3ff', label: 'Sky Blue' },
+  { hex: '#0a84ff', label: 'Apple Blue' },
+  { hex: '#30d158', label: 'Signal Green' },
+  { hex: '#32ade6', label: 'Ice Cyan' },
   { hex: '#2dd4bf', label: 'Mint Teal' },
-  { hex: '#7ed957', label: 'Spring Lime' },
-  { hex: '#fbbf24', label: 'Warm Gold' },
+  { hex: '#ff9f0a', label: 'Warm Amber' },
+  { hex: '#f59e0b', label: 'Studio Gold' },
+  { hex: '#e5e7eb', label: 'Graphite Silver' },
 ];
 
-const UI_PREFS_KEY = 'sonora.ui_prefs.v4';
+const UI_PREFS_KEY = 'sonora.ui_prefs.v5';
 
 interface PersistedUiPrefs {
   liteMode: boolean;
@@ -37,12 +39,14 @@ interface PersistedUiPrefs {
   autoplaySimilar: boolean;
   skipSilence: boolean;
   autoUpdate: boolean;
+  chartRegion: ChartRegion;
+  hideDjRemixes: boolean;
 }
 
 const DEFAULT_PREFS: PersistedUiPrefs = {
   liteMode: false,
-  christmasSnow: true,
-  accentHex: '#fa2d48',
+  christmasSnow: false,
+  accentHex: '#0a84ff',
   feelTheBeat: false,
   coverMovesWithBass: true,
   coloursFromCover: true,
@@ -54,14 +58,16 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   autoplaySimilar: true,
   skipSilence: false,
   autoUpdate: true,
+  chartRegion: 'lk',
+  hideDjRemixes: true,
 };
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '').trim();
-  if (clean.length !== 6) return `rgba(250, 45, 72, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16) || 250;
-  const g = parseInt(clean.slice(2, 4), 16) || 45;
-  const b = parseInt(clean.slice(4, 6), 16) || 72;
+  if (clean.length !== 6) return `rgba(10, 132, 255, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16) || 10;
+  const g = parseInt(clean.slice(2, 4), 16) || 132;
+  const b = parseInt(clean.slice(4, 6), 16) || 255;
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
@@ -71,8 +77,8 @@ export function applyUiPrefsToDom(prefs: Pick<PersistedUiPrefs, 'accentHex' | 'l
   root.style.setProperty('--accent-primary', prefs.accentHex);
   root.style.setProperty('--accent-hover', prefs.accentHex);
   root.style.setProperty('--accent-coral', prefs.accentHex);
-  root.style.setProperty('--accent-soft', hexToRgba(prefs.accentHex, 0.18));
-  root.style.setProperty('--accent-soft-hover', hexToRgba(prefs.accentHex, 0.26));
+  root.style.setProperty('--accent-soft', hexToRgba(prefs.accentHex, 0.16));
+  root.style.setProperty('--accent-soft-hover', hexToRgba(prefs.accentHex, 0.24));
   if (prefs.liteMode) {
     root.setAttribute('data-lite-mode', 'true');
   } else {
@@ -152,6 +158,8 @@ export const useUiStore = create<UiState>((set, get) => ({
         autoplaySimilar: patch.autoplaySimilar ?? state.autoplaySimilar,
         skipSilence: patch.skipSilence ?? state.skipSilence,
         autoUpdate: patch.autoUpdate ?? state.autoUpdate,
+        chartRegion: patch.chartRegion ?? state.chartRegion,
+        hideDjRemixes: patch.hideDjRemixes ?? state.hideDjRemixes,
       };
       savePrefs(next);
       applyUiPrefsToDom(next);

@@ -97,6 +97,10 @@ interface NativeAndroidInterface {
   getOfflineAudioPath?: (trackId: string) => string;
   getListeningStatsJson?: () => string;
   recordListeningEvent?: (eventJson: string) => void;
+  fetchAppleCharts?: (requestId: string, regionCode: string) => void;
+  fetchItunesAlbumLookup?: (requestId: string, collectionId: string) => void;
+  getCacheSummaryJson?: () => string;
+  clearAppCache?: () => string;
 }
 
 declare global {
@@ -234,7 +238,14 @@ export const androidBridge = {
     return androidBridge.isAndroid() || window.innerWidth <= 820;
   },
 
-  getDeviceInfo(): { sdkInt: number; release: string; model: string; manufacturer?: string } | null {
+  getDeviceInfo(): {
+    sdkInt: number;
+    release: string;
+    model: string;
+    manufacturer?: string;
+    versionName?: string;
+    versionCode?: number;
+  } | null {
     const res = invokeNative('getPlatformMetaJson');
     if (!res.called || !res.value) return null;
     try {
@@ -244,6 +255,8 @@ export const androidBridge = {
         release: String(parsed.release ?? parsed.androidVersion ?? '11+'),
         model: String(parsed.model ?? parsed.device ?? 'Android'),
         manufacturer: typeof parsed.manufacturer === 'string' ? parsed.manufacturer : undefined,
+        versionName: typeof parsed.versionName === 'string' ? parsed.versionName : undefined,
+        versionCode: typeof parsed.versionCode === 'number' ? parsed.versionCode : undefined,
       };
     } catch {
       return null;
@@ -251,7 +264,14 @@ export const androidBridge = {
   },
 
   haptic(): void {
-    invokeNative('performHaptic');
+    const res = invokeNative('performHaptic');
+    if (!res.called && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(8);
+      } catch {
+        // ignore unsupported vibrate environments
+      }
+    }
   },
 
   setSystemBars(statusHex: string, navHex = '#060813'): void {
@@ -513,6 +533,43 @@ export const androidBridge = {
       invokeNative('recordListeningEvent', JSON.stringify(event));
     } catch {
       // ignore
+    }
+  },
+
+  fetchAppleCharts(requestId: string, regionCode: string): boolean {
+    return invokeNative('fetchAppleCharts', requestId, regionCode).called;
+  },
+
+  fetchItunesAlbumLookup(requestId: string, collectionId: string): boolean {
+    return invokeNative('fetchItunesAlbumLookup', requestId, collectionId).called;
+  },
+
+  getCacheSummary(): {
+    offlineBytes: number;
+    offlineCount: number;
+    lyricsBytes: number;
+    lyricsCount: number;
+  } | null {
+    try {
+      const res = invokeNative('getCacheSummaryJson');
+      if (!res.called || !res.value) return null;
+      const parsed = JSON.parse(res.value) as Record<string, unknown>;
+      return {
+        offlineBytes: Number(parsed.offlineBytes ?? 0),
+        offlineCount: Number(parsed.offlineCount ?? 0),
+        lyricsBytes: Number(parsed.lyricsBytes ?? 0),
+        lyricsCount: Number(parsed.lyricsCount ?? 0),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  clearAppCache(): boolean {
+    try {
+      return invokeNative('clearAppCache').called;
+    } catch {
+      return false;
     }
   },
 

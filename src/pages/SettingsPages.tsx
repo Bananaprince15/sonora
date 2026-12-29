@@ -1,35 +1,46 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertCircle,
   AudioLines,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Cloud,
-  Disc3,
   Download,
-  FastForward,
-  Headphones,
+  Globe,
+  HardDrive,
   Link2,
   LogIn,
   LogOut,
-  Palette,
-  Quote,
-  Radio,
   RefreshCw,
   Repeat,
-  RotateCcw,
+  Shield,
   Sliders,
   Smartphone,
-  Sparkles,
   Trash2,
+  User,
   UserPlus,
-  Wifi,
-  Zap,
+  Volume2,
 } from 'lucide-react';
-import { SonoraLogo } from '@/components/brand/SonoraLogo';
+import { AboutSonoraCard } from '@/components/settings/AboutSonoraCard';
+import {
+  AnimatedCheckSvg,
+  CollapsibleSection,
+  SegmentedControl,
+  TactileButton,
+  TactileSettingRow,
+  triggerLightHaptic,
+} from '@/components/settings/SettingsPrimitives';
 import { Badge, Button, Input, Slider, Switch } from '@/components/ui';
 import { useSystemDiagnostics } from '@/hooks/useSystemDiagnostics';
 import { androidBridge } from '@/services/androidBridge';
 import { onlineTrackToDomain } from '@/services/globalMusic';
+import {
+  CHART_REGIONS,
+  clearHomeChartsCache,
+  getHomeChartsCacheBytes,
+} from '@/services/homeCharts';
 import {
   getPersonalCloudConfig,
   importPlaylistOrStreamFromLink,
@@ -47,10 +58,12 @@ import {
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { useThemeStore } from '@/stores/themeStore';
-import { SONORA_ACCENT_SWATCHES, useUiStore } from '@/stores/uiStore';
+import { type ChartRegion, useUiStore } from '@/stores/uiStore';
 import type { AppRoute } from '@/types/domain';
+import { getDynamicAppVersion } from '@/utils/appVersion';
+import { useMotionSafe } from '@/utils/motion';
 
 const SETTINGS_TABS: { route: AppRoute; label: string }[] = [
   { route: 'settings-general', label: 'General' },
@@ -58,6 +71,19 @@ const SETTINGS_TABS: { route: AppRoute; label: string }[] = [
   { route: 'settings-privacy', label: 'Privacy' },
   { route: 'settings-account', label: 'Account' },
 ];
+
+const AUDIO_QUALITY_OPTIONS: readonly { value: 'Low' | 'High' | 'Lossless'; label: string }[] = [
+  { value: 'Low', label: 'Low' },
+  { value: 'High', label: 'High' },
+  { value: 'Lossless', label: 'Lossless' },
+];
+
+function formatBytesMb(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0.0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb < 0.1) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${mb.toFixed(1)} MB`;
+}
 
 const SettingsNavBar: React.FC<{ active: AppRoute }> = ({ active }) => {
   const navigate = useNavigationStore((s) => s.navigate);
@@ -68,7 +94,10 @@ const SettingsNavBar: React.FC<{ active: AppRoute }> = ({ active }) => {
           key={t.route}
           type="button"
           className={`sn-chip ${active === t.route ? 'sn-chip--active' : ''}`.trim()}
-          onClick={() => navigate(t.route)}
+          onClick={() => {
+            triggerLightHaptic();
+            navigate(t.route);
+          }}
         >
           {t.label}
         </button>
@@ -77,47 +106,49 @@ const SettingsNavBar: React.FC<{ active: AppRoute }> = ({ active }) => {
   );
 };
 
+type SavePhase = 'idle' | 'saving' | 'saved';
+type TestPhase = 'idle' | 'testing' | 'online' | 'failed';
+type ClearCachePhase = 'idle' | 'clearing' | 'cleared';
+
 export const GeneralSettingsPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { theme, setTheme } = useThemeStore();
+  const motionSafe = useMotionSafe();
   const {
-    liteMode,
-    christmasSnow,
-    accentHex,
-    feelTheBeat,
-    coverMovesWithBass,
-    coloursFromCover,
-    hiResOutput,
     wifiQuality,
-    mobileDataQuality,
-    downloadQuality,
-    romaniseLyrics,
-    autoplaySimilar,
-    skipSilence,
-    autoUpdate,
+    chartRegion,
+    hideDjRemixes,
     updateUiPrefs,
     pushToast,
   } = useUiStore();
   const {
     normalizationEnabled,
     setNormalizationEnabled,
+    gaplessEnabled,
+    setGaplessEnabled,
     crossfadeMs,
     setCrossfadeMs,
     setQueue,
   } = usePlayerStore();
   const { currentUser } = useLibraryStore();
+  const { totalBytes: offlineStoreBytes, hydrate: hydrateOffline } = useOfflineCacheStore();
 
   const initialCloud = getPersonalCloudConfig();
   const [apiServerUrl, setApiServerUrl] = useState(() => getConfiguredServerUrl());
   const [savedServerUrl, setSavedServerUrl] = useState(() => getConfiguredServerUrl());
   const [backupServers, setBackupServers] = useState<string[]>(() => getBackupServerUrls());
   const [newBackupUrl, setNewBackupUrl] = useState('');
-  const [testingServer, setTestingServer] = useState(false);
+
+  // Morphing button states
+  const [savePhase, setSavePhase] = useState<SavePhase>('idle');
+  const [testPhase, setTestPhase] = useState<TestPhase>('idle');
+  const [testElapsedMs, setTestElapsedMs] = useState<number | null>(null);
+  const [testShake, setTestShake] = useState(false);
   const [serverTestResult, setServerTestResult] = useState<{
     ok: boolean;
     message: string;
     checks?: RemoteServerCheck[];
   } | null>(null);
+
   const [cloudPanelOpen, setCloudPanelOpen] = useState(false);
   const [cloudUrl, setCloudUrl] = useState(initialCloud.serverUrl);
   const [cloudUser, setCloudUser] = useState(initialCloud.username);
@@ -128,23 +159,66 @@ export const GeneralSettingsPage: React.FC = () => {
   const [playlistLink, setPlaylistLink] = useState('');
   const [importingLink, setImportingLink] = useState(false);
 
+  const [clearCachePhase, setClearCachePhase] = useState<ClearCachePhase>('idle');
+  const [cacheBytes, setCacheBytes] = useState(0);
+  const [cacheCountLabel, setCacheCountLabel] = useState('');
+
+  const timersRef = useRef<number[]>([]);
+  const schedule = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(fn, ms);
+    timersRef.current.push(id);
+    return id;
+  };
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const refreshCacheUsage = () => {
+    const chartBytes = getHomeChartsCacheBytes();
+    const native = androidBridge.isAndroid() ? androidBridge.getCacheSummary() : null;
+    if (native) {
+      const total = native.offlineBytes + native.lyricsBytes + chartBytes;
+      setCacheBytes(total);
+      setCacheCountLabel(
+        `${native.offlineCount} offline track${native.offlineCount === 1 ? '' : 's'} · ${native.lyricsCount} cached lyric${native.lyricsCount === 1 ? '' : 's'}`
+      );
+    } else {
+      setCacheBytes(offlineStoreBytes + chartBytes);
+      setCacheCountLabel('Offline bookmarks, lyrics & chart cache');
+    }
+  };
+
+  useEffect(() => {
+    refreshCacheUsage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offlineStoreBytes]);
+
   const handleSaveServerUrl = () => {
-    androidBridge.haptic();
+    if (savePhase === 'saving') return;
+    setSavePhase('saving');
     const saved = saveConfiguredServerUrl(apiServerUrl);
     setApiServerUrl(saved);
     setSavedServerUrl(saved);
     setServerTestResult(null);
-    pushToast({
-      tone: saved ? 'success' : 'info',
-      title: saved ? 'Primary Server URL saved' : 'Server URL cleared',
-      description: saved || 'Enter a REST API base URL anytime to enable official track matching.',
-    });
+    setTestPhase('idle');
+    setTestElapsedMs(null);
+    schedule(() => {
+      setSavePhase('saved');
+      pushToast({
+        tone: saved ? 'success' : 'info',
+        title: saved ? 'Primary Server URL saved' : 'Server URL cleared',
+        description: saved || 'Enter a host or URL to enable official track streaming.',
+      });
+      schedule(() => setSavePhase('idle'), 1800);
+    }, 240);
   };
 
   const handleAddBackupServer = () => {
     const trimmed = newBackupUrl.trim();
     if (!trimmed) return;
-    androidBridge.haptic();
     const next = saveBackupServerUrls([...backupServers, trimmed]);
     setBackupServers(next);
     setNewBackupUrl('');
@@ -159,19 +233,37 @@ export const GeneralSettingsPage: React.FC = () => {
   };
 
   const handleTestServerConnection = async () => {
-    androidBridge.haptic();
-    setTestingServer(true);
+    if (testPhase === 'testing') return;
+    setTestPhase('testing');
+    setTestShake(false);
     setServerTestResult(null);
+    const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
       const res = await testRemoteServerConnection();
+      const elapsed =
+        typeof res.elapsedMs === 'number' && res.elapsedMs > 0
+          ? Math.round(res.elapsedMs)
+          : Math.max(
+              1,
+              Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs)
+            );
+      setTestElapsedMs(elapsed);
       setServerTestResult(res);
+      if (res.ok) {
+        setTestPhase('online');
+      } else {
+        setTestPhase('failed');
+        setTestShake(true);
+        schedule(() => setTestShake(false), 400);
+      }
     } catch (err) {
       setServerTestResult({
         ok: false,
         message: err instanceof Error ? err.message : 'Connection test failed.',
       });
-    } finally {
-      setTestingServer(false);
+      setTestPhase('failed');
+      setTestShake(true);
+      schedule(() => setTestShake(false), 400);
     }
   };
 
@@ -187,7 +279,11 @@ export const GeneralSettingsPage: React.FC = () => {
       const res = await testPersonalCloudConnection(nextCfg);
       if (res.ok) {
         savePersonalCloudConfig(nextCfg);
-        pushToast({ tone: 'success', title: 'Personal Hi-Fi Cloud connected', description: nextCfg.serverUrl });
+        pushToast({
+          tone: 'success',
+          title: 'Personal Hi-Fi Cloud connected',
+          description: nextCfg.serverUrl,
+        });
         setCloudPanelOpen(false);
       } else {
         savePersonalCloudConfig({ ...nextCfg, enabled: false });
@@ -216,108 +312,280 @@ export const GeneralSettingsPage: React.FC = () => {
     }
   };
 
-  const cycleWifiQuality = () => {
-    const order: ('Low' | 'High' | 'Lossless')[] = ['Low', 'High', 'Lossless'];
-    const next = order[(order.indexOf(wifiQuality) + 1) % order.length] ?? 'High';
-    updateUiPrefs({ wifiQuality: next });
+  const handleClearCache = () => {
+    if (clearCachePhase === 'clearing') return;
+    setClearCachePhase('clearing');
+    try {
+      clearHomeChartsCache();
+      window.sessionStorage.clear();
+    } catch {
+      // ignore
+    }
+    if (androidBridge.isAndroid()) {
+      androidBridge.clearAppCache();
+      hydrateOffline();
+    }
+    schedule(() => {
+      refreshCacheUsage();
+      setClearCachePhase('cleared');
+      pushToast({ tone: 'success', title: 'Cache cleared' });
+      schedule(() => setClearCachePhase('idle'), 1800);
+    }, 260);
   };
 
-  const cycleMobileQuality = () => {
-    const order: ('Low' | 'Normal' | 'High')[] = ['Low', 'Normal', 'High'];
-    const next = order[(order.indexOf(mobileDataQuality) + 1) % order.length] ?? 'Low';
-    updateUiPrefs({ mobileDataQuality: next });
-  };
+  const sectionAnim = (index: number) =>
+    motionSafe
+      ? {
+          initial: { opacity: 0, y: 12 },
+          animate: { opacity: 1, y: 0 },
+          transition: {
+            duration: 0.28,
+            delay: index * 0.035,
+            ease: [0.22, 1, 0.36, 1] as const,
+          },
+        }
+      : {};
 
-  const cycleDownloadQuality = () => {
-    updateUiPrefs({ downloadQuality: downloadQuality === 'High' ? 'Lossless' : 'High' });
-  };
+  const statusDotClass =
+    testPhase === 'online'
+      ? 'sn-status-dot sn-status-dot--online'
+      : testPhase === 'testing'
+        ? 'sn-status-dot sn-status-dot--testing'
+        : testPhase === 'failed'
+          ? 'sn-status-dot sn-status-dot--failed'
+          : savedServerUrl
+            ? 'sn-status-dot sn-status-dot--online'
+            : 'sn-status-dot';
+
+  const storageFillPct = Math.min(100, Math.max(cacheBytes > 0 ? 6 : 0, (cacheBytes / (250 * 1024 * 1024)) * 100));
 
   return (
     <div className="sn-oled-page">
-      <div className="sn-settings-col">
+      <div className="sn-settings-col" style={{ gap: 22 }}>
         <h1 className="sn-oled-display-title">Settings</h1>
 
-        {/* Account Sign-In Card */}
-        <section className="sn-ios-card">
-          <button
-            type="button"
-            className="sn-ios-row sn-ios-row--btn"
-            onClick={() => navigate('settings-account')}
-          >
-            <span className="sn-ios-badge" style={{ backgroundColor: '#0A84FF' }}>
-              <UserPlus size={16} />
-            </span>
-            <div className="sn-ios-row__body">
-              <span className="sn-ios-row__title">
-                {currentUser.isGuest ? 'Sign in to sonora' : currentUser.displayName}
-              </span>
-              <span className="sn-ios-row__desc">
-                Keep your plays, likes and playlists on every device
-              </span>
-            </div>
-            <ChevronRight size={17} className="sn-ios-row__chevron" />
-          </button>
-        </section>
-
-        {/* PRIMARY & BACKUP API SERVERS */}
-        <div className="sn-ios-group">
-          <span className="sn-ios-group__label">MUSIC SOURCES &amp; MULTI-SERVER FAILOVER</span>
+        {/* 1. PLAYBACK & AUDIO */}
+        <motion.div className="sn-ios-group" {...sectionAnim(0)}>
+          <span className="sn-ios-group__label">PLAYBACK &amp; AUDIO</span>
           <section className="sn-ios-card">
             <div className="sn-ios-row sn-ios-row--col">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
-                <span className="sn-ios-badge" style={{ backgroundColor: '#0A84FF' }}>
+                <span className="sn-settings-badge-blue">
+                  <Repeat size={16} />
+                </span>
+                <div className="sn-ios-row__body">
+                  <span className="sn-ios-row__title">Crossfade / AutoMix</span>
+                  <span className="sn-ios-row__desc">
+                    Smooth equal-power dual-player blend between tracks.
+                  </span>
+                </div>
+                <span className="sn-ios-row__value sn-tabular" style={{ color: '#0A84FF', fontWeight: 600 }}>
+                  {crossfadeMs === 0 ? 'Gapless' : `${Math.round(crossfadeMs / 1000)}s`}
+                </span>
+              </div>
+              <div style={{ paddingTop: 6, width: '100%' }}>
+                <Slider
+                  label="Crossfade / AutoMix"
+                  min={0}
+                  max={12000}
+                  step={1000}
+                  value={crossfadeMs}
+                  formatValue={(v) => (v === 0 ? '0s' : `${Math.round(v / 1000)}s`)}
+                  onChange={(val) => {
+                    if (val !== crossfadeMs) triggerLightHaptic();
+                    setCrossfadeMs(val);
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-blue">
+                <Volume2 size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Volume Normalization</span>
+                <span className="sn-ios-row__desc">
+                  Levels quiet and loud songs smoothly via LoudnessEnhancer.
+                </span>
+              </div>
+              <Switch
+                label=""
+                checked={normalizationEnabled}
+                onChange={setNormalizationEnabled}
+              />
+            </div>
+
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-neutral">
+                <AudioLines size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Gapless Playback</span>
+                <span className="sn-ios-row__desc">
+                  Seamless transitions on live albums and continuous records.
+                </span>
+              </div>
+              <Switch
+                label=""
+                checked={gaplessEnabled}
+                onChange={setGaplessEnabled}
+              />
+            </div>
+
+            <div className="sn-ios-row sn-ios-row--col">
+              <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="sn-ios-row__title">Audio Quality</span>
+                <span className="sn-ios-row__desc sn-tabular">{wifiQuality}</span>
+              </div>
+              <SegmentedControl<'Low' | 'High' | 'Lossless'>
+                ariaLabel="Audio quality"
+                options={AUDIO_QUALITY_OPTIONS}
+                value={wifiQuality}
+                onChange={(q) => updateUiPrefs({ wifiQuality: q })}
+              />
+            </div>
+
+            <TactileSettingRow onClick={() => navigate('equalizer')}>
+              <span className="sn-settings-badge-blue">
+                <Sliders size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Equalizer &amp; DSP</span>
+                <span className="sn-ios-row__desc">
+                  5-band EQ, Bass Boost, presets, and playback speed.
+                </span>
+              </div>
+              <ChevronRight size={17} className="sn-ios-row__chevron" />
+            </TactileSettingRow>
+          </section>
+        </motion.div>
+
+        {/* 2. MUSIC SOURCE & FAILOVER */}
+        <motion.div className="sn-ios-group" {...sectionAnim(1)}>
+          <span className="sn-ios-group__label">MUSIC SOURCE &amp; FAILOVER</span>
+          <section className="sn-ios-card">
+            <div className="sn-ios-row sn-ios-row--col">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
+                <span className="sn-settings-badge-blue">
                   <Cloud size={16} />
                 </span>
                 <div className="sn-ios-row__body">
-                  <span className="sn-ios-row__title">Primary Server URL</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className={statusDotClass} aria-hidden="true" />
+                    <span className="sn-ios-row__title">Primary Server URL</span>
+                  </div>
                   <span className="sn-ios-row__desc">
                     {savedServerUrl
-                      ? `Active · ${savedServerUrl}`
-                      : 'Piped or Invidious URL (https:// is added automatically)'}
+                      ? savedServerUrl
+                      : 'Paste any Piped or Invidious URL — sanitized automatically.'}
                   </span>
                 </div>
               </div>
-              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+
+              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 }}>
                 <Input
                   aria-label="Server URL"
-                  placeholder="your-api-server.example.com"
+                  placeholder="api.example.com"
                   value={apiServerUrl}
                   onChange={(e) => setApiServerUrl(e.target.value)}
                 />
+
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <Button variant="primary" size="sm" onClick={handleSaveServerUrl}>
-                    Save Server URL
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={testingServer}
+                  <TactileButton
+                    variant={savePhase === 'saved' ? 'success' : 'primary'}
+                    loading={savePhase === 'saving'}
+                    leftIcon={savePhase === 'saved' ? <AnimatedCheckSvg size={14} /> : undefined}
+                    onClick={handleSaveServerUrl}
+                  >
+                    {savePhase === 'saved' ? 'Saved' : savePhase === 'saving' ? 'Saving…' : 'Save Server URL'}
+                  </TactileButton>
+
+                  <TactileButton
+                    variant={
+                      testPhase === 'testing'
+                        ? 'testing'
+                        : testPhase === 'online'
+                          ? 'success-soft'
+                          : testPhase === 'failed'
+                            ? 'error-soft'
+                            : 'glass'
+                    }
+                    loading={testPhase === 'testing'}
+                    shake={testShake}
+                    leftIcon={
+                      testPhase === 'online' ? (
+                        <AnimatedCheckSvg size={14} />
+                      ) : testPhase === 'failed' ? (
+                        <AlertCircle size={14} />
+                      ) : undefined
+                    }
                     onClick={() => void handleTestServerConnection()}
                   >
-                    Test
-                  </Button>
+                    {testPhase === 'testing'
+                      ? 'Testing...'
+                      : testPhase === 'online'
+                        ? `Online${testElapsedMs ? ` · ${testElapsedMs}ms` : ''}`
+                        : testPhase === 'failed'
+                          ? 'Failed'
+                          : 'Test'}
+                  </TactileButton>
+
                   {savedServerUrl && (
-                    <Button
+                    <TactileButton
                       variant="ghost"
-                      size="sm"
                       onClick={() => {
                         setApiServerUrl('');
                         saveConfiguredServerUrl('');
                         setSavedServerUrl('');
                         setServerTestResult(null);
+                        setTestPhase('idle');
+                        setTestElapsedMs(null);
                         pushToast({ tone: 'info', title: 'Server URL cleared' });
                       }}
                     >
                       Clear
-                    </Button>
+                    </TactileButton>
                   )}
                 </div>
 
-                {/* Optional Backup Server URLs for Auto-Failover */}
+                {serverTestResult && (
+                  <div
+                    role="status"
+                    className="sn-tabular"
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 500,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      backgroundColor: serverTestResult.ok
+                        ? 'rgba(48, 209, 88, 0.1)'
+                        : 'rgba(255, 69, 58, 0.1)',
+                      border: `1px solid ${serverTestResult.ok ? 'rgba(48,209,88,0.22)' : 'rgba(255,69,58,0.24)'}`,
+                      color: serverTestResult.ok ? '#30D158' : '#FF6961',
+                    }}
+                  >
+                    {serverTestResult.checks && serverTestResult.checks.length > 1 ? (
+                      serverTestResult.checks.map((c, idx) => (
+                        <span key={c.url} style={{ color: c.ok ? '#30D158' : '#FF6961' }}>
+                          {idx === 0 ? 'Primary' : `Backup ${idx}`} ({c.url}): {c.message}
+                          {c.elapsedMs ? ` · ${c.elapsedMs}ms` : ''}
+                        </span>
+                      ))
+                    ) : (
+                      <span>{serverTestResult.message}</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Backup Servers */}
                 <div
                   style={{
-                    borderTop: '1px solid var(--border-subtle)',
-                    paddingTop: 10,
+                    borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                    paddingTop: 12,
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 8,
@@ -330,85 +598,69 @@ export const GeneralSettingsPage: React.FC = () => {
                     <div style={{ flex: 1 }}>
                       <Input
                         aria-label="Backup Server URL"
-                        placeholder="backup-api.example.com"
+                        placeholder="backup.example.com"
                         value={newBackupUrl}
                         onChange={(e) => setNewBackupUrl(e.target.value)}
                       />
                     </div>
-                    <Button variant="secondary" size="sm" onClick={handleAddBackupServer}>
+                    <TactileButton variant="glass" onClick={handleAddBackupServer}>
                       Add Backup
-                    </Button>
+                    </TactileButton>
                   </div>
-                  {backupServers.map((url, idx) => (
-                    <div
-                      key={url}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '6px 10px',
-                        borderRadius: 8,
-                        backgroundColor: 'rgba(255,255,255,0.05)',
-                        fontSize: 12.5,
-                      }}
-                    >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        Backup {idx + 1}: {url}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Remove backup server ${url}`}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          color: 'var(--text-secondary)',
-                          cursor: 'pointer',
-                          padding: 4,
-                        }}
-                        onClick={() => handleRemoveBackupServer(url)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
 
-                {serverTestResult && (
-                  <div
-                    role="status"
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 600,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                      color: serverTestResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
-                    }}
-                  >
-                    {serverTestResult.checks && serverTestResult.checks.length > 1 ? (
-                      serverTestResult.checks.map((c, idx) => (
-                        <span
-                          key={c.url}
-                          style={{ color: c.ok ? 'var(--status-success)' : 'var(--status-danger)' }}
+                  <AnimatePresence initial={false}>
+                    {backupServers.map((url, idx) => (
+                      <motion.div
+                        key={url}
+                        layout={motionSafe}
+                        initial={motionSafe ? { opacity: 0, y: -6, height: 0 } : undefined}
+                        animate={motionSafe ? { opacity: 1, y: 0, height: 'auto' } : undefined}
+                        exit={motionSafe ? { opacity: 0, height: 0, marginTop: 0 } : undefined}
+                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        style={{ overflow: 'hidden' }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '8px 10px',
+                            borderRadius: 10,
+                            backgroundColor: 'rgba(255,255,255,0.05)',
+                            border: '1px solid rgba(255,255,255,0.08)',
+                            fontSize: 12.5,
+                          }}
                         >
-                          {idx === 0 ? 'Primary' : `Backup ${idx}`} ({c.url}): {c.message}
-                        </span>
-                      ))
-                    ) : (
-                      <span>{serverTestResult.message}</span>
-                    )}
-                  </div>
-                )}
+                          <span
+                            className="sn-tabular"
+                            style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                          >
+                            Backup {idx + 1}: {url}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove backup server ${url}`}
+                            className="sn-tactile-btn sn-tactile-btn--ghost"
+                            style={{ minHeight: 30, padding: '0 8px' }}
+                            onClick={() => handleRemoveBackupServer(url)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
+            {/* Collapsible Personal Hi-Fi Cloud */}
+            <TactileSettingRow
               onClick={() => setCloudPanelOpen((v) => !v)}
+              aria-expanded={cloudPanelOpen}
             >
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FA2D48' }}>
+              <span className="sn-settings-badge-neutral">
                 <Cloud size={16} />
               </span>
               <div className="sn-ios-row__body">
@@ -416,16 +668,18 @@ export const GeneralSettingsPage: React.FC = () => {
                 <span className="sn-ios-row__desc">
                   {initialCloud.enabled
                     ? `Connected · ${initialCloud.serverUrl}`
-                    : 'Stream your entire FLAC & 320kbps library from Navidrome or Subsonic'}
+                    : 'Stream FLAC & 320kbps from Navidrome or Subsonic'}
                 </span>
               </div>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            {cloudPanelOpen && (
+              <ChevronDown
+                size={17}
+                className={`sn-ios-row__chevron sn-chevron-rot ${cloudPanelOpen ? 'sn-chevron-rot--open' : ''}`.trim()}
+              />
+            </TactileSettingRow>
+            <CollapsibleSection open={cloudPanelOpen}>
               <div className="sn-ios-inline-form">
                 <Input
-                  label="Server URL"
+                  label="OpenSubsonic Server URL"
                   placeholder="https://music.yourdomain.com"
                   value={cloudUrl}
                   onChange={(e) => setCloudUrl(e.target.value)}
@@ -446,32 +700,40 @@ export const GeneralSettingsPage: React.FC = () => {
                   />
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <Button variant="primary" size="sm" loading={testingCloud} onClick={() => void handleSaveCloud()}>
+                  <TactileButton
+                    variant="primary"
+                    loading={testingCloud}
+                    onClick={() => void handleSaveCloud()}
+                  >
                     Connect &amp; Verify
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setCloudPanelOpen(false)}>
+                  </TactileButton>
+                  <TactileButton variant="ghost" onClick={() => setCloudPanelOpen(false)}>
                     Cancel
-                  </Button>
+                  </TactileButton>
                 </div>
               </div>
-            )}
+            </CollapsibleSection>
 
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
+            {/* Collapsible Import Link */}
+            <TactileSettingRow
               onClick={() => setLinkPanelOpen((v) => !v)}
+              aria-expanded={linkPanelOpen}
             >
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF2D55' }}>
+              <span className="sn-settings-badge-neutral">
                 <Link2 size={16} />
               </span>
               <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Add a playlist or song from a link</span>
-                <span className="sn-ios-row__desc">Import M3U / M3U8 playlists or direct MP3 / FLAC URLs</span>
+                <span className="sn-ios-row__title">Import Link</span>
+                <span className="sn-ios-row__desc">
+                  Add an M3U / M3U8 playlist or direct MP3 / FLAC URL
+                </span>
               </div>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            {linkPanelOpen && (
+              <ChevronDown
+                size={17}
+                className={`sn-ios-row__chevron sn-chevron-rot ${linkPanelOpen ? 'sn-chevron-rot--open' : ''}`.trim()}
+              />
+            </TactileSettingRow>
+            <CollapsibleSection open={linkPanelOpen}>
               <div className="sn-ios-inline-form">
                 <Input
                   label="Direct audio or M3U playlist link"
@@ -480,473 +742,171 @@ export const GeneralSettingsPage: React.FC = () => {
                   onChange={(e) => setPlaylistLink(e.target.value)}
                 />
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <Button
+                  <TactileButton
                     variant="primary"
-                    size="sm"
                     loading={importingLink}
                     onClick={() => void handleImportPlaylistLink()}
                   >
                     Import &amp; Play
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setLinkPanelOpen(false)}>
+                  </TactileButton>
+                  <TactileButton variant="ghost" onClick={() => setLinkPanelOpen(false)}>
                     Cancel
-                  </Button>
+                  </TactileButton>
                 </div>
               </div>
-            )}
+            </CollapsibleSection>
 
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
+            {/* Local Import */}
+            <TactileSettingRow
               onClick={() => {
                 if (androidBridge.isAndroid()) androidBridge.pickSafAudioFiles();
                 else navigate('local-files');
               }}
             >
-              <span className="sn-ios-badge" style={{ backgroundColor: '#30D158' }}>
+              <span className="sn-settings-badge-neutral">
                 <Smartphone size={16} />
               </span>
               <div className="sn-ios-row__body">
                 <span className="sn-ios-row__title">On this phone</span>
-                <span className="sn-ios-row__desc">Import MP3, FLAC, WAV, and M4A tracks stored locally</span>
-              </div>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-          </section>
-        </div>
-
-        {/* PERFORMANCE — Lite Mode (Screenshot 5 Top) */}
-        <div className="sn-ios-group">
-          <span className="sn-ios-group__label">PERFORMANCE</span>
-          <section className="sn-ios-card">
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF9F0A' }}>
-                <Zap size={16} fill="#FFFFFF" />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Lite mode</span>
                 <span className="sn-ios-row__desc">
-                  For phones that lag. Plain backgrounds instead of glass, no moving covers, no glow on the lyrics and fewer animations.
+                  Import MP3, FLAC, WAV, and M4A tracks stored locally
                 </span>
               </div>
-              <Switch
-                label=""
-                checked={liteMode}
-                onChange={(v) => updateUiPrefs({ liteMode: v })}
-              />
-            </div>
+              <ChevronRight size={17} className="sn-ios-row__chevron" />
+            </TactileSettingRow>
           </section>
-          <p className="sn-ios-group__footnote">
-            Everything still works the same. It starts on by itself on phones with little memory.
-          </p>
-        </div>
+        </motion.div>
 
-        {/* PLAYBACK (Screenshot 5) */}
-        <div className="sn-ios-group">
-          <span className="sn-ios-group__label">PLAYBACK</span>
+        {/* 3. HOME FEED & DISCOVERY */}
+        <motion.div className="sn-ios-group" {...sectionAnim(2)}>
+          <span className="sn-ios-group__label">HOME FEED &amp; DISCOVERY</span>
           <section className="sn-ios-card">
-            <button type="button" className="sn-ios-row sn-ios-row--btn" onClick={cycleWifiQuality}>
-              <span className="sn-ios-badge" style={{ backgroundColor: '#0A84FF' }}>
-                <Wifi size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Quality on Wi-Fi</span>
-              </div>
-              <span className="sn-ios-row__value">{wifiQuality}</span>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            <button type="button" className="sn-ios-row sn-ios-row--btn" onClick={cycleMobileQuality}>
-              <span className="sn-ios-badge" style={{ backgroundColor: '#30D158' }}>
-                <AudioLines size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Quality on mobile data</span>
-              </div>
-              <span className="sn-ios-row__value">{mobileDataQuality}</span>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            <button type="button" className="sn-ios-row sn-ios-row--btn" onClick={cycleDownloadQuality}>
-              <span className="sn-ios-badge" style={{ backgroundColor: '#5E5CE6' }}>
-                <Download size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Download quality</span>
-              </div>
-              <span className="sn-ios-row__value">{downloadQuality}</span>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF9F0A' }}>
-                <Sliders size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Volume Normalization</span>
-                <span className="sn-ios-row__desc">
-                  LoudnessEnhancer levels quiet and loud tracks smoothly so volume stays balanced.
-                </span>
-              </div>
-              <Switch
-                label=""
-                checked={normalizationEnabled}
-                onChange={setNormalizationEnabled}
-              />
-            </div>
-
             <div className="sn-ios-row sn-ios-row--col">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
-                <span className="sn-ios-badge" style={{ backgroundColor: '#FF2D55' }}>
-                  <Repeat size={16} />
+                <span className="sn-settings-badge-blue">
+                  <Globe size={16} />
                 </span>
                 <div className="sn-ios-row__body">
-                  <span className="sn-ios-row__title">Crossfade / AutoMix</span>
+                  <span className="sn-ios-row__title">Default Chart Region</span>
                   <span className="sn-ios-row__desc">
-                    Gapless playback at 0s, or smooth equal-power dual-player blend (1s–12s).
+                    Synced with the region selector on Home.
                   </span>
                 </div>
-                <span className="sn-ios-row__value">
-                  {crossfadeMs === 0 ? 'Gapless' : `${Math.round(crossfadeMs / 1000)}s`}
-                </span>
               </div>
-              <div style={{ paddingTop: 10, width: '100%' }}>
-                <Slider
-                  label="Crossfade / AutoMix"
-                  min={0}
-                  max={12000}
-                  step={1000}
-                  value={crossfadeMs}
-                  onChange={(val) => setCrossfadeMs(val)}
+              <div style={{ width: '100%', paddingTop: 4 }}>
+                <SegmentedControl<ChartRegion>
+                  ariaLabel="Default chart region"
+                  options={CHART_REGIONS}
+                  value={chartRegion}
+                  onChange={(nextRegion) => updateUiPrefs({ chartRegion: nextRegion })}
                 />
               </div>
             </div>
 
             <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF453A' }}>
-                <Radio size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Autoplay</span>
-                <span className="sn-ios-row__desc">
-                  When the queue runs out, keep playing songs like the last one.
-                </span>
-              </div>
-              <Switch
-                label=""
-                checked={autoplaySimilar}
-                onChange={(v) => updateUiPrefs({ autoplaySimilar: v })}
-              />
-            </div>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#636366' }}>
-                <FastForward size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Skip silence</span>
-                <span className="sn-ios-row__desc">Jumps over long quiet intros and outros.</span>
-              </div>
-              <Switch
-                label=""
-                checked={skipSilence}
-                onChange={(v) => updateUiPrefs({ skipSilence: v })}
-              />
-            </div>
-          </section>
-        </div>
-
-        {/* SOUND (Screenshot 6 Top) */}
-        <div className="sn-ios-group">
-          <span className="sn-ios-group__label">SOUND</span>
-          <section className="sn-ios-card">
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
-              onClick={() => navigate('equalizer')}
-            >
-              <span className="sn-ios-badge" style={{ backgroundColor: '#5E5CE6' }}>
-                <Sliders size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Sound effects</span>
-                <span className="sn-ios-row__desc">
-                  10-band studio equalizer, bass boost, warmth, and playback speed.
-                </span>
-              </div>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#30D158' }}>
+              <span className="sn-settings-badge-neutral">
                 <AudioLines size={16} />
               </span>
               <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Hi-res output</span>
+                <span className="sn-ios-row__title">Hide DJ mixes &amp; remixes</span>
                 <span className="sn-ios-row__desc">
-                  24-bit FLAC, ALAC and WAV files play at full resolution, also to a USB DAC.
+                  Removes nonstop DJ sets, mashups, karaoke, slowed, and tribute entries from Home charts.
                 </span>
               </div>
               <Switch
                 label=""
-                checked={hiResOutput}
-                onChange={(v) => updateUiPrefs({ hiResOutput: v })}
-              />
-            </div>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#32ADE6' }}>
-                <Headphones size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Feel the beat</span>
-                <span className="sn-ios-row__desc">Subtle haptic feedback with playback controls.</span>
-              </div>
-              <Switch
-                label=""
-                checked={feelTheBeat}
-                onChange={(v) => updateUiPrefs({ feelTheBeat: v })}
-              />
-            </div>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF9F0A' }}>
-                <Disc3 size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Cover moves with the bass</span>
-              </div>
-              <Switch
-                label=""
-                checked={coverMovesWithBass}
-                onChange={(v) => updateUiPrefs({ coverMovesWithBass: v })}
+                checked={hideDjRemixes}
+                onChange={(v) => updateUiPrefs({ hideDjRemixes: v })}
               />
             </div>
           </section>
-        </div>
+        </motion.div>
 
-        {/* APPEARANCE — Dark/Light + Christmas Snow + 7 Colour Swatches (Screenshot 6 Bottom) */}
-        <div className="sn-ios-group">
-          <span className="sn-ios-group__label">APPEARANCE</span>
+        {/* 4. STORAGE & DOWNLOADS */}
+        <motion.div className="sn-ios-group" {...sectionAnim(3)}>
+          <span className="sn-ios-group__label">STORAGE &amp; DOWNLOADS</span>
           <section className="sn-ios-card">
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            >
-              <span className="sn-ios-badge" style={{ backgroundColor: '#5E5CE6' }}>
-                <Palette size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Appearance</span>
-              </div>
-              <span className="sn-ios-row__value">{theme === 'dark' ? 'Dark' : 'Light'}</span>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF453A' }}>
-                <Sparkles size={16} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Christmas look</span>
-                <span className="sn-ios-row__desc">
-                  Subtle drifting snow particles across the OLED background.
-                </span>
-              </div>
-              <Switch
-                label=""
-                checked={christmasSnow}
-                onChange={(v) => updateUiPrefs({ christmasSnow: v })}
-              />
-            </div>
-
             <div className="sn-ios-row sn-ios-row--col">
-              <div style={{ width: '100%' }}>
-                <div className="sn-ios-row__title">Colour</div>
-                <div className="sn-ios-row__desc" style={{ marginTop: 2 }}>
-                  The tint on buttons, links and the playing song. Now Playing still takes the cover&apos;s colours.
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
+                <span className="sn-settings-badge-blue">
+                  <HardDrive size={16} />
+                </span>
+                <div className="sn-ios-row__body">
+                  <span className="sn-ios-row__title">Offline Cache &amp; Lyrics</span>
+                  <span className="sn-ios-row__desc">{cacheCountLabel}</span>
                 </div>
-              </div>
-              <div className="sn-swatch-row" role="radiogroup" aria-label="Accent colour">
-                {SONORA_ACCENT_SWATCHES.map((sw) => {
-                  const selected = accentHex.toLowerCase() === sw.hex.toLowerCase();
-                  return (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      aria-label={sw.label}
-                      className={`sn-colour-swatch ${selected ? 'sn-colour-swatch--active' : ''}`.trim()}
-                      style={{ backgroundColor: sw.hex }}
-                      onClick={() => {
-                        androidBridge.haptic();
-                        updateUiPrefs({ accentHex: sw.hex });
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {/* LYRICS AND LOOK (Screenshot 8) */}
-        <div className="sn-ios-group">
-          <span className="sn-ios-group__label">LYRICS AND LOOK</span>
-          <section className="sn-ios-card">
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF2D55' }}>
-                <Quote size={15} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Lyrics source</span>
-              </div>
-              <span className="sn-ios-row__value">Auto · LRCLIB</span>
-            </div>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF9F0A' }}>
-                <Quote size={15} />
-              </span>
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Romanise</span>
-                <span className="sn-ios-row__desc">
-                  Show transliterated lines where available, to sing along.
+                <span className="sn-ios-row__value sn-tabular" style={{ fontWeight: 600, color: '#FFFFFF' }}>
+                  {formatBytesMb(cacheBytes)}
                 </span>
               </div>
-              <Switch
-                label=""
-                checked={romaniseLyrics}
-                onChange={(v) => updateUiPrefs({ romaniseLyrics: v })}
-              />
+              <div className="sn-storage-track" aria-hidden="true">
+                <div className="sn-storage-fill" style={{ width: `${storageFillPct}%` }} />
+              </div>
+              <div style={{ display: 'flex', gap: 8, paddingTop: 2 }}>
+                <TactileButton
+                  variant={clearCachePhase === 'cleared' ? 'success' : 'glass'}
+                  loading={clearCachePhase === 'clearing'}
+                  leftIcon={
+                    clearCachePhase === 'cleared' ? (
+                      <AnimatedCheckSvg size={14} />
+                    ) : (
+                      <Trash2 size={13} />
+                    )
+                  }
+                  onClick={handleClearCache}
+                >
+                  {clearCachePhase === 'cleared'
+                    ? 'Cleared'
+                    : clearCachePhase === 'clearing'
+                      ? 'Clearing…'
+                      : 'Clear Cache'}
+                </TactileButton>
+              </div>
             </div>
 
-            <div className="sn-ios-row">
-              <span className="sn-ios-badge" style={{ backgroundColor: '#FF9F0A' }}>
-                <Palette size={16} />
+            <TactileSettingRow onClick={() => navigate('downloads')}>
+              <span className="sn-settings-badge-neutral">
+                <Download size={16} />
               </span>
               <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Colours from the cover</span>
+                <span className="sn-ios-row__title">Manage Downloads</span>
                 <span className="sn-ios-row__desc">
-                  Now Playing takes its colours from each song&apos;s artwork via AndroidX Palette.
+                  Inspect or remove cached offline tracks
                 </span>
               </div>
-              <Switch
-                label=""
-                checked={coloursFromCover}
-                onChange={(v) => updateUiPrefs({ coloursFromCover: v })}
-              />
-            </div>
+              <ChevronRight size={17} className="sn-ios-row__chevron" />
+            </TactileSettingRow>
           </section>
-          <p className="sn-ios-group__footnote">
-            Synced lyrics come from LRCLIB and local .lrc sidecar files.
-          </p>
-        </div>
+        </motion.div>
 
-        {/* UPDATES & ABOUT SONORA CARD (Screenshot 10) */}
-        <div className="sn-ios-group">
-          <section className="sn-ios-card">
-            <div className="sn-ios-row" style={{ gap: 16 }}>
-              <button
-                type="button"
-                className="sn-oled-white-pill"
-                onClick={() => navigate('update-center')}
-              >
-                Update now
-              </button>
-              <button
-                type="button"
-                className="sn-oled-hide-btn"
-                style={{ color: '#FFFFFF', fontWeight: 600 }}
-                onClick={() => {
-                  pushToast({ tone: 'success', title: 'SONORA 0.4.0 is up to date' });
-                }}
-              >
-                Check for updates
-              </button>
-            </div>
-            <div className="sn-ios-row">
-              <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Update automatically</span>
-                <span className="sn-ios-row__desc">
-                  New versions download on Wi-Fi and install while you&apos;re not listening.
-                </span>
-              </div>
-              <Switch
-                label=""
-                checked={autoUpdate}
-                onChange={(v) => updateUiPrefs({ autoUpdate: v })}
-              />
-            </div>
-          </section>
-        </div>
-
-        {/* ABOUT CARD — Creator Attribution "Created by Banana Prince" (Screenshot 10 Bottom) */}
-        <div className="sn-ios-group">
+        {/* 5. ABOUT */}
+        <motion.div className="sn-ios-group" {...sectionAnim(4)}>
           <span className="sn-ios-group__label">ABOUT</span>
-          <section className="sn-ios-card">
-            <div style={{ padding: '18px 16px 14px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <SonoraLogo size={26} />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span className="sn-about-creator-orb">BP</span>
-                <div>
-                  <div style={{ fontSize: 15.5, fontWeight: 700, color: '#FFFFFF' }}>
-                    Created by Banana Prince
-                  </div>
-                  <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                    SONORA Hi-Fi Studio
-                  </div>
-                </div>
+          <AboutSonoraCard />
+          <section className="sn-ios-card" style={{ marginTop: 4 }}>
+            <TactileSettingRow onClick={() => navigate('settings-account')}>
+              <span className="sn-settings-badge-neutral">
+                <User size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">
+                  {currentUser.isGuest ? 'Account & Cloud Sync' : currentUser.displayName}
+                </span>
               </div>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                Made in Sri Lanka, for music lovers everywhere.
+              <ChevronRight size={17} className="sn-ios-row__chevron" />
+            </TactileSettingRow>
+
+            <TactileSettingRow onClick={() => navigate('settings-privacy')}>
+              <span className="sn-settings-badge-neutral">
+                <Shield size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Privacy &amp; Data</span>
               </div>
-            </div>
-
-            <div className="sn-ios-row">
-              <span className="sn-ios-row__title">Version</span>
-              <span className="sn-ios-row__value">0.4.0</span>
-            </div>
-
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
-              onClick={() => navigate('about')}
-            >
-              <span className="sn-ios-row__title">System diagnostics &amp; licenses</span>
               <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
-              onClick={() => navigate('settings-privacy')}
-            >
-              <span className="sn-ios-row__title">Privacy</span>
-              <ChevronRight size={17} className="sn-ios-row__chevron" />
-            </button>
-
-            <button
-              type="button"
-              className="sn-ios-row sn-ios-row--btn"
-              onClick={() => {
-                try {
-                  window.sessionStorage.clear();
-                } catch {
-                  // ignore
-                }
-                updateUiPrefs({ liteMode: false, christmasSnow: true, accentHex: '#fa2d48' });
-                setTheme('dark');
-                pushToast({ tone: 'info', title: 'Cache cleared & defaults restored' });
-              }}
-            >
-              <span className="sn-ios-row__title">Reset defaults &amp; clear cache</span>
-              <RotateCcw size={15} className="sn-ios-row__chevron" />
-            </button>
+            </TactileSettingRow>
           </section>
-        </div>
+        </motion.div>
       </div>
     </div>
   );
@@ -1234,66 +1194,11 @@ export const AccountSettingsPage: React.FC = () => {
 };
 
 export const AboutPage: React.FC = () => {
-  const diagnostics = useSystemDiagnostics();
-  const isAndroid = androidBridge.isAndroid();
-  const deviceInfo = isAndroid ? androidBridge.getDeviceInfo() : null;
-
   return (
-    <div className="sn-page-container">
+    <div className="sn-oled-page">
       <div className="sn-settings-col">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <SonoraLogo size={34} />
-            <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', fontWeight: 500 }}>
-              Created by Banana Prince
-            </div>
-          </div>
-          <Badge tone={diagnostics.isDesktop || isAndroid ? 'success' : 'neutral'}>
-            {isAndroid ? 'Android Native (Media3)' : diagnostics.isDesktop ? 'Tauri 2 Desktop' : 'Web Preview'}
-          </Badge>
-        </div>
-
-        <section className="sn-settings-section">
-          <h2 className="sn-settings-section__title">About SONORA</h2>
-          <p style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 600 }}>
-            SONORA
-          </p>
-          <p style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.55 }}>
-            Created by Banana Prince. Built with Tauri 2, Rust, React, TypeScript, SQLite (WAL + FTS5), Media3 ExoPlayer &amp; DynamicsProcessing on Android, Symphonia &amp; CPAL on Desktop, Lofty, and Argon2id.
-          </p>
-          <div className="font-mono" style={{ fontSize: 12.5, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div>version: {diagnostics.appInfo?.version ?? '0.1.0'}</div>
-            <div>creator: Banana Prince</div>
-            <div>schema: {diagnostics.appInfo?.schemaVersion ?? '0001_initial_schema'}</div>
-            <div>data_dir: {diagnostics.appInfo?.dataDir ?? 'local-preview'}</div>
-            <div>
-              platform:{' '}
-              {deviceInfo
-                ? `Android ${deviceInfo.release} (API ${deviceInfo.sdkInt}, ${deviceInfo.model})`
-                : diagnostics.appInfo
-                  ? `${diagnostics.appInfo.platform} (${diagnostics.appInfo.arch})`
-                  : 'browser-preview'}
-            </div>
-          </div>
-        </section>
-
-        <section className="sn-settings-section">
-          <h2 className="sn-settings-section__title">Subsystems</h2>
-          {diagnostics.health ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {diagnostics.health.subsystems.map((sub) => (
-                <div key={sub.id} style={{ fontSize: 13.5 }}>
-                  <strong style={{ fontWeight: 600 }}>{sub.name}</strong>{' '}
-                  <span style={{ color: 'var(--text-secondary)' }}>— {sub.detail}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-              Launch the native Android or desktop build to inspect live Rust subsystem diagnostics.
-            </p>
-          )}
-        </section>
+        <h1 className="sn-oled-display-title">About</h1>
+        <AboutSonoraCard defaultExpanded />
       </div>
     </div>
   );
@@ -1301,6 +1206,8 @@ export const AboutPage: React.FC = () => {
 
 export const UpdateCenterPage: React.FC = () => {
   const pushToast = useUiStore((s) => s.pushToast);
+  const diagnostics = useSystemDiagnostics();
+  const appVersion = getDynamicAppVersion(diagnostics.appInfo?.version);
   const [checking, setChecking] = useState(false);
   const [statusMessage, setStatusMessage] = useState(
     'Signed updates use tauri-plugin-updater when built with release signing keys.'
@@ -1308,21 +1215,24 @@ export const UpdateCenterPage: React.FC = () => {
 
   const handleCheckUpdates = async () => {
     setChecking(true);
-    const res = await tauriClient.updaterCheck();
-    setChecking(false);
-    if (res.ok) {
-      setStatusMessage(res.data.message);
-      pushToast({
-        tone: res.data.status === 'update_available' ? 'success' : 'info',
-        title:
-          res.data.status === 'update_available'
-            ? `Update available (v${res.data.availableVersion})`
-            : `SONORA v${res.data.currentVersion}`,
-        description: res.data.message,
-      });
-    } else {
-      setStatusMessage(res.error.message);
-      pushToast({ tone: 'info', title: 'Desktop Runtime Required', description: res.error.message });
+    try {
+      const res = await tauriClient.updaterCheck();
+      if (res.ok) {
+        setStatusMessage(res.data.message);
+        pushToast({
+          tone: res.data.status === 'update_available' ? 'success' : 'info',
+          title:
+            res.data.status === 'update_available'
+              ? `Update available (v${res.data.availableVersion})`
+              : `Sonora v${res.data.currentVersion}`,
+          description: res.data.message,
+        });
+      } else {
+        setStatusMessage(res.error.message);
+        pushToast({ tone: 'info', title: 'Desktop Runtime Required', description: res.error.message });
+      }
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -1330,18 +1240,27 @@ export const UpdateCenterPage: React.FC = () => {
     <div className="sn-page-container">
       <div className="sn-settings-col">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <h1 style={{ fontSize: 28, fontWeight: 700 }}>Update Center</h1>
-          <Button variant="primary" size="sm" leftIcon={<RefreshCw size={14} />} loading={checking} onClick={() => void handleCheckUpdates()}>
+          <h1 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.5px' }}>Update Center</h1>
+          <TactileButton
+            variant="primary"
+            loading={checking}
+            leftIcon={<RefreshCw size={14} />}
+            onClick={() => void handleCheckUpdates()}
+          >
             Check for updates
-          </Button>
+          </TactileButton>
         </div>
 
-        <section className="sn-settings-section">
+        <section className="sn-ios-card" style={{ padding: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <CheckCircle2 size={20} style={{ color: 'var(--status-success)', flexShrink: 0 }} />
             <div>
-              <div style={{ fontWeight: 600, fontSize: 15 }}>SONORA v0.1.0</div>
-              <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginTop: 2 }}>{statusMessage}</div>
+              <div className="sn-tabular" style={{ fontWeight: 600, fontSize: 15 }}>
+                Sonora v{appVersion}
+              </div>
+              <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                {statusMessage}
+              </div>
             </div>
           </div>
         </section>

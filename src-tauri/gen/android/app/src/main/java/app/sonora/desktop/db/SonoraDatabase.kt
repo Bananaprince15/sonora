@@ -77,6 +77,12 @@ interface LyricsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: CachedLyricsEntity)
 
+    @Query("SELECT COUNT(*) FROM cached_lyrics")
+    suspend fun countAll(): Int
+
+    @Query("SELECT COALESCE(SUM(LENGTH(COALESCE(syncedLrc, '')) + LENGTH(COALESCE(plainLyrics, ''))), 0) FROM cached_lyrics")
+    suspend fun totalBytes(): Long
+
     @Query("DELETE FROM cached_lyrics")
     suspend fun clearAll()
 }
@@ -140,6 +146,9 @@ interface OfflineDownloadDao {
 
     @Query("DELETE FROM offline_downloads WHERE trackId = :trackId")
     suspend fun deleteByTrackId(trackId: String)
+
+    @Query("DELETE FROM offline_downloads")
+    suspend fun clearAll()
 
     @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM offline_downloads")
     suspend fun getTotalStorageBytes(): Long

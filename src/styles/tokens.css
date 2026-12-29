@@ -1,49 +1,51 @@
 /* ============================================================================
-   SONORA Design System Tokens — Pitch OLED Black (#000000) & Liquid Glass
-   Zero CSS gradients in stylesheet tokens; pure OLED contrast & crisp surfaces.
+   SONORA Design System Tokens — Obsidian (#09090B) & Apple Blue (#0A84FF)
+   Zero CSS gradients in stylesheet tokens; crisp contrast & frosted glass.
    ============================================================================ */
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Pure Pitch OLED Black Canvas & iOS Grouped Dark Card Surfaces (#1C1C1E) */
-  --bg-frame: #000000;
-  --bg-canvas: #000000;
-  --bg-sidebar: #000000;
-  --bg-surface: #1c1c1e;
-  --bg-surface-elevated: #252528;
-  --bg-surface-secondary: #2c2c2e;
-  --bg-surface-hover: #343438;
-  --bg-surface-active: #3c3c42;
+  /* Deep Obsidian Base (#09090B) & Elevated Card Surfaces (#141418) */
+  --bg-frame: #09090b;
+  --bg-canvas: #09090b;
+  --bg-sidebar: #09090b;
+  --bg-surface: #141418;
+  --bg-surface-elevated: #1c1c22;
+  --bg-surface-secondary: #222228;
+  --bg-surface-hover: #27272e;
+  --bg-surface-active: #2e2e36;
   --bg-player: #09090b;
-  --bg-popover: #1c1c1e;
+  --bg-popover: #141418;
   --bg-overlay: rgba(0, 0, 0, 0.78);
-  --bg-tile: #1c1c1e;
-  --bg-tile-hover: #252528;
-  --bg-obsidian-legacy: #0d0e11;
+  --bg-tile: #141418;
+  --bg-tile-hover: #1c1c22;
+  --bg-obsidian-legacy: #09090b;
 
-  /* Subtle Hairline Dividers & Liquid Glass Specular Borders */
+  /* Subtle Hairline Dividers & Frosted Glass Surfaces */
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.14);
-  --border-strong: rgba(255, 255, 255, 0.24);
-  --glass-bg: rgba(34, 34, 38, 0.56);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.22);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --glass-surface: rgba(255, 255, 255, 0.07);
+  --glass-surface-strong: rgba(255, 255, 255, 0.09);
+  --glass-bg: rgba(20, 20, 24, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 
   /* Crisp Pure White & Cool Secondary Typography */
   --text-primary: #ffffff;
-  --text-secondary: #8e8e93;
-  --text-tertiary: #636366;
-  --text-inverse: #000000;
+  --text-secondary: #9898a0;
+  --text-tertiary: #6c6c74;
+  --text-inverse: #ffffff;
 
-  /* Dynamic Signature Accent (Default Crimson Rose #FA2D48, User-Customizable) */
-  --accent-primary: #fa2d48;
-  --accent-hover: #ff455e;
-  --accent-active: #e01f3a;
-  --accent-coral: #fa2d48;
-  --accent-soft: rgba(250, 45, 72, 0.18);
-  --accent-soft-hover: rgba(250, 45, 72, 0.26);
+  /* Primary Accent — Apple Blue (#0A84FF) */
+  --accent-primary: #0a84ff;
+  --accent-hover: #3399ff;
+  --accent-active: #0071e3;
+  --accent-coral: #0a84ff;
+  --accent-soft: rgba(10, 132, 255, 0.16);
+  --accent-soft-hover: rgba(10, 132, 255, 0.24);
 
   /* Semantic Status */
   --status-success: #30d158;
@@ -52,8 +54,8 @@
   --status-warning-soft: rgba(255, 159, 10, 0.16);
   --status-danger: #ff453a;
   --status-danger-soft: rgba(255, 69, 58, 0.16);
-  --status-info: #8e8e93;
-  --status-info-soft: rgba(255, 255, 255, 0.08);
+  --status-info: #0a84ff;
+  --status-info-soft: rgba(10, 132, 255, 0.12);
 
   /* Elevation */
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.45);
@@ -61,7 +63,7 @@
   --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.76);
 
   /* Focus Ring */
-  --focus-ring: 0 0 0 2px var(--accent-primary);
+  --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.28);
 
   /* Clean Apple-Class Sans Typography */
   --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, sans-serif;
@@ -77,23 +79,25 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* Rounded iOS / Liquid Glass Radii */
+  /* Crisp Rounded Rectangle Radii */
   --radius-xs: 8px;
   --radius-sm: 10px;
+  --radius-btn: 12px;
   --radius-md: 16px;
-  --radius-lg: 20px;
+  --radius-lg: 16px;
   --radius-full: 9999px;
 
-  /* Crisp Motion */
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --duration-fast: 120ms;
-  --duration-normal: 180ms;
-  --duration-slow: 260ms;
+  /* Crisp Spring & Standard Motion */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-fast: 140ms;
+  --duration-normal: 200ms;
+  --duration-slow: 280ms;
 }
 
 /* Lite Mode disables heavy frosted glass blurs on low-memory devices */
 [data-lite-mode='true'] {
-  --glass-bg: #1c1c1e;
+  --glass-bg: #141418;
 }
 
 [data-theme='light'] {
@@ -114,23 +118,25 @@
   --bg-tile-hover: #e5e5ea;
 
   --border-subtle: rgba(0, 0, 0, 0.08);
-  --border-default: rgba(0, 0, 0, 0.14);
-  --border-strong: rgba(0, 0, 0, 0.24);
-  --glass-bg: rgba(255, 255, 255, 0.78);
-  --glass-border: rgba(0, 0, 0, 0.12);
-  --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.9);
+  --border-default: rgba(0, 0, 0, 0.12);
+  --border-strong: rgba(0, 0, 0, 0.22);
+  --glass-surface: rgba(0, 0, 0, 0.04);
+  --glass-surface-strong: rgba(0, 0, 0, 0.07);
+  --glass-bg: rgba(255, 255, 255, 0.8);
+  --glass-border: rgba(0, 0, 0, 0.1);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
   --text-primary: #000000;
-  --text-secondary: #6c6c70;
+  --text-secondary: #5c5c62;
   --text-tertiary: #8e8e93;
   --text-inverse: #ffffff;
 
-  --accent-primary: #fa2d48;
-  --accent-hover: #ff455e;
-  --accent-active: #d91b38;
-  --accent-coral: #fa2d48;
-  --accent-soft: rgba(250, 45, 72, 0.12);
-  --accent-soft-hover: rgba(250, 45, 72, 0.18);
+  --accent-primary: #007aff;
+  --accent-hover: #0a84ff;
+  --accent-active: #005ecb;
+  --accent-coral: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --accent-soft-hover: rgba(0, 122, 255, 0.18);
 
   --status-success: #28cd41;
   --status-success-soft: rgba(40, 205, 65, 0.12);
@@ -138,12 +144,12 @@
   --status-warning-soft: rgba(255, 149, 0, 0.12);
   --status-danger: #ff3b30;
   --status-danger-soft: rgba(255, 59, 48, 0.12);
-  --status-info: #6c6c70;
-  --status-info-soft: rgba(0, 0, 0, 0.06);
+  --status-info: #007aff;
+  --status-info-soft: rgba(0, 122, 255, 0.08);
 
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
   --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.1);
   --shadow-lg: 0 14px 30px rgba(0, 0, 0, 0.15);
 
-  --focus-ring: 0 0 0 2px var(--accent-primary);
+  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.24);
 }

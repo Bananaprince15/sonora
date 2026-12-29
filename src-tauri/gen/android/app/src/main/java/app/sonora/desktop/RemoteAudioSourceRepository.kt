@@ -29,17 +29,34 @@ object RemoteServerPrefs {
     private const val KEY_BACKUP_URLS = "backup_server_urls_json"
 
     fun normalizeUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        if (trimmed.isEmpty()) return ""
+        val cleaned = raw
+            .replace(Regex("[`\"'*<>\\[\\]()\\s]+"), "")
+            .trim()
+        if (cleaned.isEmpty()) return ""
         val withScheme = if (
-            trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
+            cleaned.startsWith("http://", ignoreCase = true) ||
+            cleaned.startsWith("https://", ignoreCase = true)
         ) {
-            trimmed
+            cleaned
         } else {
-            "https://$trimmed"
+            "https://$cleaned"
         }
-        return withScheme.trimEnd('/')
+        return try {
+            val uri = java.net.URI(withScheme)
+            val scheme = (uri.scheme ?: "https").lowercase()
+            val host = uri.host
+            if (!host.isNullOrBlank()) {
+                val portPart = if (uri.port > 0) ":${uri.port}" else ""
+                "$scheme://$host$portPart"
+            } else {
+                // Fallback if URI couldn't extract host (e.g. non-standard characters)
+                val match = Regex("^(https?://[^/?#]+)", RegexOption.IGNORE_CASE).find(withScheme)
+                (match?.groupValues?.get(1) ?: withScheme).trimEnd('/')
+            }
+        } catch (_: Throwable) {
+            val match = Regex("^(https?://[^/?#]+)", RegexOption.IGNORE_CASE).find(withScheme)
+            (match?.groupValues?.get(1) ?: withScheme).trimEnd('/')
+        }
     }
 
     fun getServerUrl(context: Context): String {
@@ -134,7 +151,8 @@ data class RemoteSearchOutcome(
 data class RemoteServerCheck(
     val url: String,
     val ok: Boolean,
-    val message: String
+    val message: String,
+    val elapsedMs: Long = 0L
 )
 
 data class RemoteTestOutcome(
@@ -383,40 +401,340 @@ class RemoteAudioSourceRepository(
     }
 
     private fun checkSingleServer(baseUrl: String): RemoteServerCheck {
+        val startedMs = System.currentTimeMillis()
+        fun elapsed() = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
         val pipedRes = executeGet("$baseUrl/search?q=test&filter=music_songs")
         pipedRes.onSuccess { payload ->
             if (payload.statusCode == 200) {
-                return RemoteServerCheck(url = baseUrl, ok = true, message = "Connected")
+                return RemoteServerCheck(url = baseUrl, ok = true, message = "Connected", elapsedMs = elapsed())
             }
             if (payload.statusCode == 404) {
                 val invidiousRes = executeGet("$baseUrl/api/v1/search?q=test&type=video")
                 invidiousRes.onSuccess { invPayload ->
                     return if (invPayload.statusCode == 200) {
-                        RemoteServerCheck(url = baseUrl, ok = true, message = "Connected")
+                        RemoteServerCheck(url = baseUrl, ok = true, message = "Connected", elapsedMs = elapsed())
                     } else {
                         RemoteServerCheck(
                             url = baseUrl,
                             ok = false,
-                            message = "HTTP ${invPayload.statusCode} from /api/v1/search"
+                            message = "HTTP ${invPayload.statusCode} from /api/v1/search",
+                            elapsedMs = elapsed()
                         )
                     }
                 }.onFailure { err ->
                     return RemoteServerCheck(
                         url = baseUrl,
                         ok = false,
-                        message = if (err is SocketTimeoutException) "Timed out (12s)" else (err.localizedMessage ?: err.javaClass.simpleName)
+                        message = if (err is SocketTimeoutException) "Timed out (12s)" else (err.localizedMessage ?: err.javaClass.simpleName),
+                        elapsedMs = elapsed()
                     )
                 }
             }
-            return RemoteServerCheck(url = baseUrl, ok = false, message = "HTTP ${payload.statusCode}")
+            return RemoteServerCheck(url = baseUrl, ok = false, message = "HTTP ${payload.statusCode}", elapsedMs = elapsed())
         }.onFailure { err ->
             return RemoteServerCheck(
                 url = baseUrl,
                 ok = false,
-                message = if (err is SocketTimeoutException) "Timed out (12s)" else (err.localizedMessage ?: err.javaClass.simpleName)
+                message = if (err is SocketTimeoutException) "Timed out (12s)" else (err.localizedMessage ?: err.javaClass.simpleName),
+                elapsedMs = elapsed()
             )
         }
-        return RemoteServerCheck(url = baseUrl, ok = false, message = "Connection failed")
+        return RemoteServerCheck(url = baseUrl, ok = false, message = "Connection failed", elapsedMs = elapsed())
+    }
+
+    private fun upgradeArtwork600(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed == "null") return null
+        return trimmed
+            .replace(Regex("\\d{2,4}x\\d{2,4}bb"), "600x600bb")
+            .replace(Regex("\\d{2,4}x\\d{2,4}(?=\\.(?:jpg|jpeg|png|webp))", RegexOption.IGNORE_CASE), "600x600")
+    }
+
+    private fun extractAlbumIdFromAppleUrl(url: String): String {
+        val m = Regex("/album/[^/]+/(\\d+)").find(url) ?: Regex("/id(\\d+)").find(url)
+        return m?.groupValues?.get(1).orEmpty()
+    }
+
+    private fun parseAppleRssV2Albums(body: String): JSONArray? {
+        return try {
+            val root = JSONObject(body)
+            val results = root.optJSONObject("feed")?.optJSONArray("results") ?: return null
+            if (results.length() == 0) return null
+            val out = JSONArray()
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val id = item.optString("id", "").trim()
+                val title = item.optString("name", "").trim()
+                val artist = item.optString("artistName", "").trim()
+                if (id.isEmpty() || title.isEmpty()) continue
+                val genres = item.optJSONArray("genres")
+                val genreName = genres?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
+                val art = upgradeArtwork600(item.optString("artworkUrl100", ""))
+                out.put(JSONObject().apply {
+                    put("id", id)
+                    put("collectionId", id)
+                    put("title", title)
+                    put("artist", artist.ifBlank { "Unknown Artist" })
+                    put("releaseDate", item.optString("releaseDate", ""))
+                    put("genre", genreName ?: JSONObject.NULL)
+                    put("artworkUrl", art ?: JSONObject.NULL)
+                    put("trackCount", JSONObject.NULL)
+                })
+            }
+            if (out.length() > 0) out else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun parseAppleRssV2Songs(body: String): JSONArray? {
+        return try {
+            val root = JSONObject(body)
+            val results = root.optJSONObject("feed")?.optJSONArray("results") ?: return null
+            if (results.length() == 0) return null
+            val out = JSONArray()
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val id = item.optString("id", "").trim()
+                val title = item.optString("name", "").trim()
+                val artist = item.optString("artistName", "").trim()
+                if (id.isEmpty() || title.isEmpty()) continue
+                val url = item.optString("url", "")
+                val collectionId = extractAlbumIdFromAppleUrl(url)
+                val genres = item.optJSONArray("genres")
+                val genreName = genres?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() }
+                val art = upgradeArtwork600(item.optString("artworkUrl100", ""))
+                out.put(JSONObject().apply {
+                    put("id", "itunes:$id")
+                    put("collectionId", collectionId.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                    put("title", title)
+                    put("artist", artist.ifBlank { "Unknown Artist" })
+                    put("album", title)
+                    put("releaseDate", item.optString("releaseDate", ""))
+                    put("genre", genreName ?: JSONObject.NULL)
+                    put("artworkUrl", art ?: JSONObject.NULL)
+                    put("durationMs", 0L)
+                })
+            }
+            if (out.length() > 0) out else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun parseItunesLegacyRssAlbums(body: String): JSONArray? {
+        return try {
+            val entries = JSONObject(body).optJSONObject("feed")?.optJSONArray("entry") ?: return null
+            if (entries.length() == 0) return null
+            val out = JSONArray()
+            for (i in 0 until entries.length()) {
+                val item = entries.optJSONObject(i) ?: continue
+                val title = item.optJSONObject("im:name")?.optString("label", "")?.trim().orEmpty()
+                val artist = item.optJSONObject("im:artist")?.optString("label", "")?.trim().orEmpty()
+                val id = item.optJSONObject("id")?.optJSONObject("attributes")?.optString("im:id", "")?.trim().orEmpty()
+                if (id.isEmpty() || title.isEmpty()) continue
+                val images = item.optJSONArray("im:image")
+                val biggestImg = if (images != null && images.length() > 0) {
+                    images.optJSONObject(images.length() - 1)?.optString("label", "")
+                } else null
+                val genre = item.optJSONObject("category")?.optJSONObject("attributes")?.optString("label", "")
+                    ?.takeIf { it.isNotBlank() }
+                val releaseDate = item.optJSONObject("im:releaseDate")?.optString("label", "").orEmpty()
+                val trackCount = item.optJSONObject("im:itemCount")?.optString("label", "")?.toIntOrNull()
+                out.put(JSONObject().apply {
+                    put("id", id)
+                    put("collectionId", id)
+                    put("title", title)
+                    put("artist", artist.ifBlank { "Unknown Artist" })
+                    put("releaseDate", releaseDate)
+                    put("genre", genre ?: JSONObject.NULL)
+                    put("artworkUrl", upgradeArtwork600(biggestImg) ?: JSONObject.NULL)
+                    put("trackCount", trackCount ?: JSONObject.NULL)
+                })
+            }
+            if (out.length() > 0) out else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun parseItunesLegacyRssSongs(body: String): JSONArray? {
+        return try {
+            val entries = JSONObject(body).optJSONObject("feed")?.optJSONArray("entry") ?: return null
+            if (entries.length() == 0) return null
+            val out = JSONArray()
+            for (i in 0 until entries.length()) {
+                val item = entries.optJSONObject(i) ?: continue
+                val title = item.optJSONObject("im:name")?.optString("label", "")?.trim().orEmpty()
+                val artist = item.optJSONObject("im:artist")?.optString("label", "")?.trim().orEmpty()
+                val id = item.optJSONObject("id")?.optJSONObject("attributes")?.optString("im:id", "")?.trim().orEmpty()
+                if (id.isEmpty() || title.isEmpty()) continue
+                val images = item.optJSONArray("im:image")
+                val biggestImg = if (images != null && images.length() > 0) {
+                    images.optJSONObject(images.length() - 1)?.optString("label", "")
+                } else null
+                val colObj = item.optJSONObject("im:collection")
+                val albumTitle = colObj?.optJSONObject("im:name")?.optString("label", "")?.trim().orEmpty()
+                val colHref = colObj?.optJSONObject("link")?.optJSONObject("attributes")?.optString("href", "").orEmpty()
+                val collectionId = extractAlbumIdFromAppleUrl(colHref)
+                val genre = item.optJSONObject("category")?.optJSONObject("attributes")?.optString("label", "")
+                    ?.takeIf { it.isNotBlank() }
+                val releaseDate = item.optJSONObject("im:releaseDate")?.optString("label", "").orEmpty()
+                out.put(JSONObject().apply {
+                    put("id", "itunes:$id")
+                    put("collectionId", collectionId.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                    put("title", title)
+                    put("artist", artist.ifBlank { "Unknown Artist" })
+                    put("album", albumTitle.ifBlank { title })
+                    put("releaseDate", releaseDate)
+                    put("genre", genre ?: JSONObject.NULL)
+                    put("artworkUrl", upgradeArtwork600(biggestImg) ?: JSONObject.NULL)
+                    put("durationMs", 0L)
+                })
+            }
+            if (out.length() > 0) out else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Fetches official popular chart albums & songs via OkHttp (avoiding WebView CORS restrictions):
+     * Tries Apple Music RSS v2 first, falling back seamlessly to `itunes.apple.com/{cc}/rss/...`.
+     */
+    suspend fun fetchAppleChartFeed(regionCode: String): String = withContext(Dispatchers.IO) {
+        val cc = when (regionCode.lowercase().trim()) {
+            "lk", "in", "us", "gb" -> regionCode.lowercase().trim()
+            else -> "us"
+        }
+
+        var sourceUsed = "apple-rss-v2"
+        var albums: JSONArray? = null
+        var songs: JSONArray? = null
+        val errors = mutableListOf<String>()
+
+        val v2AlbRes = executeGet("https://rss.marketingtools.apple.com/api/v2/$cc/music/most-played/25/albums.json")
+        v2AlbRes.onSuccess { p ->
+            if (p.statusCode == 200) albums = parseAppleRssV2Albums(p.body)
+            else errors.add("v2 albums HTTP ${p.statusCode}")
+        }.onFailure { errors.add("v2 albums: ${it.localizedMessage}") }
+
+        val v2SngRes = executeGet("https://rss.marketingtools.apple.com/api/v2/$cc/music/most-played/25/songs.json")
+        v2SngRes.onSuccess { p ->
+            if (p.statusCode == 200) songs = parseAppleRssV2Songs(p.body)
+            else errors.add("v2 songs HTTP ${p.statusCode}")
+        }.onFailure { errors.add("v2 songs: ${it.localizedMessage}") }
+
+        if (albums == null) {
+            sourceUsed = "itunes-rss"
+            val legAlb = executeGet("https://itunes.apple.com/$cc/rss/topalbums/limit=25/json")
+            legAlb.onSuccess { p ->
+                if (p.statusCode == 200) albums = parseItunesLegacyRssAlbums(p.body)
+                else errors.add("rss albums HTTP ${p.statusCode}")
+            }.onFailure { errors.add("rss albums: ${it.localizedMessage}") }
+        }
+
+        if (songs == null) {
+            sourceUsed = if (albums != null && sourceUsed == "apple-rss-v2") "mixed" else "itunes-rss"
+            val legSng = executeGet("https://itunes.apple.com/$cc/rss/topsongs/limit=25/json")
+            legSng.onSuccess { p ->
+                if (p.statusCode == 200) songs = parseItunesLegacyRssSongs(p.body)
+                else errors.add("rss songs HTTP ${p.statusCode}")
+            }.onFailure { errors.add("rss songs: ${it.localizedMessage}") }
+        }
+
+        val ok = (albums != null && albums!!.length() > 0) || (songs != null && songs!!.length() > 0)
+        JSONObject().apply {
+            put("ok", ok)
+            put("source", sourceUsed)
+            put("region", cc)
+            put("albums", albums ?: JSONArray())
+            put("songs", songs ?: JSONArray())
+            put("error", if (ok) JSONObject.NULL else errors.joinToString(" | ").ifBlank { "Unable to fetch charts." })
+        }.toString()
+    }
+
+    /**
+     * Fetches official album metadata and full tracklist from `itunes.apple.com/lookup?id=...&entity=song`.
+     */
+    suspend fun lookupItunesAlbum(collectionId: String): String = withContext(Dispatchers.IO) {
+        val cleanId = collectionId.replace(Regex("[^0-9]"), "")
+        if (cleanId.isEmpty()) {
+            return@withContext JSONObject().apply {
+                put("ok", false)
+                put("error", "Invalid album collection ID.")
+                put("tracks", JSONArray())
+            }.toString()
+        }
+
+        val res = executeGet("https://itunes.apple.com/lookup?id=$cleanId&entity=song")
+        val payload = res.getOrElse { err ->
+            return@withContext JSONObject().apply {
+                put("ok", false)
+                put("error", err.localizedMessage ?: "Failed to load album details.")
+                put("tracks", JSONArray())
+            }.toString()
+        }
+        if (payload.statusCode != 200) {
+            return@withContext JSONObject().apply {
+                put("ok", false)
+                put("error", "iTunes Lookup returned HTTP ${payload.statusCode}")
+                put("tracks", JSONArray())
+            }.toString()
+        }
+
+        try {
+            val results = JSONObject(payload.body).optJSONArray("results") ?: JSONArray()
+            var collectionObj: JSONObject? = null
+            val tracks = JSONArray()
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                when (item.optString("wrapperType", "")) {
+                    "collection" -> {
+                        val art = upgradeArtwork600(item.optString("artworkUrl100", ""))
+                        collectionObj = JSONObject().apply {
+                            put("id", item.optLong("collectionId", 0L).toString())
+                            put("collectionId", item.optLong("collectionId", 0L).toString())
+                            put("title", item.optString("collectionName", "Album"))
+                            put("artist", item.optString("artistName", "Unknown Artist"))
+                            put("releaseDate", item.optString("releaseDate", ""))
+                            put("genre", item.optString("primaryGenreName", "").takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                            put("artworkUrl", art ?: JSONObject.NULL)
+                            put("trackCount", item.optInt("trackCount", 0))
+                        }
+                    }
+                    "track" -> {
+                        val tid = item.optLong("trackId", 0L)
+                        if (tid <= 0L) continue
+                        val art = upgradeArtwork600(item.optString("artworkUrl100", ""))
+                        val rel = item.optString("releaseDate", "")
+                        tracks.put(JSONObject().apply {
+                            put("id", "itunes:$tid")
+                            put("title", item.optString("trackName", "Untitled"))
+                            put("artist", item.optString("artistName", "Unknown Artist"))
+                            put("album", item.optString("collectionName", "Album"))
+                            put("durationMs", item.optLong("trackTimeMillis", 0L).coerceAtLeast(0L))
+                            put("artworkUrl", art ?: JSONObject.NULL)
+                            put("releaseYear", rel.take(4).toIntOrNull() ?: JSONObject.NULL)
+                            put("genre", item.optString("primaryGenreName", "").takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                            put("previewUrl", item.optString("previewUrl", "").takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                            put("trackNumber", item.optInt("trackNumber", tracks.length() + 1))
+                        })
+                    }
+                }
+            }
+            JSONObject().apply {
+                put("ok", true)
+                put("collection", collectionObj ?: JSONObject.NULL)
+                put("tracks", tracks)
+            }.toString()
+        } catch (err: Throwable) {
+            JSONObject().apply {
+                put("ok", false)
+                put("error", err.localizedMessage ?: "Invalid album JSON.")
+                put("tracks", JSONArray())
+            }.toString()
+        }
     }
 
     override suspend fun searchTracks(query: String): List<AudioTrack> {

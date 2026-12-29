@@ -75,6 +75,8 @@ class SonoraAndroidBridge(
             put("release", Build.VERSION.RELEASE ?: "11+")
             put("manufacturer", Build.MANUFACTURER ?: "Android")
             put("model", Build.MODEL ?: "Device")
+            put("versionName", BuildConfig.VERSION_NAME)
+            put("versionCode", BuildConfig.VERSION_CODE)
             put("creator", "Created by Banana Prince")
         }.toString()
     }
@@ -402,12 +404,14 @@ class SonoraAndroidBridge(
                         put("url", c.url)
                         put("ok", c.ok)
                         put("message", c.message)
+                        put("elapsedMs", c.elapsedMs)
                     })
                 }
                 val json = JSONObject().apply {
                     put("requestId", requestId)
                     put("ok", outcome.ok)
                     put("message", outcome.message)
+                    put("elapsedMs", outcome.checks.firstOrNull()?.elapsedMs ?: 0L)
                     put("checks", checksArr)
                 }.toString()
                 emitEventToWebView("sonora:android-remote-test", json)
@@ -813,6 +817,96 @@ class SonoraAndroidBridge(
                     )
                 )
             }
+        }
+    }
+
+    // =========================================================================
+    // Apple Music RSS v2 / iTunes Charts, Album Lookup & Cache Management
+    // =========================================================================
+
+    @JavascriptInterface
+    fun fetchAppleCharts(requestId: String, regionCode: String) {
+        bridgeScope.launch {
+            try {
+                val repo = RemoteAudioSourceRepository(activity.applicationContext)
+                val raw = repo.fetchAppleChartFeed(regionCode)
+                val obj = JSONObject(raw)
+                obj.put("requestId", requestId)
+                emitEventToWebView("sonora:android-apple-charts", obj.toString())
+            } catch (err: Throwable) {
+                val fallback = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("source", "error")
+                    put("region", regionCode)
+                    put("albums", JSONArray())
+                    put("songs", JSONArray())
+                    put("error", err.localizedMessage ?: "Failed to load charts.")
+                }.toString()
+                emitEventToWebView("sonora:android-apple-charts", fallback)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun fetchItunesAlbumLookup(requestId: String, collectionId: String) {
+        bridgeScope.launch {
+            try {
+                val repo = RemoteAudioSourceRepository(activity.applicationContext)
+                val raw = repo.lookupItunesAlbum(collectionId)
+                val obj = JSONObject(raw)
+                obj.put("requestId", requestId)
+                emitEventToWebView("sonora:android-album-lookup", obj.toString())
+            } catch (err: Throwable) {
+                val fallback = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("tracks", JSONArray())
+                    put("error", err.localizedMessage ?: "Failed to load album tracks.")
+                }.toString()
+                emitEventToWebView("sonora:android-album-lookup", fallback)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getCacheSummaryJson(): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val db = SonoraDatabase.getInstance(activity.applicationContext)
+                val offlineBytes = db.offlineDownloadDao().getTotalStorageBytes()
+                val offlineCount = db.offlineDownloadDao().getAll().size
+                val lyricsBytes = db.lyricsDao().totalBytes()
+                val lyricsCount = db.lyricsDao().countAll()
+                JSONObject().apply {
+                    put("offlineBytes", offlineBytes)
+                    put("offlineCount", offlineCount)
+                    put("lyricsBytes", lyricsBytes)
+                    put("lyricsCount", lyricsCount)
+                }.toString()
+            }
+        } catch (_: Throwable) {
+            """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0}"""
+        }
+    }
+
+    @JavascriptInterface
+    fun clearAppCache(): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val ctx = activity.applicationContext
+                val db = SonoraDatabase.getInstance(ctx)
+                db.lyricsDao().clearAll()
+                db.offlineDownloadDao().clearAll()
+                java.io.File(ctx.filesDir, "offline_audio").deleteRecursively()
+                java.io.File(ctx.filesDir, "offline_art").deleteRecursively()
+                """{"ok":true}"""
+            }
+        } catch (err: Throwable) {
+            JSONObject().apply {
+                put("ok", false)
+                put("error", err.localizedMessage ?: "Failed to clear cache")
+            }.toString()
         }
     }
 

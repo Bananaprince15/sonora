@@ -19,28 +19,57 @@ export const Switch: React.FC<SwitchProps> = ({
 }) => {
   const generatedId = React.useId();
   const switchId = id ?? generatedId;
+  const [pressed, setPressed] = React.useState(false);
+
+  const handleToggle = () => {
+    if (disabled) return;
+    try {
+      if (typeof window !== 'undefined' && window.__SONORA_ANDROID__) {
+        const bridge = window.__SONORA_ANDROID__ as unknown as Record<string, (() => unknown) | undefined>;
+        if (typeof bridge.performHaptic === 'function') {
+          bridge.performHaptic();
+        }
+      } else if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(8);
+      }
+    } catch {
+      // ignore haptic failure
+    }
+    onChange(!checked);
+  };
 
   return (
     <div className="sn-switch-row">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <label
-          htmlFor={switchId}
-          style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)', cursor: 'pointer' }}
-        >
-          {label}
-        </label>
-        {description && (
-          <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{description}</span>
-        )}
-      </div>
+      {(label || description) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {label && (
+            <label
+              htmlFor={switchId}
+              style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)', cursor: 'pointer' }}
+            >
+              {label}
+            </label>
+          )}
+          {description && (
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{description}</span>
+          )}
+        </div>
+      )}
       <button
         id={switchId}
         type="button"
         role="switch"
         aria-checked={checked}
         disabled={disabled}
+        data-pressed={pressed ? 'true' : undefined}
         className="sn-switch"
-        onClick={() => onChange(!checked)}
+        onPointerDown={() => {
+          if (!disabled) setPressed(true);
+        }}
+        onPointerUp={() => setPressed(false)}
+        onPointerLeave={() => setPressed(false)}
+        onPointerCancel={() => setPressed(false)}
+        onClick={handleToggle}
       >
         <span className="sn-switch__thumb" />
       </button>

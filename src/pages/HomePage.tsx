@@ -1,171 +1,227 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import { ArrowUp, Disc3, MoreHorizontal, Play, User } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertCircle,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Settings,
+  User,
+} from 'lucide-react';
 import { SonoraLogo } from '@/components/brand/SonoraLogo';
+import { AlbumDetailSheet } from '@/components/home/AlbumDetailSheet';
 import { Artwork } from '@/components/media/MediaPrimitives';
-import { Skeleton } from '@/components/ui';
+import { SegmentedControl, TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { androidBridge } from '@/services/androidBridge';
 import {
-  fetchGlobalTrending,
-  onlineTrackToDomain,
-  searchGlobalCatalog,
-} from '@/services/globalMusic';
-import { getPersonalCloudConfig } from '@/services/personalCloud';
-import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
+  CHART_REGIONS,
+  fetchBecauseYouPlayed,
+  fetchHomeCharts,
+  type ChartAlbum,
+  type ChartSong,
+  type HomeChartsData,
+} from '@/services/homeCharts';
+import {
+  getAllConfiguredServerUrls,
+  matchAndResolveOfficialTrack,
+  officialTrackToDomain,
+} from '@/services/remoteApi';
+import { useListeningStatsStore } from '@/stores/listeningStatsStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { useUiStore } from '@/stores/uiStore';
+import { type ChartRegion, useUiStore } from '@/stores/uiStore';
 import type { Track } from '@/types/domain';
-import { resolveArtworkSrc } from '@/utils/artwork';
 import { getTimeGreeting } from '@/utils/format';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
 
-const EDITORIAL_2026_SETS = [
-  { id: 'pop-2026', title: 'Pop Hits 2026', pill: 'POP HITS', query: 'pop 2026', borderHex: '#0EA5E9' },
-  { id: 'sinhala-2026', title: 'Sinhala Hits 2026', pill: 'SINHALA HITS', query: 'sinhala', borderHex: '#F43F5E' },
-  { id: 'hindi-2026', title: 'Hindi Hits 2026', pill: 'HINDI HITS', query: 'hindi', borderHex: '#EF4444' },
-  { id: 'rnb-2026', title: 'R&B Hits 2026', pill: 'R&B HITS', query: 'rnb soul', borderHex: '#6366F1' },
-  { id: 'club-2026', title: 'Club Hits 2026', pill: 'CLUB HITS', query: 'electronic house', borderHex: '#10B981' },
-];
+function chartSongToCatalog(song: ChartSong) {
+  return {
+    id: song.id,
+    title: song.title,
+    artist: song.artist,
+    album: song.album || song.title,
+    durationMs: song.durationMs,
+    artworkUrl: song.artworkUrl,
+    releaseYear: song.releaseDate ? Number(song.releaseDate.slice(0, 4)) || null : null,
+    genre: song.genre,
+    previewUrl: null,
+  };
+}
 
-const ALL_HITS_COLLECTIONS = [
-  { id: 'pop-gold', title: 'Pop Gold', topWord: 'POP', bottomWord: 'GOLD', query: 'pop vocal', bgHex: '#1E3A5F' },
-  {
-    id: 'hiphop-classics',
-    title: 'Hip-Hop Classics',
-    topWord: 'HIP HOP',
-    bottomWord: 'CLASSICS',
-    query: 'hip hop',
-    bgHex: '#1D4ED8',
-  },
-  { id: 'lofi-gold', title: 'Midnight Lo-Fi', topWord: 'MIDNIGHT', bottomWord: 'LO-FI', query: 'lofi chill', bgHex: '#0F766E' },
-  { id: 'rock-anthems', title: 'Rock Classics', topWord: 'ROCK', bottomWord: 'CLASSICS', query: 'indie rock', bgHex: '#B91C1C' },
-];
+function chartSongToPreviewDomain(song: ChartSong): Track {
+  return {
+    id: song.id,
+    providerId: 'remote_api',
+    title: song.title,
+    artistName: song.artist,
+    albumTitle: song.album || song.title,
+    discNumber: 1,
+    durationMs: song.durationMs,
+    fullDurationMs: song.durationMs,
+    releaseYear: song.releaseDate ? Number(song.releaseDate.slice(0, 4)) || null : null,
+    genre: song.genre,
+    artworkPath: song.artworkUrl,
+    sourceUri: song.id,
+    liked: false,
+    playCount: 0,
+    dateAdded: new Date().toISOString(),
+  };
+}
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { setQueue, addToQueue, currentTrack } = usePlayerStore();
-  const pushToast = useUiStore((s) => s.pushToast);
-  const { tracks } = useLibraryStore();
-
-  const [fullTrending, setFullTrending] = useState<Track[]>([]);
-  const [loadingTrending, setLoadingTrending] = useState(true);
-  const [bannerHidden, setBannerHidden] = useState(false);
-  const [loadingMixId, setLoadingMixId] = useState<string | null>(null);
-
+  const { chartRegion, hideDjRemixes, updateUiPrefs, pushToast } = useUiStore();
+  const { recentEvents, topArtists, hydrate: hydrateStats } = useListeningStatsStore();
   const motionSafe = useMotionSafe();
+
+  const [charts, setCharts] = useState<HomeChartsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [bypAlbums, setBypAlbums] = useState<ChartAlbum[]>([]);
+  const [selectedAlbum, setSelectedAlbum] = useState<ChartAlbum | null>(null);
+  const [resolvingSongId, setResolvingSongId] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
+
   const greeting = getTimeGreeting();
-  const cloudCfg = getPersonalCloudConfig();
+
+  const loadCharts = useCallback(
+    async (region: ChartRegion, cleanFilter: boolean, forceRefresh = false) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await fetchHomeCharts(region, cleanFilter, forceRefresh);
+        setCharts(data);
+        if (data.albums.length === 0 && data.songs.length === 0) {
+          setError('Unable to load official charts right now. Pull down or tap Retry.');
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to load official charts.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    hydrateStats();
+  }, [hydrateStats]);
 
   useEffect(() => {
     let active = true;
-    setLoadingTrending(true);
-    void fetchGlobalTrending('', 28)
-      .then((items) => {
-        if (active) setFullTrending(items.map(onlineTrackToDomain));
+    setLoading(true);
+    setError(null);
+    void fetchHomeCharts(chartRegion, hideDjRemixes, false)
+      .then((data) => {
+        if (!active) return;
+        setCharts(data);
+        if (data.albums.length === 0 && data.songs.length === 0) {
+          setError('Unable to load official charts right now. Pull down or tap Retry.');
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to load official charts.');
       })
       .finally(() => {
-        if (active) setLoadingTrending(false);
+        if (active) setLoading(false);
       });
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [chartRegion, hideDjRemixes]);
 
-  const allPlayablePool = useMemo(() => {
-    const localDomain = tracks.map(toDomainTrack);
-    return [...localDomain, ...fullTrending];
-  }, [tracks, fullTrending]);
+  // Listen to MobileLayout pull-to-refresh gesture
+  useEffect(() => {
+    const onPullRefresh = () => {
+      hydrateStats();
+      void loadCharts(chartRegion, hideDjRemixes, true);
+    };
+    window.addEventListener('sonora:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sonora:pull-refresh', onPullRefresh);
+  }, [chartRegion, hideDjRemixes, hydrateStats, loadCharts]);
 
-  // Build 4 Daily Mix cards with 2x2 mosaic album covers (Screenshot 1)
-  const dailyMixCards = useMemo(() => {
-    if (allPlayablePool.length === 0) return [];
-    const cards: {
-      id: string;
-      title: string;
-      eyebrow: string;
-      artistsSummary: string;
-      covers: (string | null | undefined)[];
-      mixTracks: Track[];
-    }[] = [];
+  // Personalized "Because You Played" albums from local Room DB history
+  const topArtistNames = useMemo(() => {
+    const recentArtistList = recentEvents.map((e) => e.artistName);
+    const rankedArtistList = topArtists.map((a) => a.artistName);
+    return Array.from(new Set([...recentArtistList, ...rankedArtistList])).filter(Boolean).slice(0, 3);
+  }, [recentEvents, topArtists]);
 
-    const chunkSize = Math.max(4, Math.ceil(allPlayablePool.length / 4));
-    for (let m = 0; m < 4; m++) {
-      const start = (m * 4) % allPlayablePool.length;
-      const slice: Track[] = [];
-      for (let k = 0; k < Math.min(10, Math.max(4, chunkSize)); k++) {
-        const item = allPlayablePool[(start + k) % allPlayablePool.length];
-        if (item) slice.push(item);
-      }
-      if (slice.length === 0) continue;
-      const uniqueArtists = Array.from(new Set(slice.map((t) => t.artistName).filter(Boolean)));
-      const artistsSummary =
-        uniqueArtists.slice(0, 3).join(', ') + (uniqueArtists.length > 3 ? ' and more' : '');
-      cards.push({
-        id: `daily-mix-${m + 1}`,
-        title: `Daily Mix ${m + 1}`,
-        eyebrow: 'MADE FOR YOU',
-        artistsSummary,
-        covers: [
-          slice[0]?.artworkPath,
-          slice[1]?.artworkPath ?? slice[0]?.artworkPath,
-          slice[2]?.artworkPath ?? slice[0]?.artworkPath,
-          slice[3]?.artworkPath ?? slice[1]?.artworkPath,
-        ],
-        mixTracks: slice,
-      });
+  const topArtistsKey = topArtistNames.join('|');
+
+  useEffect(() => {
+    if (!topArtistsKey) {
+      setBypAlbums([]);
+      return;
     }
-    return cards;
-  }, [allPlayablePool]);
+    let active = true;
+    void fetchBecauseYouPlayed(topArtistNames, hideDjRemixes).then((items) => {
+      if (active) setBypAlbums(items);
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topArtistsKey, hideDjRemixes]);
 
-  // Group Song Mixes into horizontal columns of 4 stacked tracks each (Screenshot 2)
-  const songMixColumns = useMemo(() => {
-    const source = allPlayablePool.slice(0, 16);
-    const cols: { tracks: Track[]; startIndex: number }[] = [];
-    for (let i = 0; i < source.length; i += 4) {
-      cols.push({ tracks: source.slice(i, i + 4), startIndex: i });
+  const topAlbums = useMemo(() => charts?.albums.slice(0, 12) ?? [], [charts]);
+  const popularReleases = useMemo(() => {
+    if (!charts || charts.albums.length <= 10) return [];
+    return charts.albums.slice(10, 20);
+  }, [charts]);
+
+  // Group Top Songs into horizontal snap columns of 4 ranked rows each
+  const topSongColumns = useMemo(() => {
+    const songs = charts?.songs.slice(0, 16) ?? [];
+    const cols: { songs: ChartSong[]; startIndex: number }[] = [];
+    for (let i = 0; i < songs.length; i += 4) {
+      cols.push({ songs: songs.slice(i, i + 4), startIndex: i });
     }
     return cols;
-  }, [allPlayablePool]);
+  }, [charts]);
 
-  const freshDrops = useMemo(() => {
-    if (fullTrending.length > 8) return fullTrending.slice(4, 14);
-    return fullTrending.slice(0, 8);
-  }, [fullTrending]);
-
-  const newReleases = useMemo(() => {
-    if (fullTrending.length > 14) return fullTrending.slice(10, 22);
-    return fullTrending.slice(0, 10);
-  }, [fullTrending]);
-
-  const playCuratedQuery = async (id: string, title: string, query: string) => {
-    androidBridge.haptic();
-    setLoadingMixId(id);
+  const handlePlayChartSong = async (song: ChartSong) => {
+    triggerLightHaptic();
+    if (getAllConfiguredServerUrls().length === 0) {
+      setStreamError('No Server URL configured. Open Settings to enable full-length playback.');
+      pushToast({
+        tone: 'warning',
+        title: 'Server URL needed',
+        description: 'Open Settings → Music Source & Failover to connect your server.',
+      });
+      return;
+    }
+    setResolvingSongId(song.id);
+    setStreamError(null);
     try {
-      const results = await searchGlobalCatalog(query, 18);
-      if (results.length > 0) {
-        setQueue(results.map(onlineTrackToDomain), 0, true);
-        pushToast({ tone: 'success', title: `Playing ${title}`, description: `${results.length} full-length songs` });
-      } else if (allPlayablePool.length > 0) {
-        setQueue(allPlayablePool, 0, true);
+      const cat = chartSongToCatalog(song);
+      const res = await matchAndResolveOfficialTrack(cat);
+      if (res.ok && res.stream?.url) {
+        const domain = officialTrackToDomain(cat, res.stream, res.matchedTrackId);
+        setQueue([domain], 0, true);
+        pushToast({
+          tone: 'success',
+          title: `Playing ${song.title}`,
+          description: res.matchedChannel ?? song.artist,
+        });
+      } else {
+        setStreamError(res.error ?? 'Could not match an official audio stream.');
       }
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Playback failed.');
     } finally {
-      setLoadingMixId(null);
+      setResolvingSongId(null);
     }
   };
 
-  const handleImportOrCloud = () => {
-    androidBridge.haptic();
-    if (androidBridge.isAndroid()) {
-      androidBridge.pickSafAudioFiles();
-    } else {
-      navigate('settings-general');
-    }
-  };
+  const regionLabel = CHART_REGIONS.find((r) => r.value === chartRegion)?.label ?? 'Global';
 
   return (
     <div className="sn-oled-page">
-      {/* Top Brand + Large Greeting + Circular Profile Avatar (Screenshot 1) */}
+      {/* Header */}
       <div className="sn-oled-hero-header">
         <div className="sn-oled-hero-header__left">
           <SonoraLogo size={18} mutedWordmark />
@@ -173,296 +229,300 @@ export const HomePage: React.FC = () => {
         </div>
         <button
           type="button"
-          className="sn-oled-avatar-btn"
+          className="sn-oled-avatar-btn sn-tactile-btn"
           aria-label="Open Settings"
           onClick={() => {
             androidBridge.haptic();
             navigate('settings-general');
           }}
+          style={{ width: 42, height: 42, borderRadius: 12 }}
         >
-          <User size={19} />
+          <User size={18} />
         </button>
       </div>
 
-      {/* Dismissible Studio Release / Import & Cloud Card (Screenshot 1) */}
-      {!bannerHidden && (
-        <section className="sn-oled-banner-card" aria-label="Import your audio files">
-          <div className="sn-oled-banner-card__top">
-            <span className="sn-oled-banner-card__badge" aria-hidden="true">
-              <span className="sn-oled-banner-card__badge-inner">
-                <ArrowUp size={15} strokeWidth={2.6} />
-              </span>
-            </span>
-            <div className="sn-oled-banner-card__text">
-              <div className="sn-oled-banner-card__title">
-                {cloudCfg.enabled
-                  ? 'Personal Hi-Fi Cloud is connected'
-                  : 'sonora 0.4.0 hi-fi studio is ready'}
-              </div>
-              <div className="sn-oled-banner-card__desc">
-                {tracks.length > 0
-                  ? `${tracks.length} songs indexed on device · Full-length 320kbps & FLAC background playback active.`
-                  : 'Play full-length 320kbps streams, import songs on this phone, or connect your Personal Cloud.'}
-              </div>
-            </div>
-          </div>
+      {/* Sliding Chart Region Segmented Control synced with Settings → Home Feed */}
+      <SegmentedControl<ChartRegion>
+        ariaLabel="Chart region"
+        options={CHART_REGIONS}
+        value={chartRegion}
+        onChange={(nextRegion) => updateUiPrefs({ chartRegion: nextRegion })}
+      />
 
-          <div className="sn-oled-banner-card__actions">
-            <button
-              type="button"
-              className="sn-oled-white-pill"
-              onClick={handleImportOrCloud}
+      {streamError && (
+        <div
+          role="alert"
+          style={{
+            padding: '11px 14px',
+            borderRadius: 12,
+            backgroundColor: 'rgba(255,69,58,0.12)',
+            border: '1px solid rgba(255,69,58,0.28)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            fontSize: 13,
+            color: '#FF6961',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <AlertCircle size={15} style={{ flexShrink: 0 }} />
+            <span>{streamError}</span>
+          </div>
+          {streamError.includes('Settings') && (
+            <TactileButton
+              variant="glass"
+              size="sm"
+              leftIcon={<Settings size={13} />}
+              onClick={() => navigate('settings-general')}
             >
-              {androidBridge.isAndroid() ? 'Import songs' : 'Music sources'}
-            </button>
-            <button
-              type="button"
-              className="sn-oled-hide-btn"
-              onClick={() => setBannerHidden(true)}
-            >
-              Hide
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Top picks for you — 2x2 Mosaic Daily Mix Showcase Cards (Screenshot 1) */}
-      <section className="sn-oled-section">
-        <h2 className="sn-oled-section__title">Top picks for you</h2>
-
-        {loadingTrending && dailyMixCards.length === 0 ? (
-          <div className="sn-oled-rail">
-            {Array.from({ length: 2 }).map((_, i) => (
-              <div key={i} className="sn-daily-mix-card" style={{ pointerEvents: 'none' }}>
-                <Skeleton height={316} />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="sn-oled-rail">
-            {dailyMixCards.map((card) => (
-              <motion.button
-                key={card.id}
-                type="button"
-                whileTap={motionSafe ? { scale: 0.975 } : undefined}
-                transition={SONORA_SPRING_SNAPPY}
-                className="sn-daily-mix-card"
-                onClick={() => {
-                  androidBridge.haptic();
-                  setQueue(card.mixTracks, 0, true);
-                }}
-              >
-                <div className="sn-daily-mix-card__mosaic">
-                  {card.covers.map((src, idx) => {
-                    const resolved = resolveArtworkSrc(src, 'card');
-                    return (
-                      <div key={idx} className="sn-daily-mix-card__quad">
-                        {resolved ? (
-                          <img src={resolved} alt="" decoding="async" />
-                        ) : (
-                          <div className="sn-daily-mix-card__fallback">
-                            <Disc3 size={28} />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="sn-daily-mix-card__footer">
-                  <span className="sn-daily-mix-card__eyebrow">{card.eyebrow}</span>
-                  <span className="sn-daily-mix-card__title">{card.title}</span>
-                  <span className="sn-daily-mix-card__sub">{card.artistsSummary}</span>
-                </div>
-              </motion.button>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Curated 2026 Hits Editorial Squares (Screenshot 2 Top) */}
-      <section className="sn-oled-section">
-        <div className="sn-oled-rail">
-          {EDITORIAL_2026_SETS.map((ed, i) => {
-            const cover = resolveArtworkSrc(fullTrending[i]?.artworkPath, 'card');
-            const busy = loadingMixId === ed.id;
-            return (
-              <button
-                key={ed.id}
-                type="button"
-                className="sn-hits2026-card"
-                onClick={() => void playCuratedQuery(ed.id, ed.title, ed.query)}
-              >
-                <div
-                  className="sn-hits2026-card__art"
-                  style={{ borderColor: ed.borderHex }}
-                >
-                  <div className="sn-hits2026-card__year">
-                    <span className="sn-hits2026-card__play-dot">
-                      <Play size={9} fill="#000000" strokeWidth={0} />
-                    </span>
-                    <span>2026</span>
-                  </div>
-                  <div className="sn-hits2026-card__portrait">
-                    {cover ? <img src={cover} alt={ed.title} decoding="async" /> : <Disc3 size={34} />}
-                  </div>
-                  <span className="sn-hits2026-card__pill">
-                    {busy ? 'LOADING…' : ed.pill}
-                  </span>
-                </div>
-                <span className="sn-oled-square-caption">{ed.title}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Song mixes — 4 Stacked Rows per Horizontal Snap Page with ••• Pill (Screenshot 2 Middle) */}
-      {(loadingTrending || songMixColumns.length > 0) && (
-        <section className="sn-oled-section">
-          <h2 className="sn-oled-section__title">Song mixes</h2>
-
-          {loadingTrending && songMixColumns.length === 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <Skeleton width={52} height={52} />
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <Skeleton width="62%" height={15} />
-                    <Skeleton width="38%" height={13} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="sn-song-mix-rail">
-              {songMixColumns.map((col, cIdx) => (
-                <div key={cIdx} className="sn-song-mix-col">
-                  {col.tracks.map((song, rIdx) => {
-                    const globalIdx = col.startIndex + rIdx;
-                    const active = currentTrack?.id === song.id;
-                    return (
-                      <div
-                        key={song.id}
-                        className={`sn-song-mix-row ${active ? 'sn-song-mix-row--active' : ''}`.trim()}
-                      >
-                        <button
-                          type="button"
-                          className="sn-song-mix-row__main"
-                          onClick={() => {
-                            androidBridge.haptic();
-                            setQueue(allPlayablePool, globalIdx, true);
-                          }}
-                        >
-                          <Artwork src={song.artworkPath} alt={song.title} size={52} />
-                          <div className="sn-song-mix-row__meta">
-                            <span className="sn-song-mix-row__title">{song.title}</span>
-                            <span className="sn-song-mix-row__artist">{song.artistName}</span>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          className="sn-more-pill"
-                          aria-label={`Queue ${song.title}`}
-                          onClick={() => {
-                            androidBridge.haptic();
-                            addToQueue(song);
-                            pushToast({ tone: 'info', title: 'Added to queue', description: song.title });
-                          }}
-                        >
-                          <MoreHorizontal size={15} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+              Settings
+            </TactileButton>
           )}
-        </section>
-      )}
-
-      {/* Fresh drops — LATEST HITS, SERVED HOT! (Screenshot 9) */}
-      {freshDrops.length > 0 && (
-        <section className="sn-oled-section">
-          <div>
-            <h2 className="sn-oled-section__title">Fresh drops</h2>
-            <p className="sn-oled-section__eyebrow">LATEST HITS, SERVED HOT! 🔥</p>
-          </div>
-          <div className="sn-oled-rail">
-            {freshDrops.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                className="sn-oled-square-card"
-                onClick={() => {
-                  androidBridge.haptic();
-                  setQueue(freshDrops, idx, true);
-                }}
-              >
-                <div className="sn-oled-square-card__art">
-                  <Artwork src={item.artworkPath} alt={item.title} size={168} />
-                </div>
-                <span className="sn-oled-square-caption">{item.title}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* New releases (Screenshot 2 Bottom) */}
-      {newReleases.length > 0 && (
-        <section className="sn-oled-section">
-          <h2 className="sn-oled-section__title">New releases</h2>
-          <div className="sn-oled-rail">
-            {newReleases.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                className="sn-oled-square-card"
-                onClick={() => {
-                  androidBridge.haptic();
-                  setQueue(newReleases, idx, true);
-                }}
-              >
-                <div className="sn-oled-square-card__art">
-                  <Artwork src={item.artworkPath} alt={item.title} size={168} />
-                </div>
-                <span className="sn-oled-square-caption">{item.title}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* All hits — Graphic Editorial Classics (Screenshot 9 Bottom) */}
-      <section className="sn-oled-section">
-        <h2 className="sn-oled-section__title">All hits</h2>
-        <div className="sn-oled-rail">
-          {ALL_HITS_COLLECTIONS.map((col, idx) => {
-            const art = resolveArtworkSrc(fullTrending[idx + 2]?.artworkPath, 'card');
-            return (
-              <button
-                key={col.id}
-                type="button"
-                className="sn-oled-square-card"
-                onClick={() => void playCuratedQuery(col.id, col.title, col.query)}
-              >
-                <div
-                  className="sn-allhits-art"
-                  style={{ backgroundColor: col.bgHex }}
-                >
-                  {art && <img src={art} alt={col.title} decoding="async" />}
-                  <div className="sn-allhits-art__overlay">
-                    <span>{col.topWord}</span>
-                    <span>{col.bottomWord}</span>
-                  </div>
-                </div>
-                <span className="sn-oled-square-caption">{col.title}</span>
-              </button>
-            );
-          })}
         </div>
-      </section>
+      )}
+
+      {/* Smooth Crossfade Between Region Chart Feeds */}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={`${chartRegion}-${hideDjRemixes ? 'clean' : 'all'}`}
+          initial={motionSafe ? { opacity: 0, y: 6 } : undefined}
+          animate={motionSafe ? { opacity: 1, y: 0 } : undefined}
+          exit={motionSafe ? { opacity: 0, y: -4 } : undefined}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 26 }}
+        >
+          {/* Error State */}
+          {!loading && error && topAlbums.length === 0 && topSongColumns.length === 0 && (
+            <section
+              style={{
+                padding: '20px 16px',
+                borderRadius: 16,
+                backgroundColor: '#141418',
+                border: '1px solid rgba(255,255,255,0.1)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: 12,
+              }}
+            >
+              <div style={{ fontSize: 14, color: 'var(--text-secondary)' }}>{error}</div>
+              <TactileButton
+                variant="primary"
+                size="sm"
+                leftIcon={<RefreshCw size={14} />}
+                onClick={() => void loadCharts(chartRegion, hideDjRemixes, true)}
+              >
+                Retry Charts
+              </TactileButton>
+            </section>
+          )}
+
+          {/* Top Albums */}
+          <section className="sn-oled-section" aria-label="Top Albums">
+            <div className="sn-oled-section__row">
+              <div>
+                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.4px' }}>
+                  Top Albums
+                </h2>
+                <p className="sn-oled-section__eyebrow">
+                  {regionLabel} · Official Chart
+                  {charts?.blendedWith && charts.blendedWith.length > 0 ? ' + Global Mix' : ''}
+                </p>
+              </div>
+              {loading && <Loader2 size={16} className="sn-spin" color="#0A84FF" />}
+            </div>
+
+            {loading && topAlbums.length === 0 ? (
+              <div className="sn-oled-rail">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="sn-chart-album-card" style={{ pointerEvents: 'none' }}>
+                    <div className="sn-shimmer-card" style={{ width: 156, height: 156 }} />
+                    <div className="sn-shimmer-card" style={{ width: '82%', height: 14 }} />
+                    <div className="sn-shimmer-card" style={{ width: '58%', height: 12 }} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="sn-oled-rail">
+                {topAlbums.map((album, idx) => (
+                  <motion.button
+                    key={album.id}
+                    type="button"
+                    whileTap={motionSafe ? { scale: 0.96 } : undefined}
+                    transition={SONORA_SPRING_SNAPPY}
+                    className="sn-chart-album-card"
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setSelectedAlbum(album);
+                    }}
+                  >
+                    <div className="sn-chart-album-card__art">
+                      <Artwork src={album.artworkUrl} alt={album.title} size={156} />
+                      <span className="sn-chart-rank-badge">#{idx + 1}</span>
+                    </div>
+                    <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
+                      {album.title}
+                    </span>
+                    <span className="sn-oled-square-sub">{album.artist}</span>
+                  </motion.button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Top Songs / Top Lists */}
+          <section className="sn-oled-section" aria-label="Top Songs">
+            <div>
+              <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.4px' }}>
+                Top Songs
+              </h2>
+              <p className="sn-oled-section__eyebrow">
+                {regionLabel} · Most Played Rankings
+              </p>
+            </div>
+
+            {loading && topSongColumns.length === 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div className="sn-shimmer-card" style={{ width: 52, height: 52 }} />
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div className="sn-shimmer-card" style={{ width: '65%', height: 14 }} />
+                      <div className="sn-shimmer-card" style={{ width: '40%', height: 12 }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="sn-song-mix-rail">
+                {topSongColumns.map((col, cIdx) => (
+                  <div key={cIdx} className="sn-song-mix-col">
+                    {col.songs.map((song, rIdx) => {
+                      const rank = col.startIndex + rIdx + 1;
+                      const isActive = currentTrack?.id === song.id;
+                      const isBusy = resolvingSongId === song.id;
+                      return (
+                        <div
+                          key={song.id}
+                          className={`sn-song-mix-row sn-tactile-row ${isActive ? 'sn-song-mix-row--active' : ''}`.trim()}
+                        >
+                          <button
+                            type="button"
+                            className="sn-song-mix-row__main"
+                            disabled={resolvingSongId !== null}
+                            onClick={() => void handlePlayChartSong(song)}
+                          >
+                            <span
+                              className={`sn-chart-song-rank ${rank <= 3 ? 'sn-chart-song-rank--top' : ''}`.trim()}
+                            >
+                              {isBusy ? <Loader2 size={14} className="sn-spin" /> : rank}
+                            </span>
+                            <Artwork src={song.artworkUrl} alt={song.title} size={52} />
+                            <div className="sn-song-mix-row__meta">
+                              <span className="sn-song-mix-row__title">{song.title}</span>
+                              <span className="sn-song-mix-row__artist">{song.artist}</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            className="sn-more-pill"
+                            aria-label={`Queue ${song.title}`}
+                            onClick={() => {
+                              triggerLightHaptic();
+                              addToQueue(chartSongToPreviewDomain(song));
+                              pushToast({
+                                tone: 'info',
+                                title: 'Added to queue',
+                                description: song.title,
+                              });
+                            }}
+                          >
+                            <Plus size={16} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Personalized Because You Played (shown once local listening history exists) */}
+          {bypAlbums.length > 0 && (
+            <section className="sn-oled-section" aria-label="Because You Played">
+              <div>
+                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.4px' }}>
+                  Because You Played
+                </h2>
+                <p className="sn-oled-section__eyebrow">
+                  {topArtistNames.join(' · ')}
+                </p>
+              </div>
+              <div className="sn-oled-rail">
+                {bypAlbums.map((album) => (
+                  <button
+                    key={`byp-${album.id}`}
+                    type="button"
+                    className="sn-chart-album-card"
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setSelectedAlbum(album);
+                    }}
+                  >
+                    <div className="sn-chart-album-card__art">
+                      <Artwork src={album.artworkUrl} alt={album.title} size={156} />
+                    </div>
+                    <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
+                      {album.title}
+                    </span>
+                    <span className="sn-oled-square-sub">{album.artist}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Popular Releases (Curated Tail Slice of Official Charts) */}
+          {popularReleases.length > 0 && (
+            <section className="sn-oled-section" aria-label="Popular Releases">
+              <div>
+                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.4px' }}>
+                  Popular Releases
+                </h2>
+                <p className="sn-oled-section__eyebrow">
+                  Trending Across {regionLabel}
+                </p>
+              </div>
+              <div className="sn-oled-rail">
+                {popularReleases.map((album) => (
+                  <button
+                    key={`pop-${album.id}`}
+                    type="button"
+                    className="sn-chart-album-card"
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setSelectedAlbum(album);
+                    }}
+                  >
+                    <div className="sn-chart-album-card__art">
+                      <Artwork src={album.artworkUrl} alt={album.title} size={156} />
+                    </div>
+                    <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
+                      {album.title}
+                    </span>
+                    <span className="sn-oled-square-sub">{album.artist}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </motion.div>
+      </AnimatePresence>
+
+      {/* Spring-Animated Official Album Detail Sheet */}
+      <AlbumDetailSheet album={selectedAlbum} onClose={() => setSelectedAlbum(null)} />
     </div>
   );
 };

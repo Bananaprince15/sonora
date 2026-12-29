@@ -87,7 +87,7 @@ export const MobileLayout: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    androidBridge.setSystemBars('#000000', '#000000');
+    androidBridge.setSystemBars('#09090B', '#09090B');
   }, []);
 
   useEffect(() => {
@@ -155,6 +155,7 @@ export const MobileLayout: React.FC = () => {
     if (endY - startY > 92 && (scrollRef.current?.scrollTop ?? 0) <= 2) {
       setRefreshing(true);
       androidBridge.haptic();
+      window.dispatchEvent(new CustomEvent('sonora:pull-refresh'));
       void Promise.all([hydrateAll(), refreshRecommendations()]).finally(() => {
         window.setTimeout(() => setRefreshing(false), 380);
       });

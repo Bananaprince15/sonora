@@ -49,13 +49,14 @@ afterEach(() => {
 });
 
 describe('SONORA Android Mobile & Global Streaming', () => {
-  it('renders creator attribution on splash screen and About page', () => {
+  it('renders creator attribution on splash screen and redesigned About page', () => {
     render(<SonoraSplashScreen />);
     expect(screen.getByText(/Created by Banana Prince/i)).toBeInTheDocument();
 
     cleanup();
     render(<AboutPage />);
-    expect(screen.getAllByText(/Created by Banana Prince/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Bosilu Dissanayake/i)).toBeInTheDocument();
+    expect(screen.getByText(/Creator & Lead Developer/i)).toBeInTheDocument();
   });
 
   it('renders OLED Liquid Glass 5-tab capsule + detached Search orb navigation on Android', async () => {
@@ -202,6 +203,12 @@ describe('SONORA Android Mobile & Global Streaming', () => {
         JSON.stringify({ totalPlays: 1, totalListenedMs: 120000, topTracks: [], topArtists: [], recentEvents: [] })
       ),
       recordListeningEvent: createStrictMethod('recordListeningEvent', () => undefined),
+      fetchAppleCharts: createStrictMethod('fetchAppleCharts', () => undefined),
+      fetchItunesAlbumLookup: createStrictMethod('fetchItunesAlbumLookup', () => undefined),
+      getCacheSummaryJson: createStrictMethod('getCacheSummaryJson', () =>
+        JSON.stringify({ offlineBytes: 1024, offlineCount: 1, lyricsBytes: 256, lyricsCount: 2 })
+      ),
+      clearAppCache: createStrictMethod('clearAppCache', () => '{"ok":true}'),
     };
 
     window.__SONORA_ANDROID__ = rawBridge;
@@ -224,7 +231,7 @@ describe('SONORA Android Mobile & Global Streaming', () => {
     expect(androidBridge.isAndroid()).toBe(true);
     expect(androidBridge.getDeviceInfo()?.model).toBe('Pixel 8');
     androidBridge.haptic();
-    androidBridge.setSystemBars('#000000', '#000000');
+    androidBridge.setSystemBars('#09090B', '#09090B');
     androidBridge.loadQueue([sampleTrack], 0, true);
     androidBridge.setPlaying(true);
     androidBridge.stop();
@@ -278,6 +285,15 @@ describe('SONORA Android Mobile & Global Streaming', () => {
       albumTitle: 'Test Album',
       durationListenedMs: 120_000,
     });
+    expect(androidBridge.fetchAppleCharts('ch-1', 'lk')).toBe(true);
+    expect(androidBridge.fetchItunesAlbumLookup('alb-1', '1440935467')).toBe(true);
+    expect(androidBridge.getCacheSummary()).toEqual({
+      offlineBytes: 1024,
+      offlineCount: 1,
+      lyricsBytes: 256,
+      lyricsCount: 2,
+    });
+    expect(androidBridge.clearAppCache()).toBe(true);
 
     // End-to-end testRemoteServerConnection() success + real HTTP error surfacing
     const okRes = await testRemoteServerConnection();
@@ -305,6 +321,10 @@ describe('SONORA Android Mobile & Global Streaming', () => {
     expect(called).toContain('resolveRemoteStream');
     expect(called).toContain('loadNativeLyrics');
     expect(called).toContain('downloadTrackOffline');
+    expect(called).toContain('fetchAppleCharts');
+    expect(called).toContain('fetchItunesAlbumLookup');
+    expect(called).toContain('getCacheSummaryJson');
+    expect(called).toContain('clearAppCache');
     expect(called).toContain('performHaptic');
     expect(called).toContain('setSystemBarColors');
   });

@@ -33,9 +33,9 @@ class MainActivity : TauriActivity() {
     }
 
     private fun applyDarkSystemChrome() {
-        window.decorView.setBackgroundColor(Color.parseColor("#000000"))
-        window.statusBarColor = Color.parseColor("#000000")
-        window.navigationBarColor = Color.parseColor("#000000")
+        window.decorView.setBackgroundColor(Color.parseColor("#09090B"))
+        window.statusBarColor = Color.parseColor("#09090B")
+        window.navigationBarColor = Color.parseColor("#09090B")
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -62,7 +62,7 @@ class MainActivity : TauriActivity() {
         val leftPx = bars?.left ?: 0
         val rightPx = bars?.right ?: 0
 
-        (webView.parent as? ViewGroup)?.setBackgroundColor(Color.parseColor("#000000"))
+        (webView.parent as? ViewGroup)?.setBackgroundColor(Color.parseColor("#09090B"))
 
         val lp = webView.layoutParams
         if (lp is ViewGroup.MarginLayoutParams) {
@@ -78,7 +78,7 @@ class MainActivity : TauriActivity() {
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
         activeWebView = webView
-        webView.setBackgroundColor(Color.parseColor("#000000"))
+        webView.setBackgroundColor(Color.parseColor("#09090B"))
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.allowContentAccess = true

@@ -62,8 +62,8 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
       expect(css.toLowerCase()).not.toContain('linear-gradient');
       expect(css.toLowerCase()).not.toContain('radial-gradient');
     }
-    expect(tokensCss).toContain('#0d0e11');
-    expect(tokensCss).toContain('#fa2d48');
+    expect(tokensCss).toContain('#09090b');
+    expect(tokensCss).toContain('#0a84ff');
   });
 
   it('enforces >= 48px touch targets in mobile stylesheet', () => {
@@ -187,8 +187,9 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
     vi.unstubAllGlobals();
   });
 
-  it('renders App with MotionConfig and Apple Music Import Audio Home layout', () => {
+  it('renders App with MotionConfig and official Apple Charts Home layout', () => {
     render(<App />);
-    expect(screen.getByRole('region', { name: 'Import your audio files' })).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: 'Chart region' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Top Albums' })).toBeInTheDocument();
   });
 });

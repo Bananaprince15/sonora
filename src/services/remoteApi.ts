@@ -47,20 +47,33 @@ export interface RemoteServerCheck {
   url: string;
   ok: boolean;
   message: string;
+  elapsedMs?: number;
 }
 
 export interface RemoteTestResult {
   ok: boolean;
   message: string;
+  elapsedMs?: number;
   checks?: RemoteServerCheck[];
 }
 
-/** Trims whitespace and trailing slashes, and auto-prepends `https://` when scheme is omitted. */
+/**
+ * Sanitizes pasted server URLs to `scheme://host[:port]` (defaulting to `https://`),
+ * stripping stray markdown characters, quotes, whitespace, queries, fragments, and
+ * trailing paths such as `/streams/...`, `/search`, or `/api/v1/...`.
+ */
 export function normalizeServerUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed.replace(/\/+$/, '');
-  return `https://${trimmed}`.replace(/\/+$/, '');
+  const cleaned = raw.replace(/[`"'*<>[\]()\s]+/g, '').trim();
+  if (!cleaned) return '';
+  const withScheme = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
+  } catch {
+    const m = /^(https?:\/\/[^/?#]+)/i.exec(withScheme);
+    return (m?.[1] ?? withScheme).replace(/\/+$/, '');
+  }
 }
 
 export function getConfiguredServerUrl(): string {
@@ -283,15 +296,23 @@ async function fetchWithTimeout(url: string, signal?: AbortSignal, timeoutMs = 1
 }
 
 async function testSingleServer(baseUrl: string): Promise<RemoteServerCheck> {
+  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const elapsed = () =>
+    Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - start));
   try {
     const resp = await fetchWithTimeout(`${baseUrl}/search?q=test&filter=music_songs`);
-    if (resp.status === 200) return { url: baseUrl, ok: true, message: 'Connected' };
+    if (resp.status === 200) return { url: baseUrl, ok: true, message: 'Connected', elapsedMs: elapsed() };
     if (resp.status === 404) {
       const invResp = await fetchWithTimeout(`${baseUrl}/api/v1/search?q=test&type=video`);
-      if (invResp.status === 200) return { url: baseUrl, ok: true, message: 'Connected' };
-      return { url: baseUrl, ok: false, message: `HTTP ${invResp.status} from /api/v1/search` };
+      if (invResp.status === 200) return { url: baseUrl, ok: true, message: 'Connected', elapsedMs: elapsed() };
+      return {
+        url: baseUrl,
+        ok: false,
+        message: `HTTP ${invResp.status} from /api/v1/search`,
+        elapsedMs: elapsed(),
+      };
     }
-    return { url: baseUrl, ok: false, message: `HTTP ${resp.status} from server` };
+    return { url: baseUrl, ok: false, message: `HTTP ${resp.status} from server`, elapsedMs: elapsed() };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
@@ -302,6 +323,7 @@ async function testSingleServer(baseUrl: string): Promise<RemoteServerCheck> {
         : err instanceof Error
           ? err.message
           : 'Unable to reach server',
+      elapsedMs: elapsed(),
     };
   }
 }
@@ -329,16 +351,22 @@ export async function testRemoteServerConnection(): Promise<RemoteTestResult> {
             requestId?: string;
             ok?: boolean;
             message?: string;
+            elapsedMs?: number;
             checks?: RemoteServerCheck[];
           }>
         ).detail;
         if (!detail || detail.requestId !== requestId || settled) return;
         settled = true;
         cleanup();
+        const checks = Array.isArray(detail.checks) ? detail.checks : undefined;
         resolve({
           ok: Boolean(detail.ok),
           message: detail.message ?? (detail.ok ? 'Connected' : 'Connection failed'),
-          checks: Array.isArray(detail.checks) ? detail.checks : undefined,
+          elapsedMs:
+            typeof detail.elapsedMs === 'number'
+              ? detail.elapsedMs
+              : checks?.[0]?.elapsedMs,
+          checks,
         });
       };
       const timer = window.setTimeout(() => {
@@ -379,7 +407,7 @@ export async function testRemoteServerConnection(): Promise<RemoteTestResult> {
       : checks
           .map((c, idx) => `${idx === 0 ? 'Primary' : `Backup ${idx}`} (${c.url}): ${c.message}`)
           .join(' | ');
-  return { ok: anyOk, message, checks };
+  return { ok: anyOk, message, elapsedMs: checks[0]?.elapsedMs, checks };
 }
 
 async function searchSingleServer(

@@ -11,17 +11,19 @@
   justify-content: center;
   gap: 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-full);
+  border-radius: 12px;
   font-weight: 600;
   font-size: 14px;
   line-height: 1;
   white-space: nowrap;
   user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard),
-    transform var(--duration-fast) var(--ease-standard),
+    transform 240ms var(--ease-spring),
     opacity var(--duration-fast) var(--ease-standard);
 }
 
@@ -215,34 +217,38 @@
   gap: 6px;
   min-height: 34px;
   padding: 0 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-full);
-  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background-color: var(--glass-surface);
   color: var(--text-secondary);
   font-size: 13.5px;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    transform 220ms var(--ease-spring);
 }
 
 .sn-chip:hover {
-  background-color: var(--bg-surface-hover);
+  background-color: var(--glass-surface-strong);
   color: var(--text-primary);
 }
 
 .sn-chip--active {
   background-color: var(--accent-primary);
   border-color: var(--accent-primary);
-  color: var(--text-inverse);
+  color: #ffffff;
   font-weight: 600;
 }
 
 .sn-chip--active:hover {
   background-color: var(--accent-hover);
-  color: var(--text-inverse);
+  color: #ffffff;
 }
 
 .sn-tabs {
@@ -314,26 +320,30 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 12px;
-  border-radius: var(--radius-sm);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard);
+    background-color 180ms var(--ease-standard),
+    border-color 180ms var(--ease-standard),
+    box-shadow 180ms var(--ease-standard);
 }
 
 .sn-input-wrap:hover {
-  background-color: var(--bg-surface-elevated);
+  background-color: rgba(255, 255, 255, 0.08);
 }
 
 .sn-input-wrap:focus-within {
-  border-color: var(--border-strong);
+  border-color: #0a84ff;
+  background-color: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.24);
 }
 
 .sn-input-wrap--error {
   border-color: var(--status-danger);
+  box-shadow: 0 0 0 3px rgba(255, 69, 58, 0.18);
 }
 
 .sn-input__icon {
@@ -368,7 +378,7 @@
 .sn-select {
   min-height: 38px;
   padding: 0 10px;
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-default);
   color: var(--text-primary);
@@ -383,9 +393,9 @@
 .sn-textarea {
   width: 100%;
   padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--text-primary);
   font-size: 14px;
   resize: vertical;
@@ -393,10 +403,11 @@
 }
 
 .sn-textarea:focus {
-  border-color: var(--border-strong);
+  border-color: #0a84ff;
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.24);
 }
 
-/* --- Flat Switch ----------------------------------------------------------- */
+/* --- Switch Controls (Spring Slide + Stretch Thumb) ------------------------ */
 
 .sn-switch-row {
   display: flex;
@@ -407,18 +418,29 @@
 
 .sn-switch {
   position: relative;
-  width: 44px;
-  height: 24px;
-  border-radius: var(--radius-full);
-  border: none;
-  background-color: var(--bg-surface-hover);
-  padding: 3px;
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: #27272a;
+  padding: 2px;
   flex-shrink: 0;
-  transition: background-color var(--duration-fast) var(--ease-standard);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    transform 220ms var(--ease-spring);
 }
 
 .sn-switch[aria-checked='true'] {
   background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.sn-switch[data-pressed='true'] {
+  transform: scale(0.95);
 }
 
 .sn-switch:disabled {
@@ -428,16 +450,27 @@
 
 .sn-switch__thumb {
   display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-full);
-  background-color: var(--text-primary);
-  transition: transform var(--duration-fast) var(--ease-standard);
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background-color: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  transition:
+    transform 280ms var(--ease-spring),
+    width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sn-switch[data-pressed='true'] .sn-switch__thumb {
+  width: 26px;
 }
 
 .sn-switch[aria-checked='true'] .sn-switch__thumb {
   transform: translateX(20px);
-  background-color: var(--text-inverse);
+  background-color: #ffffff;
+}
+
+.sn-switch[aria-checked='true'][data-pressed='true'] .sn-switch__thumb {
+  transform: translateX(16px);
 }
 
 /* --- Flat Crisp Sliders ---------------------------------------------------- */
