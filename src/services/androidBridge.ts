@@ -67,6 +67,7 @@ interface NativeAndroidInterface {
   setSystemBarColors: (statusHex: string, navHex: string) => void;
   getRemoteServerUrl?: () => string;
   setRemoteServerUrl?: (url: string) => void;
+  testRemoteServerConnection?: (requestId: string) => void;
   searchRemoteApi?: (requestId: string, query: string) => void;
   resolveRemoteStream?: (requestId: string, trackId: string) => void;
 }
@@ -285,6 +286,13 @@ export const androidBridge = {
     } catch {
       // ignore if older bridge
     }
+  },
+
+  testRemoteServerConnection(requestId: string): boolean {
+    const fn = getNativeBridge()?.testRemoteServerConnection;
+    if (!fn) return false;
+    fn(requestId);
+    return true;
   },
 
   searchRemoteApi(requestId: string, query: string): boolean {

@@ -39,6 +39,7 @@ import {
 import {
   getConfiguredServerUrl,
   saveConfiguredServerUrl,
+  testRemoteServerConnection,
 } from '@/services/remoteApi';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
@@ -106,6 +107,8 @@ export const GeneralSettingsPage: React.FC = () => {
   const initialCloud = getPersonalCloudConfig();
   const [apiServerUrl, setApiServerUrl] = useState(() => getConfiguredServerUrl());
   const [savedServerUrl, setSavedServerUrl] = useState(() => getConfiguredServerUrl());
+  const [testingServer, setTestingServer] = useState(false);
+  const [serverTestResult, setServerTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [cloudPanelOpen, setCloudPanelOpen] = useState(false);
   const [cloudUrl, setCloudUrl] = useState(initialCloud.serverUrl);
   const [cloudUser, setCloudUser] = useState(initialCloud.username);
@@ -121,11 +124,21 @@ export const GeneralSettingsPage: React.FC = () => {
     const saved = saveConfiguredServerUrl(apiServerUrl);
     setApiServerUrl(saved);
     setSavedServerUrl(saved);
+    setServerTestResult(null);
     pushToast({
       tone: saved ? 'success' : 'info',
       title: saved ? 'Server URL saved' : 'Server URL cleared',
       description: saved || 'Enter a REST API base URL anytime to enable remote search.',
     });
+  };
+
+  const handleTestServerConnection = async () => {
+    androidBridge.haptic();
+    setTestingServer(true);
+    setServerTestResult(null);
+    const res = await testRemoteServerConnection();
+    setTestingServer(false);
+    setServerTestResult(res);
   };
 
   const handleSaveCloud = async () => {
@@ -231,9 +244,17 @@ export const GeneralSettingsPage: React.FC = () => {
                   value={apiServerUrl}
                   onChange={(e) => setApiServerUrl(e.target.value)}
                 />
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <Button variant="primary" size="sm" onClick={handleSaveServerUrl}>
                     Save Server URL
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={testingServer}
+                    onClick={() => void handleTestServerConnection()}
+                  >
+                    Test
                   </Button>
                   {savedServerUrl && (
                     <Button
@@ -243,6 +264,7 @@ export const GeneralSettingsPage: React.FC = () => {
                         setApiServerUrl('');
                         saveConfiguredServerUrl('');
                         setSavedServerUrl('');
+                        setServerTestResult(null);
                         pushToast({ tone: 'info', title: 'Server URL cleared' });
                       }}
                     >
@@ -250,6 +272,18 @@ export const GeneralSettingsPage: React.FC = () => {
                     </Button>
                   )}
                 </div>
+                {serverTestResult && (
+                  <div
+                    role="status"
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: serverTestResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
+                    }}
+                  >
+                    {serverTestResult.message}
+                  </div>
+                )}
               </div>
             </div>
 

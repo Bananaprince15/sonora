@@ -328,6 +328,29 @@ export const SearchPage: React.FC = () => {
             </button>
           </div>
 
+          {!remoteLoading && remoteError && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 12,
+                backgroundColor: 'var(--status-danger-soft)',
+                border: '1px solid var(--status-danger)',
+                color: '#FFFFFF',
+                fontSize: 13.5,
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{remoteError}</span>
+              <Button variant="primary" size="sm" onClick={() => setRetryCounter((n) => n + 1)}>
+                Retry
+              </Button>
+            </div>
+          )}
+
           {remoteLoading ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {Array.from({ length: 3 }).map((_, i) => (
@@ -341,21 +364,11 @@ export const SearchPage: React.FC = () => {
               ))}
             </div>
           ) : remoteError ? (
-            <EmptyState
-              icon={<Cloud size={26} />}
-              title="Could not reach your API server"
-              description={remoteError}
-              action={
-                <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-                  <Button variant="primary" size="sm" onClick={() => setRetryCounter((n) => n + 1)}>
-                    Retry
-                  </Button>
-                  <Button variant="secondary" size="sm" onClick={() => navigate('settings-general')}>
-                    Edit Server URL
-                  </Button>
-                </div>
-              }
-            />
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <Button variant="secondary" size="sm" onClick={() => navigate('settings-general')}>
+                Edit Server URL in Settings
+              </Button>
+            </div>
           ) : remoteTracks.length === 0 ? (
             <EmptyState
               icon={<SearchIcon size={24} />}

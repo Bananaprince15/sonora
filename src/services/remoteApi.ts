@@ -33,6 +33,11 @@ export interface RemoteStreamResult {
   error?: string;
 }
 
+export interface RemoteTestResult {
+  ok: boolean;
+  message: string;
+}
+
 export function normalizeServerUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
 }
@@ -87,6 +92,197 @@ function nextRequestId(prefix: string): string {
   return `${prefix}-${Date.now()}-${++reqSeq}`;
 }
 
+function parsePipedSearchPayload(json: unknown): RemoteApiTrack[] | null {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  const items = (json as { items?: unknown }).items;
+  if (!Array.isArray(items)) return null;
+  const tracks: RemoteApiTrack[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const id = extractTrackIdFromUrl(String(item.url ?? ''));
+    if (!id) continue;
+    const durationSec = Number(item.duration ?? 0);
+    tracks.push({
+      id,
+      title: String(item.title ?? 'Untitled').trim() || 'Untitled',
+      artist: String(item.uploaderName ?? 'Unknown Artist').trim() || 'Unknown Artist',
+      album: 'Remote Server',
+      durationMs: Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec * 1000) : 0,
+      artworkUrl:
+        typeof item.thumbnail === 'string' && item.thumbnail.trim() ? item.thumbnail.trim() : null,
+    });
+  }
+  return tracks;
+}
+
+function parseInvidiousSearchPayload(json: unknown): RemoteApiTrack[] | null {
+  if (!Array.isArray(json)) return null;
+  const tracks: RemoteApiTrack[] = [];
+  for (const raw of json) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const videoId = String(item.videoId ?? '').trim();
+    if (!videoId) continue;
+    const durationSec = Number(item.lengthSeconds ?? 0);
+    const thumbs = Array.isArray(item.videoThumbnails) ? item.videoThumbnails : [];
+    const firstThumb =
+      thumbs[0] && typeof thumbs[0] === 'object'
+        ? String((thumbs[0] as Record<string, unknown>).url ?? '').trim()
+        : '';
+    tracks.push({
+      id: videoId,
+      title: String(item.title ?? 'Untitled').trim() || 'Untitled',
+      artist: String(item.author ?? 'Unknown Artist').trim() || 'Unknown Artist',
+      album: 'Remote Server',
+      durationMs: Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec * 1000) : 0,
+      artworkUrl: firstThumb || null,
+    });
+  }
+  return tracks;
+}
+
+function parsePipedStreamsPayload(json: unknown): RemoteResolvedStream | null {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  const streams = (json as { audioStreams?: unknown }).audioStreams;
+  if (!Array.isArray(streams)) return null;
+
+  let best: RemoteResolvedStream | null = null;
+  let bestBps = -1;
+
+  for (const raw of streams) {
+    if (!raw || typeof raw !== 'object') continue;
+    const s = raw as Record<string, unknown>;
+    const url = String(s.url ?? '').trim();
+    if (!url) continue;
+    const bps = Number(s.bitrate ?? 0);
+    if (bps > bestBps) {
+      bestBps = bps;
+      const mime = typeof s.mimeType === 'string' && s.mimeType.trim() ? s.mimeType.trim() : null;
+      const codec = typeof s.codec === 'string' && s.codec.trim() ? s.codec.trim() : null;
+      best = {
+        url,
+        mimeType: mime,
+        bitrateKbps: Number.isFinite(bps) && bps > 0 ? Math.round(bps / 1000) : null,
+        codec,
+      };
+    }
+  }
+  return best;
+}
+
+function parseInvidiousStreamsPayload(json: unknown): RemoteResolvedStream | null {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  const formats = (json as { adaptiveFormats?: unknown }).adaptiveFormats;
+  if (!Array.isArray(formats)) return null;
+
+  let best: RemoteResolvedStream | null = null;
+  let bestBps = -1;
+
+  for (const raw of formats) {
+    if (!raw || typeof raw !== 'object') continue;
+    const fmt = raw as Record<string, unknown>;
+    const typeRaw = String(fmt.type ?? '').trim();
+    if (!typeRaw.toLowerCase().startsWith('audio/')) continue;
+    const url = String(fmt.url ?? '').trim();
+    if (!url) continue;
+    const bps = Number(fmt.bitrate ?? 0);
+    if (bps > bestBps) {
+      bestBps = bps;
+      const mimeOnly = typeRaw.split(';')[0]?.trim() || null;
+      best = {
+        url,
+        mimeType: mimeOnly,
+        bitrateKbps: Number.isFinite(bps) && bps > 0 ? Math.round(bps / 1000) : null,
+        codec: typeRaw.includes('opus') ? 'opus' : typeRaw.includes('mp4a') ? 'mp4a.40.2' : null,
+      };
+    }
+  }
+  return best;
+}
+
+export async function testRemoteServerConnection(): Promise<RemoteTestResult> {
+  const baseUrl = getConfiguredServerUrl();
+  if (!baseUrl) {
+    return {
+      ok: false,
+      message: 'No Server URL saved. Enter a URL and tap Save Server URL first.',
+    };
+  }
+
+  if (androidBridge.isAndroid()) {
+    const requestId = nextRequestId('rtest');
+    const handled = await new Promise<RemoteTestResult | null>((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        window.removeEventListener('sonora:android-remote-test', onEvent);
+        window.clearTimeout(timer);
+      };
+      const onEvent = (evt: Event) => {
+        const detail = (evt as CustomEvent<{
+          requestId?: string;
+          ok?: boolean;
+          message?: string;
+        }>).detail;
+        if (!detail || detail.requestId !== requestId || settled) return;
+        settled = true;
+        cleanup();
+        resolve({
+          ok: Boolean(detail.ok),
+          message: detail.message ?? (detail.ok ? 'Connected' : 'Connection failed'),
+        });
+      };
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve({ ok: false, message: 'Timed out after 12s' });
+        }
+      }, 15_000);
+
+      window.addEventListener('sonora:android-remote-test', onEvent);
+      const dispatched = androidBridge.testRemoteServerConnection(requestId);
+      if (!dispatched) {
+        settled = true;
+        cleanup();
+        resolve(null);
+      }
+    });
+    if (handled) return handled;
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 12_000);
+  try {
+    const resp = await fetch(`${baseUrl}/search?q=test&filter=music_songs`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (resp.status === 200) return { ok: true, message: 'Connected' };
+    if (resp.status === 404) {
+      const invResp = await fetch(`${baseUrl}/api/v1/search?q=test&type=video`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (invResp.status === 200) return { ok: true, message: 'Connected' };
+      return { ok: false, message: `HTTP ${invResp.status} from /api/v1/search` };
+    }
+    return { ok: false, message: `HTTP ${resp.status} from server` };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      message: isAbort
+        ? 'Timed out after 12s'
+        : err instanceof Error
+          ? err.message
+          : 'Unable to reach server',
+    };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function searchRemoteApiTracks(
   query: string,
   signal?: AbortSignal
@@ -106,7 +302,6 @@ export async function searchRemoteApiTracks(
     return { ok: true, tracks: [] };
   }
 
-  // Prefer native Android bridge (bypasses WebView CORS and reads SharedPreferences directly)
   if (androidBridge.isAndroid()) {
     const requestId = nextRequestId('rsrch');
     const handled = await new Promise<RemoteSearchResult | null>((resolve) => {
@@ -141,10 +336,10 @@ export async function searchRemoteApiTracks(
             ok: false,
             tracks: [],
             errorCode: 'timeout',
-            error: 'Server timed out. Check the URL and try again.',
+            error: 'Server timed out after 12s. Check the URL and tap Retry.',
           });
         }
-      }, 18_000);
+      }, 15_000);
 
       window.addEventListener('sonora:android-remote-search', onEvent);
       const dispatched = androidBridge.searchRemoteApi(requestId, trimmed);
@@ -157,47 +352,62 @@ export async function searchRemoteApiTracks(
     if (handled) return handled;
   }
 
-  // Web / Desktop fetch fallback
   const controller = new AbortController();
-  const abortTimer = window.setTimeout(() => controller.abort(), 14_000);
+  const abortTimer = window.setTimeout(() => controller.abort(), 12_000);
   if (signal) {
     signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
 
   try {
-    const endpoint = `${baseUrl}/search?q=${encodeURIComponent(trimmed)}&filter=music_songs`;
-    const resp = await fetch(endpoint, {
+    const encoded = encodeURIComponent(trimmed);
+    const resp = await fetch(`${baseUrl}/search?q=${encoded}&filter=music_songs`, {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
-    if (!resp.ok) {
+
+    let fallbackReason: string | null = null;
+    if (resp.status === 200) {
+      try {
+        const parsed = parsePipedSearchPayload(await resp.json());
+        if (parsed !== null) return { ok: true, tracks: parsed };
+        fallbackReason = 'Invalid Piped search JSON';
+      } catch {
+        fallbackReason = 'Invalid Piped search JSON';
+      }
+    } else if (resp.status === 404) {
+      fallbackReason = 'HTTP 404 on /search';
+    } else {
       return {
         ok: false,
         tracks: [],
         errorCode: 'http_error',
-        error: `Server returned HTTP ${resp.status}.`,
+        error: `HTTP ${resp.status} from /search`,
       };
     }
-    const json = (await resp.json()) as { items?: Array<Record<string, unknown>> };
-    const items = Array.isArray(json.items) ? json.items : [];
-    const tracks: RemoteApiTrack[] = [];
 
-    for (const item of items) {
-      const id = extractTrackIdFromUrl(String(item.url ?? ''));
-      if (!id) continue;
-      const durationSec = Number(item.duration ?? 0);
-      tracks.push({
-        id,
-        title: String(item.title ?? 'Untitled').trim() || 'Untitled',
-        artist: String(item.uploaderName ?? 'Unknown Artist').trim() || 'Unknown Artist',
-        album: 'Remote Server',
-        durationMs: Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec * 1000) : 0,
-        artworkUrl:
-          typeof item.thumbnail === 'string' && item.thumbnail.trim() ? item.thumbnail.trim() : null,
-      });
+    // Automatic Invidious fallback
+    const invResp = await fetch(`${baseUrl}/api/v1/search?q=${encoded}&type=video`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (invResp.status !== 200) {
+      return {
+        ok: false,
+        tracks: [],
+        errorCode: 'http_error',
+        error: `${fallbackReason}; Invidious /api/v1/search returned HTTP ${invResp.status}`,
+      };
     }
-
-    return { ok: true, tracks };
+    const invParsed = parseInvidiousSearchPayload(await invResp.json());
+    if (invParsed === null) {
+      return {
+        ok: false,
+        tracks: [],
+        errorCode: 'parse_error',
+        error: 'Invalid JSON from /api/v1/search',
+      };
+    }
+    return { ok: true, tracks: invParsed };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
@@ -205,7 +415,7 @@ export async function searchRemoteApiTracks(
       tracks: [],
       errorCode: isAbort ? 'timeout' : 'network_error',
       error: isAbort
-        ? 'Request timed out. Verify the Server URL and try again.'
+        ? 'Timed out after 12s. Verify the Server URL and tap Retry.'
         : err instanceof Error
           ? err.message
           : 'Unable to reach the configured server.',
@@ -263,10 +473,10 @@ export async function resolveRemoteApiStream(trackId: string): Promise<RemoteStr
           resolve({
             ok: false,
             errorCode: 'stream_error',
-            error: 'Timed out resolving stream URL.',
+            error: 'Timed out after 12s resolving stream URL.',
           });
         }
-      }, 18_000);
+      }, 15_000);
 
       window.addEventListener('sonora:android-remote-stream', onEvent);
       const dispatched = androidBridge.resolveRemoteStream(requestId, cleanId);
@@ -280,45 +490,46 @@ export async function resolveRemoteApiStream(trackId: string): Promise<RemoteStr
   }
 
   const controller = new AbortController();
-  const abortTimer = window.setTimeout(() => controller.abort(), 14_000);
+  const abortTimer = window.setTimeout(() => controller.abort(), 12_000);
 
   try {
-    const endpoint = `${baseUrl}/streams/${encodeURIComponent(cleanId)}`;
-    const resp = await fetch(endpoint, {
+    const encodedId = encodeURIComponent(cleanId);
+    const resp = await fetch(`${baseUrl}/streams/${encodedId}`, {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
-    if (!resp.ok) {
-      return { ok: false, errorCode: 'stream_error', error: `Server returned HTTP ${resp.status}.` };
-    }
-    const json = (await resp.json()) as { audioStreams?: Array<Record<string, unknown>> };
-    const streams = Array.isArray(json.audioStreams) ? json.audioStreams : [];
-
-    let best: RemoteResolvedStream | null = null;
-    let bestBps = -1;
-
-    for (const s of streams) {
-      const url = String(s.url ?? '').trim();
-      if (!url) continue;
-      const bps = Number(s.bitrate ?? 0);
-      if (bps > bestBps) {
-        bestBps = bps;
-        const mime = typeof s.mimeType === 'string' && s.mimeType.trim() ? s.mimeType.trim() : null;
-        const codec = typeof s.codec === 'string' && s.codec.trim() ? s.codec.trim() : null;
-        best = {
-          url,
-          mimeType: mime,
-          bitrateKbps: Number.isFinite(bps) && bps > 0 ? Math.round(bps / 1000) : null,
-          codec,
-        };
+    let pipedStatus = `HTTP ${resp.status}`;
+    if (resp.status === 200) {
+      try {
+        const best = parsePipedStreamsPayload(await resp.json());
+        if (best) return { ok: true, stream: best };
+        pipedStatus = 'No audioStreams in /streams';
+      } catch {
+        pipedStatus = 'Invalid JSON from /streams';
       }
     }
 
-    if (!best) {
-      return { ok: false, errorCode: 'stream_error', error: 'No playable audio streams found for this track.' };
+    // Automatic Invidious fallback: /api/v1/videos/{trackId}
+    const invResp = await fetch(`${baseUrl}/api/v1/videos/${encodedId}`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (invResp.status !== 200) {
+      return {
+        ok: false,
+        errorCode: 'stream_error',
+        error: `Piped (${pipedStatus}); Invidious /api/v1/videos returned HTTP ${invResp.status}`,
+      };
     }
-
-    return { ok: true, stream: best };
+    const invBest = parseInvidiousStreamsPayload(await invResp.json());
+    if (!invBest) {
+      return {
+        ok: false,
+        errorCode: 'stream_error',
+        error: 'No playable audio streams found in /streams or /api/v1/videos.',
+      };
+    }
+    return { ok: true, stream: invBest };
   } catch (err) {
     return {
       ok: false,

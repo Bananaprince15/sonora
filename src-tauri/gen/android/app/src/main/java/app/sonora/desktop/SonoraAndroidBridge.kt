@@ -345,6 +345,22 @@ class SonoraAndroidBridge(
     }
 
     @JavascriptInterface
+    fun testRemoteServerConnection(requestId: String) {
+        ioExecutor.execute {
+            val repo = RemoteAudioSourceRepository(activity.applicationContext)
+            val outcome = kotlinx.coroutines.runBlocking {
+                repo.testConnection()
+            }
+            val json = JSONObject().apply {
+                put("requestId", requestId)
+                put("ok", outcome.ok)
+                put("message", outcome.message)
+            }.toString()
+            emitEventToWebView("sonora:android-remote-test", json)
+        }
+    }
+
+    @JavascriptInterface
     fun searchRemoteApi(requestId: String, query: String) {
         ioExecutor.execute {
             val repo = RemoteAudioSourceRepository(activity.applicationContext)
