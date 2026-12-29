@@ -33,10 +33,11 @@ export function useAudioSync(): void {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
 
-  // Hydrate Room DB / local offline downloads & listening stats once on startup
+  // Hydrate Room DB / local offline downloads, listening stats & Liked Songs once on startup
   useEffect(() => {
     useOfflineCacheStore.getState().hydrate();
     useListeningStatsStore.getState().hydrate();
+    useLibraryStore.getState().hydrateLikedSongs();
   }, []);
 
   // Automatically load synced or plain lyrics whenever a song starts
@@ -142,13 +143,18 @@ export function useAudioSync(): void {
         queueIndex: detail.queueIndex,
       });
 
-      if (detail.error && detail.trackId && lastErrorKeyRef.current !== `${detail.trackId}:${detail.error}`) {
-        lastErrorKeyRef.current = `${detail.trackId}:${detail.error}`;
-        useUiStore.getState().pushToast({
-          tone: 'warning',
-          title: 'Stream unavailable — trying next source',
-          description: detail.error,
-        });
+      if (detail.error) {
+        usePlayerStore.getState().setPlaybackError(detail.error);
+        if (detail.trackId && lastErrorKeyRef.current !== `${detail.trackId}:${detail.error}`) {
+          lastErrorKeyRef.current = `${detail.trackId}:${detail.error}`;
+          useUiStore.getState().pushToast({
+            tone: 'warning',
+            title: 'Stream unavailable',
+            description: detail.error,
+          });
+        }
+      } else if (detail.status === 'playing') {
+        usePlayerStore.getState().setPlaybackError(null);
       }
 
       if (
@@ -235,13 +241,35 @@ export function useAudioSync(): void {
         });
     };
 
+    const onAndroidLikedSongs = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          ok?: boolean;
+          error?: string;
+          items?: Parameters<ReturnType<typeof useLibraryStore.getState>['applyNativeLikedSongs']>[0];
+        }>
+      ).detail;
+      if (!detail) return;
+      if (detail.ok && Array.isArray(detail.items)) {
+        useLibraryStore.getState().applyNativeLikedSongs(detail.items);
+      } else if (!detail.ok && detail.error) {
+        useUiStore.getState().pushToast({
+          tone: 'error',
+          title: 'Could not update Liked Songs',
+          description: detail.error,
+        });
+      }
+    };
+
     window.addEventListener('sonora:android-playback', onAndroidPlayback);
     window.addEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
     window.addEventListener('sonora:android-scan-result', onAndroidScan);
+    window.addEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
     return () => {
       window.removeEventListener('sonora:android-playback', onAndroidPlayback);
       window.removeEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
       window.removeEventListener('sonora:android-scan-result', onAndroidScan);
+      window.removeEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
     };
   }, []);
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Heart, Pause, Play } from 'lucide-react';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
@@ -70,15 +70,6 @@ export const AnimatedLikeButton: React.FC<AnimatedLikeButtonProps> = ({
   style,
 }) => {
   const motionSafe = useMotionSafe();
-  const prevLikedRef = useRef(liked);
-  const [burstKey, setBurstKey] = useState(0);
-
-  useEffect(() => {
-    if (liked && !prevLikedRef.current && motionSafe) {
-      setBurstKey((k) => k + 1);
-    }
-    prevLikedRef.current = liked;
-  }, [liked, motionSafe]);
 
   return (
     <motion.button
@@ -95,22 +86,6 @@ export const AnimatedLikeButton: React.FC<AnimatedLikeButtonProps> = ({
         ...style,
       }}
     >
-      {motionSafe && burstKey > 0 && (
-        <motion.span
-          key={burstKey}
-          aria-hidden="true"
-          initial={{ scale: 0.45, opacity: 0.9 }}
-          animate={{ scale: 1.9, opacity: 0 }}
-          transition={{ duration: 0.44, ease: [0.22, 1, 0.36, 1] }}
-          style={{
-            position: 'absolute',
-            inset: 4,
-            borderRadius: '999px',
-            border: '2px solid var(--accent-coral)',
-            pointerEvents: 'none',
-          }}
-        />
-      )}
       <motion.span
         animate={
           motionSafe

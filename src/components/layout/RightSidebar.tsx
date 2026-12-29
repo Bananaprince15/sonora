@@ -8,7 +8,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AudioVisualizer } from '@/components/media/AudioVisualizer';
 import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { Button, EmptyState } from '@/components/ui';
@@ -196,8 +195,6 @@ export const RightSidebar: React.FC = () => {
                     />
                   </Button>
                 </div>
-
-                <AudioVisualizer height={44} bars={24} />
 
                 {/* About the artist block */}
                 <div className="sn-np-info-card">

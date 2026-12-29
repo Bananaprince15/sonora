@@ -148,9 +148,13 @@ export interface PlayerState {
   sleepTimerMode: 'off' | 'duration' | 'end_of_track';
   nativePalette: { dominantHex: string; darkMutedHex: string; vibrantHex: string } | null;
   youtubeTheaterOpen: boolean;
+  playbackError: string | null;
   // Actions
   setTrack: (track: Track, autoPlay?: boolean) => void;
   setQueue: (tracks: Track[], startIndex?: number, autoPlay?: boolean) => void;
+  showFailedTrack: (track: Track, errorMessage: string) => void;
+  setPlaybackError: (error: string | null) => void;
+  retryCurrentTrack: () => Promise<void>;
   addToQueue: (track: Track) => void;
   playNextInQueue: (track: Track) => void;
   removeFromQueue: (index: number) => void;
@@ -356,6 +360,68 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   sleepTimerMode: 'off',
   nativePalette: null,
   youtubeTheaterOpen: false,
+  playbackError: null,
+
+  setPlaybackError: (error) => set({ playbackError: error }),
+
+  showFailedTrack: (track, errorMessage) =>
+    set((s) => ({
+      queue: [track],
+      queueIndex: 0,
+      currentTrack: track,
+      durationMs: track.durationMs,
+      positionMs: 0,
+      status: 'stopped',
+      playbackError: errorMessage,
+      history: s.history,
+    })),
+
+  retryCurrentTrack: async () => {
+    const cur = get().currentTrack;
+    if (!cur) return;
+    set({ playbackError: null, status: 'buffering' });
+    if (cur.id.startsWith('itunes:') || cur.providerId === 'remote_api') {
+      const { matchAndResolveOfficialTrack, officialTrackToDomain } = await import('@/services/remoteApi');
+      const res = await matchAndResolveOfficialTrack({
+        id: cur.id,
+        title: cur.title,
+        artist: cur.artistName,
+        album: cur.albumTitle,
+        durationMs: cur.durationMs,
+        artworkUrl: cur.artworkPath ?? null,
+        releaseYear: cur.releaseYear ?? null,
+        genre: cur.genre ?? null,
+        previewUrl: cur.previewFallbackUri ?? null,
+      });
+      if (res.ok && res.stream?.url) {
+        const domain = officialTrackToDomain(
+          {
+            id: cur.id,
+            title: cur.title,
+            artist: cur.artistName,
+            album: cur.albumTitle,
+            durationMs: cur.durationMs,
+            artworkUrl: cur.artworkPath ?? null,
+            releaseYear: cur.releaseYear ?? null,
+            genre: cur.genre ?? null,
+            previewUrl: cur.previewFallbackUri ?? null,
+          },
+          res.stream,
+          res.matchedTrackId,
+          res.fallbackStreams
+        );
+        domain.liked = cur.liked;
+        get().setQueue([domain], 0, true);
+      } else {
+        set({
+          status: 'stopped',
+          playbackError: res.error ?? 'Stream unavailable',
+        });
+      }
+      return;
+    }
+    dispatchTrackExclusive(cur, get().queue.length > 0 ? get().queue : [cur], Math.max(0, get().queueIndex), true, get, set);
+  },
 
   setTrack: (track, autoPlay = true) => {
     const prev = get().currentTrack;
@@ -366,6 +432,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTrack: track,
       durationMs: track.durationMs,
       positionMs: 0,
+      playbackError: null,
       status: autoPlay ? 'playing' : 'paused',
       history: prev ? [prev, ...s.history.filter((t) => t.id !== prev.id)].slice(0, 100) : s.history,
     }));
@@ -374,7 +441,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setQueue: (tracks, startIndex = 0, autoPlay = true) => {
     if (tracks.length === 0) {
-      set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0 });
+      set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0, playbackError: null });
       youtubePlayer.stop();
       if (androidBridge.isAndroid()) androidBridge.stop();
       else androidBridge.stopDesktopStream();
@@ -389,6 +456,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTrack: chosen,
       durationMs: chosen?.durationMs ?? 0,
       positionMs: 0,
+      playbackError: null,
       status: chosen ? (autoPlay ? 'playing' : 'paused') : 'stopped',
     });
     if (chosen) {
@@ -728,20 +796,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const updated = { ...cur, liked: nextLiked };
     set((s) => ({
       currentTrack: updated,
-      queue: s.queue.map((t) => (t.id === updated.id ? updated : t)),
+      queue: s.queue.map((t) => (String(t.id) === String(updated.id) ? updated : t)),
     }));
     androidBridge.haptic();
-    if (
-      tauriClient.isDesktop() &&
-      !cur.id.startsWith('radio:') &&
-      !cur.id.startsWith('subsonic:') &&
-      !cur.id.startsWith('audius:') &&
-      !cur.id.startsWith('jamendo:') &&
-      !cur.id.startsWith('catalog:') &&
-      !cur.id.startsWith('youtube:')
-    ) {
-      void tauriClient.libraryToggleLikeTrack(cur.id);
-    }
+    void import('@/stores/libraryStore').then(({ useLibraryStore }) => {
+      void useLibraryStore.getState().toggleLikeTrackRecord(cur);
+    });
   },
 
   setSleepTimerMinutes: (minutes) => {

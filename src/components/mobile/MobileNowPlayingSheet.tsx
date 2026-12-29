@@ -14,7 +14,7 @@ import {
   Pause,
   Play,
   Quote,
-  Radio,
+  RefreshCw,
   Repeat,
   Repeat1,
   Rewind,
@@ -26,8 +26,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AudioVisualizer } from '@/components/media/AudioVisualizer';
-import { RetroCassetteDeck, VinylTurntable } from '@/components/media/HiFiDecks';
 import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { Badge, Button, Switch } from '@/components/ui';
@@ -48,7 +46,7 @@ interface MobileNowPlayingSheetProps {
   onClose: () => void;
 }
 
-type StageMode = 'artwork' | 'vinyl' | 'cassette' | 'lyrics';
+type StageMode = 'artwork' | 'lyrics';
 type QueueTab = 'up_next' | 'recent';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -74,6 +72,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     positionMs,
     durationMs,
     audioQualityLabel,
+    playbackError,
     shuffle,
     repeatMode,
     playbackSpeed,
@@ -95,6 +94,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     cycleRepeat,
     setPlaybackSpeed,
     toggleCurrentTrackLike,
+    retryCurrentTrack,
     setQueue,
     removeFromQueue,
     reorderQueue,
@@ -469,33 +469,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 <LyricsView compact />
               </div>
             </div>
-          ) : (
-            stageMode !== 'artwork' && (
-              <div className="sn-np-oled__deck-wrap">
-                {stageMode === 'vinyl' ? (
-                  <VinylTurntable
-                    title={currentTrack.title}
-                    artist={currentTrack.artistName}
-                    album={currentTrack.albumTitle}
-                    artworkSrc={currentTrack.artworkPath}
-                    codecLabel={liveCodecSpec}
-                    isPlaying={isPlaying}
-                    progressPct={pct}
-                  />
-                ) : (
-                  <RetroCassetteDeck
-                    title={currentTrack.title}
-                    artist={currentTrack.artistName}
-                    album={currentTrack.albumTitle}
-                    artworkSrc={currentTrack.artworkPath}
-                    codecLabel={liveCodecSpec}
-                    isPlaying={isPlaying}
-                    progressPct={pct}
-                  />
-                )}
-              </div>
-            )
-          )}
+          ) : null}
 
           {/* Lower Interactive Controls Dock */}
           {!queueOpen && stageMode !== 'lyrics' && (
@@ -555,10 +529,53 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 >
                   {activeLyricText || (isPlaying ? 'Tap for synced lyrics' : currentTrack.albumTitle)}
                 </button>
-                <div className="sn-np-lyric-strip__viz">
-                  <AudioVisualizer height={24} bars={18} />
-                </div>
               </div>
+
+              {playbackError && (
+                <div
+                  role="alert"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '8px 12px',
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(255, 69, 58, 0.14)',
+                    border: '1px solid rgba(255, 69, 58, 0.42)',
+                    color: '#FFFFFF',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {playbackError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      androidBridge.haptic();
+                      void retryCurrentTrack();
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '5px 10px',
+                      borderRadius: 10,
+                      backgroundColor: '#0A84FF',
+                      border: 'none',
+                      color: '#FFFFFF',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <RefreshCw size={12} />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              )}
 
               {/* Precision Seek Bar + Live Audio Quality Badge */}
               <div className="sn-np-seek-block">
@@ -701,18 +718,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
                 <button
                   type="button"
-                  className={`sn-np-action-capsule__btn ${stageMode !== 'artwork' ? 'sn-np-action-capsule__btn--active' : ''}`.trim()}
-                  aria-label="Cycle Full Cover, Vinyl, and Cassette Deck"
-                  onClick={() => {
-                    androidBridge.haptic();
-                    setStageMode((m) => (m === 'artwork' ? 'vinyl' : m === 'vinyl' ? 'cassette' : 'artwork'));
-                  }}
-                >
-                  <Radio size={19} />
-                </button>
-
-                <button
-                  type="button"
                   className={`sn-np-action-capsule__btn ${queueOpen ? 'sn-np-action-capsule__btn--active' : ''}`.trim()}
                   aria-label="Open Queue"
                   onClick={() => {
@@ -726,7 +731,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             </div>
           )}
 
-          {/* Track Options Sheet: Deck Style, Playback Speed (0.5x–2.0x), Sleep Timer (15m/30m/45m/1h/End of Track), Download, Share */}
+          {/* Track Options Sheet: Playback Speed (0.5x–2.0x), Sleep Timer (15m/30m/45m/1h/End of Track), Download, Share */}
           <AnimatePresence>
             {optionsMenuOpen && (
               <motion.div
@@ -758,23 +763,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     >
                       <X size={19} />
                     </button>
-                  </div>
-
-                  {/* Visual Stage */}
-                  <div className="sn-chip-rail">
-                    {(['artwork', 'vinyl', 'cassette'] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        className={`sn-chip ${stageMode === mode ? 'sn-chip--active' : ''}`.trim()}
-                        onClick={() => {
-                          setStageMode(mode);
-                          setOptionsMenuOpen(false);
-                        }}
-                      >
-                        {mode === 'artwork' ? 'Full Cover' : mode === 'vinyl' ? 'Vinyl Turntable' : 'Cassette Deck'}
-                      </button>
-                    ))}
                   </div>
 
                   {/* Playback Speed 0.5x – 2.0x */}

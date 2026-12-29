@@ -167,7 +167,8 @@ data class ResolvedOfficialTrack(
     val matchedChannel: String,
     val serverUrl: String,
     val serverIndex: Int,
-    val stream: AudioStream
+    val stream: AudioStream,
+    val fallbackStreams: List<AudioStream> = emptyList()
 )
 
 private data class HttpResponsePayload(
@@ -178,9 +179,10 @@ private data class HttpResponsePayload(
 /**
  * Implementation of [AudioSourceRepository] backed by OkHttp with:
  * - Official iTunes Search API catalog lookup (clean metadata + 600x600 artwork)
- * - Smart anti-remix official-track matching (`- Topic`, `VEVO`, artist match, ±15s duration)
+ * - Two-pass anti-remix official-track matching (`- Topic`, `VEVO`, artist match, sanitized title)
+ * - Multi-format stream prioritization (`audio/mp4` progressive -> `audio/webm` / `opus`)
  * - Both Piped (`/search`, `/streams/{id}`) and Invidious (`/api/v1/search`, `/api/v1/videos/{id}`) support
- * - Multi-server failover & 1x automatic retry on HTTP 403/404 or 12s timeout
+ * - Multi-server failover & automatic retry on HTTP 403/404/416 or timeout
  * - Instant offline playback lookup from Room DB
  */
 class RemoteAudioSourceRepository(
@@ -188,28 +190,56 @@ class RemoteAudioSourceRepository(
 ) : AudioSourceRepository {
 
     companion object {
-        private const val MOBILE_USER_AGENT = "Mozilla/5.0 (Android 14; Mobile)"
+        private const val TAG = "SonoraPlayback"
+        private const val MOBILE_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
-        private val BANNED_MODIFIERS = listOf(
-            "remix" to Regex("\\bremix\\b", RegexOption.IGNORE_CASE),
+        private val HARD_BANNED_MODIFIERS = listOf(
+            "nightcore" to Regex("\\bnightcore\\b", RegexOption.IGNORE_CASE),
             "slowed" to Regex("\\bslowed\\b", RegexOption.IGNORE_CASE),
             "reverb" to Regex("\\breverb\\b", RegexOption.IGNORE_CASE),
             "sped up" to Regex("\\bsped\\s*up\\b", RegexOption.IGNORE_CASE),
-            "nightcore" to Regex("\\bnightcore\\b", RegexOption.IGNORE_CASE),
             "8d" to Regex("\\b8d\\b", RegexOption.IGNORE_CASE),
-            "cover" to Regex("\\bcover\\b", RegexOption.IGNORE_CASE),
             "karaoke" to Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE),
+            "ringtone" to Regex("\\bringtone\\b", RegexOption.IGNORE_CASE),
+            "mashup" to Regex("\\bmashup\\b", RegexOption.IGNORE_CASE)
+        )
+
+        private val STRICT_BANNED_MODIFIERS = HARD_BANNED_MODIFIERS + listOf(
+            "remix" to Regex("\\bremix\\b", RegexOption.IGNORE_CASE),
+            "cover" to Regex("\\bcover\\b", RegexOption.IGNORE_CASE),
             "instrumental" to Regex("\\binstrumental\\b", RegexOption.IGNORE_CASE),
-            "mashup" to Regex("\\bmashup\\b", RegexOption.IGNORE_CASE),
             "live" to Regex("\\blive\\b", RegexOption.IGNORE_CASE)
         )
+
+        private val NOISY_TITLE_SUFFIXES = listOf(
+            Regex("\\s*[\\[(]\\s*(?:feat\\.?|ft\\.?)[^\\])]*[\\])]", RegexOption.IGNORE_CASE),
+            Regex("\\s*[\\[(]\\s*(?:explicit|clean|deluxe(?:\\s+edition)?|bonus\\s+track|single\\s+version|radio\\s+edit|remastered(?:\\s+\\d{4})?|\\d{4}\\s+remaster)\\s*[\\])]", RegexOption.IGNORE_CASE),
+            Regex("\\s+-\\s+From\\s+.+$", RegexOption.IGNORE_CASE),
+            Regex("\\s*\\|\\s*.+$")
+        )
+
+        fun sanitizeCatalogTitle(rawTitle: String): String {
+            var cleaned = rawTitle.trim()
+            for (regex in NOISY_TITLE_SUFFIXES) {
+                cleaned = cleaned.replace(regex, "")
+            }
+            return cleaned.replace(Regex("\\s+"), " ").trim().ifEmpty { rawTitle.trim() }
+        }
+
+        fun extractPrimaryArtist(rawArtist: String): String {
+            val split = rawArtist
+                .split(Regex("\\s*(?:,|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bx\\b)\\s*", RegexOption.IGNORE_CASE))
+                .firstOrNull { it.isNotBlank() }
+            return (split ?: rawArtist).replace(Regex("\\s+"), " ").trim()
+        }
 
         private val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(12, TimeUnit.SECONDS)
-                .callTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(18, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
@@ -238,8 +268,7 @@ class RemoteAudioSourceRepository(
 
         /**
          * Scores a candidate stream item against an official track's metadata.
-         * Returns `Int.MIN_VALUE` if the candidate contains a banned modifier (remix, slowed, reverb,
-         * sped up, nightcore, 8d, cover, karaoke, instrumental, mashup, live) absent from the official title.
+         * Returns `Int.MIN_VALUE` if the candidate contains a banned modifier absent from the official title.
          */
         fun scoreOfficialAudioCandidate(
             candidateTitle: String,
@@ -247,12 +276,18 @@ class RemoteAudioSourceRepository(
             candidateDurationMs: Long,
             officialTitle: String,
             officialArtist: String,
-            officialDurationMs: Long
+            officialDurationMs: Long,
+            broadFallback: Boolean = false
         ): Int {
             val officialTitleLower = officialTitle.lowercase()
             val candidateTitleLower = candidateTitle.lowercase()
 
-            for ((_, regex) in BANNED_MODIFIERS) {
+            val modifiers = if (broadFallback) {
+                HARD_BANNED_MODIFIERS + ("remix" to Regex("\\bremix\\b", RegexOption.IGNORE_CASE))
+            } else {
+                STRICT_BANNED_MODIFIERS
+            }
+            for ((_, regex) in modifiers) {
                 if (regex.containsMatchIn(candidateTitleLower) && !regex.containsMatchIn(officialTitleLower)) {
                     return Int.MIN_VALUE
                 }
@@ -261,8 +296,8 @@ class RemoteAudioSourceRepository(
             var score = 0
             val candTitleNorm = normalizeText(candidateTitle)
             val candChanNorm = normalizeText(candidateChannel)
-            val offTitleNorm = normalizeText(officialTitle)
-            val offArtistNorm = normalizeText(officialArtist)
+            val offTitleNorm = normalizeText(sanitizeCatalogTitle(officialTitle))
+            val offArtistNorm = normalizeText(extractPrimaryArtist(officialArtist))
             val rawChanTrim = candidateChannel.trim()
 
             // Prioritize official label/artist channels
@@ -281,19 +316,30 @@ class RemoteAudioSourceRepository(
 
             if (candidateTitleLower.contains("official audio")) {
                 score += 30
+            } else if (broadFallback && (candidateTitleLower.contains("lyric") || candidateTitleLower.contains("audio"))) {
+                score += 22
             } else if (candidateTitleLower.contains("official video") || candidateTitleLower.contains("music video")) {
-                score += 8
+                score += 10
             }
 
-            // Duration proximity (±15s preferred)
+            // Duration proximity (±20s strict, ±45s broad fallback)
             if (officialDurationMs > 0L && candidateDurationMs > 0L) {
                 val diffSec = abs(candidateDurationMs - officialDurationMs) / 1000L
-                score += when {
-                    diffSec <= 5L -> 100
-                    diffSec <= 15L -> 80
-                    diffSec <= 30L -> 20
-                    diffSec <= 90L -> -45
-                    else -> -100
+                score += if (!broadFallback) {
+                    when {
+                        diffSec <= 5L -> 100
+                        diffSec <= 20L -> 80
+                        diffSec <= 45L -> 15
+                        diffSec <= 90L -> -45
+                        else -> -100
+                    }
+                } else {
+                    when {
+                        diffSec <= 10L -> 90
+                        diffSec <= 45L -> 65
+                        diffSec <= 90L -> -20
+                        else -> -90
+                    }
                 }
             }
 
@@ -301,7 +347,7 @@ class RemoteAudioSourceRepository(
         }
 
         private fun isRetryableStatus(code: Int): Boolean {
-            return code == 403 || code == 404 || code == 408 || code == 429 || code in 500..504
+            return code == 403 || code == 404 || code == 408 || code == 416 || code == 429 || code in 500..504
         }
     }
 
@@ -864,7 +910,8 @@ class RemoteAudioSourceRepository(
         title: String,
         artist: String,
         durationMs: Long,
-        startServerIndex: Int = 0
+        startServerIndex: Int = 0,
+        excludeIds: Set<String> = emptySet()
     ): Result<ResolvedOfficialTrack> = withContext(Dispatchers.IO) {
         // 1) Check offline local Room cache first for instant playback
         OfflineDownloadManager.getLocalAudioUri(context, officialTrackId)?.let { localUri ->
@@ -885,21 +932,30 @@ class RemoteAudioSourceRepository(
             return@withContext Result.failure(ServerUrlNotConfiguredException())
         }
 
-        val queryPrimary = "$title $artist official audio".trim()
-        val queryTopic = "$title $artist - Topic".trim()
+        val cleanTitle = sanitizeCatalogTitle(title)
+        val primaryArtist = extractPrimaryArtist(artist)
+        val pass1Query = "$cleanTitle $primaryArtist official audio".trim()
+        val pass2Query = "$cleanTitle $primaryArtist".trim()
+        val triedIds = excludeIds.toMutableSet()
+        var candidatesTried = 0
         val errors = mutableListOf<String>()
 
         val safeStart = startServerIndex.coerceIn(0, servers.size - 1)
         for (idx in safeStart until servers.size) {
             val baseUrl = servers[idx]
-            val queries = listOf(queryPrimary, queryTopic)
-            for (q in queries) {
+            val passes = listOf(pass1Query to false, pass2Query to true)
+            for ((q, broadFallback) in passes) {
+                if (candidatesTried >= 5) break
                 val searchRes = searchOnSingleServer(baseUrl, q)
                 if (!searchRes.ok) {
-                    errors.add("$baseUrl ($q): ${searchRes.errorMessage}")
+                    val errText = searchRes.errorMessage ?: "search failed"
+                    android.util.Log.e(TAG, "Search failed on $baseUrl query='$q': $errText")
+                    errors.add(errText)
                     continue
                 }
-                val best = searchRes.tracks
+
+                val ranked = searchRes.tracks
+                    .filter { it.id.isNotBlank() && !triedIds.contains(it.id) }
                     .map { candidate ->
                         candidate to scoreOfficialAudioCandidate(
                             candidateTitle = candidate.title,
@@ -907,22 +963,26 @@ class RemoteAudioSourceRepository(
                             candidateDurationMs = candidate.durationMs,
                             officialTitle = title,
                             officialArtist = artist,
-                            officialDurationMs = durationMs
+                            officialDurationMs = durationMs,
+                            broadFallback = broadFallback
                         )
                     }
                     .filter { it.second != Int.MIN_VALUE }
                     .sortedByDescending { it.second }
                     .map { it.first }
 
-                if (best.isEmpty()) {
-                    errors.add("$baseUrl ($q): no non-remix official match found")
+                if (ranked.isEmpty()) {
+                    errors.add("No non-remix match for '$cleanTitle'")
                     continue
                 }
 
-                // Try top match (with 1x retry on retryable errors inside resolveOnSingleServerWithRetry)
-                for (candidate in best.take(2)) {
-                    val resolved = resolveOnSingleServerWithRetry(baseUrl, candidate.id)
+                val perPassLimit = (5 - candidatesTried).coerceAtLeast(1)
+                for (candidate in ranked.take(perPassLimit)) {
+                    if (!triedIds.add(candidate.id)) continue
+                    candidatesTried += 1
+                    val resolved = resolveStreamsOnSingleServerWithRetry(baseUrl, candidate.id)
                     if (resolved.isSuccess) {
+                        val streams = resolved.getOrThrow()
                         return@withContext Result.success(
                             ResolvedOfficialTrack(
                                 matchedTrackId = candidate.id,
@@ -930,25 +990,28 @@ class RemoteAudioSourceRepository(
                                 matchedChannel = candidate.artist,
                                 serverUrl = baseUrl,
                                 serverIndex = idx,
-                                stream = resolved.getOrThrow()
+                                stream = streams.first(),
+                                fallbackStreams = streams.drop(1)
                             )
                         )
                     } else {
-                        errors.add("$baseUrl stream ${candidate.id}: ${resolved.exceptionOrNull()?.localizedMessage}")
+                        val errMsg = resolved.exceptionOrNull()?.localizedMessage ?: "stream unavailable"
+                        android.util.Log.e(TAG, "Candidate ${candidate.id} failed on $baseUrl: $errMsg")
+                        errors.add(errMsg)
                     }
+                    if (candidatesTried >= 5) break
                 }
             }
         }
 
-        Result.failure(
-            IOException(
-                if (errors.isEmpty()) {
-                    "No official audio stream found for '$title — $artist'."
-                } else {
-                    errors.takeLast(3).joinToString(" | ")
-                }
-            )
-        )
+        val finalMsg = when {
+            errors.any { it.contains("Timed out", ignoreCase = true) } -> "Server timeout"
+            errors.any { it.contains("HTTP 403") } -> "HTTP 403 from stream host"
+            candidatesTried > 0 -> "No compatible audio format (tried $candidatesTried candidates)"
+            errors.isNotEmpty() -> errors.last()
+            else -> "No official audio stream found for '$cleanTitle'."
+        }
+        Result.failure(IOException(finalMsg))
     }
 
     override suspend fun resolveStreamUrl(trackId: String): Result<AudioStream> {
@@ -977,39 +1040,43 @@ class RemoteAudioSourceRepository(
             val safeStart = startServerIndex.coerceIn(0, servers.size - 1)
             for (idx in safeStart until servers.size) {
                 val baseUrl = servers[idx]
-                val res = resolveOnSingleServerWithRetry(baseUrl, cleanId)
+                val res = resolveStreamsOnSingleServerWithRetry(baseUrl, cleanId)
                 if (res.isSuccess) {
-                    return@withContext res
+                    return@withContext Result.success(res.getOrThrow().first())
                 }
-                errors.add("$baseUrl → ${res.exceptionOrNull()?.localizedMessage ?: "failed"}")
+                val errMsg = res.exceptionOrNull()?.localizedMessage ?: "failed"
+                android.util.Log.e(TAG, "resolveStreamUrl $cleanId failed on $baseUrl: $errMsg")
+                errors.add("$baseUrl → $errMsg")
             }
 
             Result.failure(IOException(errors.joinToString(" | ")))
         }
 
-    private fun resolveOnSingleServerWithRetry(baseUrl: String, cleanId: String): Result<AudioStream> {
+    private fun resolveStreamsOnSingleServerWithRetry(baseUrl: String, cleanId: String): Result<List<AudioStream>> {
         var lastError: Throwable? = null
         for (attempt in 0..1) {
-            val res = resolveOnSingleServer(baseUrl, cleanId)
+            val res = resolveStreamsOnSingleServer(baseUrl, cleanId)
             if (res.isSuccess) return res
             lastError = res.exceptionOrNull()
             val msg = lastError?.message.orEmpty()
             val retryable = lastError is SocketTimeoutException ||
-                msg.contains("403") || msg.contains("404") || msg.contains("50") || msg.contains("Timed out")
+                msg.contains("403") || msg.contains("404") || msg.contains("416") ||
+                msg.contains("50") || msg.contains("Timed out")
             if (!retryable || attempt == 1) break
         }
         return Result.failure(lastError ?: IOException("Stream resolution failed on $baseUrl"))
     }
 
-    private fun resolveOnSingleServer(baseUrl: String, cleanId: String): Result<AudioStream> {
+    private fun resolveStreamsOnSingleServer(baseUrl: String, cleanId: String): Result<List<AudioStream>> {
         val encodedId = URLEncoder.encode(cleanId, "UTF-8")
         val pipedUrl = "$baseUrl/streams/$encodedId"
 
         val pipedResult = executeGet(pipedUrl)
         pipedResult.onSuccess { payload ->
             if (payload.statusCode == 200) {
-                parsePipedStreamsJson(payload.body)?.let { stream ->
-                    return Result.success(stream)
+                val streams = parsePipedStreamsJson(payload.body, baseUrl)
+                if (streams.isNotEmpty()) {
+                    return Result.success(streams)
                 }
             }
         }
@@ -1028,17 +1095,16 @@ class RemoteAudioSourceRepository(
         if (invPayload.statusCode != 200) {
             val pipedStatus = pipedResult.getOrNull()?.statusCode?.let { "Piped HTTP $it" }
                 ?: (pipedResult.exceptionOrNull()?.localizedMessage ?: "Piped failed")
-            val codeNote = if (isRetryableStatus(invPayload.statusCode)) "HTTP ${invPayload.statusCode}" else "HTTP ${invPayload.statusCode}"
             return Result.failure(
-                IOException("$pipedStatus; Invidious /api/v1/videos/$cleanId returned $codeNote")
+                IOException("$pipedStatus; Invidious HTTP ${invPayload.statusCode}")
             )
         }
 
-        val invStream = parseInvidiousStreamsJson(invPayload.body)
-        return if (invStream != null) {
-            Result.success(invStream)
+        val invStreams = parseInvidiousStreamsJson(invPayload.body, baseUrl)
+        return if (invStreams.isNotEmpty()) {
+            Result.success(invStreams)
         } else {
-            Result.failure(IOException("No playable audio streams found in /streams or /api/v1/videos for '$cleanId'."))
+            Result.failure(IOException("No compatible audio format for '$cleanId'."))
         }
     }
 
@@ -1114,75 +1180,104 @@ class RemoteAudioSourceRepository(
         }
     }
 
-    private fun parsePipedStreamsJson(body: String): AudioStream? {
+    private fun resolveRelativeStreamUrl(rawUrl: String, baseUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed == "null") return null
+        val lower = trimmed.lowercase()
+        if (lower.contains("mhtml") || lower.contains("storyboard")) return null
+        val resolved = if (trimmed.startsWith("/")) {
+            "${baseUrl.trimEnd('/')}$trimmed"
+        } else {
+            trimmed
+        }
+        return if (resolved.startsWith("http://", ignoreCase = true) || resolved.startsWith("https://", ignoreCase = true)) {
+            resolved
+        } else {
+            null
+        }
+    }
+
+    private fun prioritizeCompatibleStreams(candidates: List<AudioStream>): List<AudioStream> {
+        fun rankStream(s: AudioStream): Int {
+            val mime = s.mimeType?.lowercase().orEmpty()
+            val kbps = s.bitrateKbps ?: 0
+            val isMp4 = mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") || mime.contains("mp4a")
+            val isWebm = mime.contains("webm") || mime.contains("opus")
+            return when {
+                isMp4 && kbps in 128..256 -> 400 + kbps
+                isMp4 -> 300 + kbps
+                isWebm -> 200 + kbps
+                else -> 100 + kbps
+            }
+        }
+        return candidates
+            .distinctBy { it.url }
+            .sortedByDescending { rankStream(it) }
+            .take(4)
+    }
+
+    private fun parsePipedStreamsJson(body: String, baseUrl: String): List<AudioStream> {
         return try {
             val root = JSONObject(body)
-            val audioStreams = root.optJSONArray("audioStreams") ?: return null
-
-            var bestStream: AudioStream? = null
-            var bestBitrateBps = -1L
+            val audioStreams = root.optJSONArray("audioStreams") ?: return emptyList()
+            val collected = mutableListOf<AudioStream>()
 
             for (i in 0 until audioStreams.length()) {
                 val streamObj = audioStreams.optJSONObject(i) ?: continue
-                val url = streamObj.optString("url", "").trim()
-                if (url.isEmpty() || url == "null") continue
+                val mimeType = streamObj.optString("mimeType", "").takeIf { it.isNotBlank() && it != "null" }
+                if (mimeType?.contains("mhtml", ignoreCase = true) == true) continue
+                val url = resolveRelativeStreamUrl(streamObj.optString("url", ""), baseUrl) ?: continue
 
                 val bitrateBps = streamObj.optLong("bitrate", 0L).coerceAtLeast(0L)
-                if (bitrateBps > bestBitrateBps) {
-                    bestBitrateBps = bitrateBps
-                    val mimeType = streamObj.optString("mimeType", "").takeIf { it.isNotBlank() && it != "null" }
-                    val codec = streamObj.optString("codec", "").takeIf { it.isNotBlank() && it != "null" }
-                    val bitrateKbps = if (bitrateBps > 0L) (bitrateBps / 1000L).toInt() else null
-                    val effectiveMime = mimeType ?: codec?.let { "audio/$it" }
+                val codec = streamObj.optString("codec", "").takeIf { it.isNotBlank() && it != "null" }
+                val bitrateKbps = if (bitrateBps > 0L) (bitrateBps / 1000L).toInt() else null
+                val effectiveMime = mimeType ?: codec?.let { "audio/$it" }
 
-                    bestStream = AudioStream(
+                collected.add(
+                    AudioStream(
                         url = url,
                         mimeType = effectiveMime,
                         bitrateKbps = bitrateKbps,
                         sampleRateHz = null
                     )
-                }
+                )
             }
-            bestStream
+            prioritizeCompatibleStreams(collected)
         } catch (_: Throwable) {
-            null
+            emptyList()
         }
     }
 
-    private fun parseInvidiousStreamsJson(body: String): AudioStream? {
+    private fun parseInvidiousStreamsJson(body: String, baseUrl: String): List<AudioStream> {
         return try {
             val root = JSONObject(body)
-            val adaptiveFormats = root.optJSONArray("adaptiveFormats") ?: return null
-
-            var bestStream: AudioStream? = null
-            var bestBitrateBps = -1L
+            val adaptiveFormats = root.optJSONArray("adaptiveFormats") ?: return emptyList()
+            val collected = mutableListOf<AudioStream>()
 
             for (i in 0 until adaptiveFormats.length()) {
                 val fmt = adaptiveFormats.optJSONObject(i) ?: continue
                 val typeRaw = fmt.optString("type", "").trim()
                 if (!typeRaw.startsWith("audio/", ignoreCase = true)) continue
+                if (typeRaw.contains("mhtml", ignoreCase = true)) continue
 
-                val url = fmt.optString("url", "").trim()
-                if (url.isEmpty() || url == "null") continue
+                val url = resolveRelativeStreamUrl(fmt.optString("url", ""), baseUrl) ?: continue
 
                 val bitrateBps = fmt.optString("bitrate", "").toLongOrNull()
                     ?: fmt.optLong("bitrate", 0L).coerceAtLeast(0L)
-
-                if (bitrateBps > bestBitrateBps) {
-                    bestBitrateBps = bitrateBps
-                    val mimeOnly = typeRaw.substringBefore(';').trim()
-                    val bitrateKbps = if (bitrateBps > 0L) (bitrateBps / 1000L).toInt() else null
-                    bestStream = AudioStream(
+                val mimeOnly = typeRaw.substringBefore(';').trim()
+                val bitrateKbps = if (bitrateBps > 0L) (bitrateBps / 1000L).toInt() else null
+                collected.add(
+                    AudioStream(
                         url = url,
                         mimeType = mimeOnly,
                         bitrateKbps = bitrateKbps,
                         sampleRateHz = null
                     )
-                }
+                )
             }
-            bestStream
+            prioritizeCompatibleStreams(collected)
         } catch (_: Throwable) {
-            null
+            emptyList()
         }
     }
 

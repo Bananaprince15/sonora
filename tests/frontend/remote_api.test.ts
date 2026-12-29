@@ -81,11 +81,19 @@ describe('Remote REST API AudioSourceRepository Client', () => {
     );
     expect(res.ok).toBe(true);
     expect(res.stream).toEqual({
-      url: 'https://cdn.example.com/high.webm',
-      mimeType: 'audio/webm',
-      bitrateKbps: 160,
-      codec: 'opus',
+      url: 'https://cdn.example.com/low.m4a',
+      mimeType: 'audio/mp4',
+      bitrateKbps: 64,
+      codec: 'mp4a.40.2',
     });
+    expect(res.fallbackStreams).toEqual([
+      {
+        url: 'https://cdn.example.com/high.webm',
+        mimeType: 'audio/webm',
+        bitrateKbps: 160,
+        codec: 'opus',
+      },
+    ]);
   });
 
   it('falls back to Invidious /api/v1/search?q=...&type=video when Piped /search returns 404', async () => {
@@ -171,11 +179,19 @@ describe('Remote REST API AudioSourceRepository Client', () => {
     );
     expect(res.ok).toBe(true);
     expect(res.stream).toEqual({
-      url: 'https://cdn.example.com/audio-high.webm',
-      mimeType: 'audio/webm',
-      bitrateKbps: 165,
-      codec: 'opus',
+      url: 'https://cdn.example.com/audio-low.m4a',
+      mimeType: 'audio/mp4',
+      bitrateKbps: 128,
+      codec: 'mp4a.40.2',
     });
+    expect(res.fallbackStreams).toEqual([
+      {
+        url: 'https://cdn.example.com/audio-high.webm',
+        mimeType: 'audio/webm',
+        bitrateKbps: 165,
+        codec: 'opus',
+      },
+    ]);
   });
 
   it('reports exact HTTP status error when both Piped and Invidious search fail', async () => {

@@ -13,7 +13,6 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { SonoraLogo } from '@/components/brand/SonoraLogo';
-import { AudioVisualizer } from '@/components/media/AudioVisualizer';
 import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { Button } from '@/components/ui';
@@ -120,8 +119,6 @@ export const FullscreenPlayerLayout: React.FC = () => {
               ? `${currentTrack.artistName} · ${currentTrack.albumTitle}`
               : 'Choose a track from your library.'}
           </p>
-
-          <AudioVisualizer height={58} bars={36} />
 
           {showLyricsPane && (
             <div style={{ maxHeight: 280, overflowY: 'auto', paddingRight: 6 }}>

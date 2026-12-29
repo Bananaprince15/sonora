@@ -5,6 +5,7 @@ import {
   Cloud,
   Download,
   Globe,
+  Heart,
   Link2,
   ListPlus,
   ListStart,
@@ -95,6 +96,9 @@ export const SearchPage: React.FC = () => {
   const {
     searchResults,
     searchHistory,
+    likedSongs,
+    isTrackLiked,
+    toggleLikeTrackRecord,
     runSearch,
     clearSearchHistory,
     removeSearchHistoryItem,
@@ -196,15 +200,21 @@ export const SearchPage: React.FC = () => {
       if (!res.ok || !res.stream) {
         const msg = res.error ?? 'Could not match an official audio stream for this track.';
         setStreamError(`${item.title}: ${msg}`);
+        if (mode === 'play') {
+          usePlayerStore.getState().showFailedTrack(
+            officialTrackToDomain(item, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
+            msg
+          );
+        }
         pushToast({
           tone: res.errorCode === 'no_server_url' ? 'warning' : 'error',
-          title: res.errorCode === 'no_server_url' ? 'Server URL required' : 'Official stream unavailable',
+          title: res.errorCode === 'no_server_url' ? 'Server URL required' : 'Stream unavailable',
           description: msg,
         });
         return;
       }
 
-      const domainTrack = officialTrackToDomain(item, res.stream, res.matchedTrackId);
+      const domainTrack = officialTrackToDomain(item, res.stream, res.matchedTrackId, res.fallbackStreams);
       if (mode === 'next') {
         playNextInQueue(domainTrack);
         pushToast({ tone: 'success', title: 'Playing next', description: item.title });
@@ -224,6 +234,12 @@ export const SearchPage: React.FC = () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unexpected playback error.';
       setStreamError(`${item.title}: ${msg}`);
+      if (mode === 'play') {
+        usePlayerStore.getState().showFailedTrack(
+          officialTrackToDomain(item, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
+          msg
+        );
+      }
     } finally {
       setResolvingId(null);
     }
@@ -695,6 +711,24 @@ export const SearchPage: React.FC = () => {
                               <Loader2 size={16} className="sn-spin" style={{ color: 'var(--accent-primary)', marginRight: 6 }} />
                             ) : (
                               <>
+                                <button
+                                  type="button"
+                                  className="sn-more-pill"
+                                  aria-label={likedSongs && isTrackLiked(item.id) ? `Unlike ${item.title}` : `Like ${item.title}`}
+                                  title={isTrackLiked(item.id) ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+                                  onClick={() => {
+                                    androidBridge.haptic();
+                                    void toggleLikeTrackRecord(
+                                      officialTrackToDomain(item, { url: '', mimeType: null, bitrateKbps: null, codec: null })
+                                    );
+                                  }}
+                                  style={isTrackLiked(item.id) ? { color: '#0A84FF' } : undefined}
+                                >
+                                  <Heart
+                                    size={14}
+                                    fill={isTrackLiked(item.id) ? '#0A84FF' : 'none'}
+                                  />
+                                </button>
                                 <button
                                   type="button"
                                   className="sn-more-pill"

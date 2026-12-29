@@ -10,6 +10,22 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Entity(tableName = "liked_songs")
+data class LikedSongEntity(
+    @PrimaryKey val canonicalId: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artworkUrl: String?,
+    val durationMs: Long,
+    val collectionId: String?,
+    val sourceType: String,
+    val streamRef: String?,
+    val likedAt: Long
+)
 
 @Entity(tableName = "cached_lyrics")
 data class CachedLyricsEntity(
@@ -154,23 +170,64 @@ interface OfflineDownloadDao {
     suspend fun getTotalStorageBytes(): Long
 }
 
+@Dao
+interface LikedSongDao {
+    @Query("SELECT * FROM liked_songs ORDER BY likedAt DESC")
+    suspend fun getAll(): List<LikedSongEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM liked_songs WHERE canonicalId = :canonicalId)")
+    suspend fun isLiked(canonicalId: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LikedSongEntity)
+
+    @Query("DELETE FROM liked_songs WHERE canonicalId = :canonicalId")
+    suspend fun deleteById(canonicalId: String)
+
+    @Query("SELECT COUNT(*) FROM liked_songs")
+    suspend fun countAll(): Int
+}
+
 @Database(
     entities = [
         CachedLyricsEntity::class,
         ListeningEventEntity::class,
-        OfflineDownloadEntity::class
+        OfflineDownloadEntity::class,
+        LikedSongEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
     abstract fun lyricsDao(): LyricsDao
     abstract fun listeningStatsDao(): ListeningStatsDao
     abstract fun offlineDownloadDao(): OfflineDownloadDao
+    abstract fun likedSongDao(): LikedSongDao
 
     companion object {
         @Volatile
         private var INSTANCE: SonoraDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS liked_songs (
+                        canonicalId TEXT NOT NULL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        durationMs INTEGER NOT NULL,
+                        collectionId TEXT,
+                        sourceType TEXT NOT NULL,
+                        streamRef TEXT,
+                        likedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -179,6 +236,7 @@ abstract class SonoraDatabase : RoomDatabase() {
                     SonoraDatabase::class.java,
                     "sonora_local.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

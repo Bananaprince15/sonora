@@ -19,6 +19,7 @@ interface TrackListProps {
   showArtwork?: boolean;
   onReorder?: (fromIndex: number, toIndex: number) => void;
   onRemoveAt?: (index: number) => void;
+  onPlayTrack?: (track: TrackRecordIpc, index: number) => void;
   emptyFallback?: React.ReactNode;
 }
 
@@ -37,6 +38,7 @@ export const TrackList: React.FC<TrackListProps> = ({
   showArtwork = true,
   onReorder,
   onRemoveAt,
+  onPlayTrack,
   emptyFallback,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -73,8 +75,12 @@ export const TrackList: React.FC<TrackListProps> = ({
 
   const playAt = (index: number) => {
     const chosen = tracks[index];
-    if (chosen && chosen.id === currentTrackId) {
+    if (chosen && String(chosen.id) === String(currentTrackId)) {
       togglePlayPause();
+      return;
+    }
+    if (chosen && onPlayTrack) {
+      onPlayTrack(chosen, index);
       return;
     }
     const domainTracks = tracks.map(toDomainTrack);

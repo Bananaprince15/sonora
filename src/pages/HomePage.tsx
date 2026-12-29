@@ -200,7 +200,7 @@ export const HomePage: React.FC = () => {
       const cat = chartSongToCatalog(song);
       const res = await matchAndResolveOfficialTrack(cat);
       if (res.ok && res.stream?.url) {
-        const domain = officialTrackToDomain(cat, res.stream, res.matchedTrackId);
+        const domain = officialTrackToDomain(cat, res.stream, res.matchedTrackId, res.fallbackStreams);
         setQueue([domain], 0, true);
         pushToast({
           tone: 'success',
@@ -208,10 +208,16 @@ export const HomePage: React.FC = () => {
           description: res.matchedChannel ?? song.artist,
         });
       } else {
-        setStreamError(res.error ?? 'Could not match an official audio stream.');
+        const msg = res.error ?? 'Could not match an official audio stream.';
+        setStreamError(msg);
+        usePlayerStore.getState().showFailedTrack(
+          officialTrackToDomain(cat, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
+          msg
+        );
       }
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Playback failed.');
+      const msg = err instanceof Error ? err.message : 'Playback failed.';
+      setStreamError(msg);
     } finally {
       setResolvingSongId(null);
     }

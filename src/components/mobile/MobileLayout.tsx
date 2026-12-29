@@ -70,9 +70,11 @@ export const MobileLayout: React.FC = () => {
     currentTrack,
     status,
     nativePalette,
+    playbackError,
     togglePlayPause,
     nextTrack,
     previousTrack,
+    retryCurrentTrack,
   } = usePlayerStore();
   const { hydrateAll, refreshRecommendations } = useLibraryStore();
   const motionSafe = useMotionSafe();
@@ -379,26 +381,59 @@ export const MobileLayout: React.FC = () => {
 
                     <div className="sn-lg-mini__meta">
                       <span className="sn-lg-mini__title">{currentTrack.title}</span>
-                      <span className="sn-lg-mini__artist">{currentTrack.artistName}</span>
+                      <span
+                        className="sn-lg-mini__artist"
+                        style={playbackError ? { color: '#FF453A' } : undefined}
+                      >
+                        {playbackError ? playbackError : currentTrack.artistName}
+                      </span>
                     </div>
 
                     <div className="sn-lg-mini__controls">
-                      <button
-                        type="button"
-                        className="sn-lg-mini-btn"
-                        aria-label={isPlaying ? 'Pause' : 'Play'}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          androidBridge.haptic();
-                          togglePlayPause();
-                        }}
-                      >
-                        {isPlaying ? (
-                          <Pause size={21} fill="#FFFFFF" strokeWidth={0} />
-                        ) : (
-                          <Play size={21} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
-                        )}
-                      </button>
+                      {playbackError ? (
+                        <button
+                          type="button"
+                          className="sn-lg-mini-btn"
+                          aria-label="Retry playback"
+                          title="Retry"
+                          style={{
+                            width: 'auto',
+                            padding: '0 10px',
+                            borderRadius: 10,
+                            backgroundColor: 'rgba(10, 132, 255, 0.22)',
+                            border: '1px solid rgba(10, 132, 255, 0.45)',
+                            color: '#FFFFFF',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            gap: 4,
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            androidBridge.haptic();
+                            void retryCurrentTrack();
+                          }}
+                        >
+                          <RefreshCw size={13} />
+                          <span>Retry</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="sn-lg-mini-btn"
+                          aria-label={isPlaying ? 'Pause' : 'Play'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            androidBridge.haptic();
+                            togglePlayPause();
+                          }}
+                        >
+                          {isPlaying ? (
+                            <Pause size={21} fill="#FFFFFF" strokeWidth={0} />
+                          ) : (
+                            <Play size={21} fill="#FFFFFF" strokeWidth={0} style={{ marginLeft: 2 }} />
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="sn-lg-mini-btn"

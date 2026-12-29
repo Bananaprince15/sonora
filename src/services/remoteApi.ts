@@ -39,6 +39,7 @@ export interface RemoteStreamResult {
   matchedTitle?: string;
   matchedChannel?: string;
   serverUrl?: string;
+  fallbackStreams?: RemoteResolvedStream[];
   errorCode?: 'no_server_url' | 'stream_error';
   error?: string;
 }
@@ -220,63 +221,86 @@ function parseInvidiousSearchPayload(json: unknown): RemoteApiTrack[] | null {
   return tracks;
 }
 
-function parsePipedStreamsPayload(json: unknown): RemoteResolvedStream | null {
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+function resolveStreamUrlAgainstOrigin(rawUrl: string, baseUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === 'null') return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('mhtml') || lower.includes('storyboard')) return null;
+  const resolved = trimmed.startsWith('/') ? `${baseUrl.replace(/\/+$/, '')}${trimmed}` : trimmed;
+  return /^https?:\/\//i.test(resolved) ? resolved : null;
+}
+
+function prioritizeCompatibleJsStreams(streams: RemoteResolvedStream[]): RemoteResolvedStream[] {
+  const rank = (s: RemoteResolvedStream): number => {
+    const mime = `${s.mimeType ?? ''} ${s.codec ?? ''}`.toLowerCase();
+    const kbps = s.bitrateKbps ?? 0;
+    const isMp4 = mime.includes('mp4') || mime.includes('m4a') || mime.includes('aac') || mime.includes('mp4a');
+    const isWebm = mime.includes('webm') || mime.includes('opus');
+    if (isMp4 && kbps >= 128 && kbps <= 256) return 400 + kbps;
+    if (isMp4) return 300 + kbps;
+    if (isWebm) return 200 + kbps;
+    return 100 + kbps;
+  };
+  const seen = new Set<string>();
+  return streams
+    .filter((s) => {
+      if (seen.has(s.url)) return false;
+      seen.add(s.url);
+      return true;
+    })
+    .sort((a, b) => rank(b) - rank(a))
+    .slice(0, 4);
+}
+
+function parsePipedStreamsPayload(json: unknown, baseUrl = ''): RemoteResolvedStream[] {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return [];
   const streams = (json as { audioStreams?: unknown }).audioStreams;
-  if (!Array.isArray(streams)) return null;
+  if (!Array.isArray(streams)) return [];
 
-  let best: RemoteResolvedStream | null = null;
-  let bestBps = -1;
-
+  const collected: RemoteResolvedStream[] = [];
   for (const raw of streams) {
     if (!raw || typeof raw !== 'object') continue;
     const s = raw as Record<string, unknown>;
-    const url = String(s.url ?? '').trim();
+    const mime = typeof s.mimeType === 'string' && s.mimeType.trim() ? s.mimeType.trim() : null;
+    if (mime && mime.toLowerCase().includes('mhtml')) continue;
+    const url = resolveStreamUrlAgainstOrigin(String(s.url ?? ''), baseUrl);
     if (!url) continue;
     const bps = Number(s.bitrate ?? 0);
-    if (bps > bestBps) {
-      bestBps = bps;
-      const mime = typeof s.mimeType === 'string' && s.mimeType.trim() ? s.mimeType.trim() : null;
-      const codec = typeof s.codec === 'string' && s.codec.trim() ? s.codec.trim() : null;
-      best = {
-        url,
-        mimeType: mime,
-        bitrateKbps: Number.isFinite(bps) && bps > 0 ? Math.round(bps / 1000) : null,
-        codec,
-      };
-    }
+    const codec = typeof s.codec === 'string' && s.codec.trim() ? s.codec.trim() : null;
+    collected.push({
+      url,
+      mimeType: mime,
+      bitrateKbps: Number.isFinite(bps) && bps > 0 ? Math.round(bps / 1000) : null,
+      codec,
+    });
   }
-  return best;
+  return prioritizeCompatibleJsStreams(collected);
 }
 
-function parseInvidiousStreamsPayload(json: unknown): RemoteResolvedStream | null {
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+function parseInvidiousStreamsPayload(json: unknown, baseUrl = ''): RemoteResolvedStream[] {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return [];
   const formats = (json as { adaptiveFormats?: unknown }).adaptiveFormats;
-  if (!Array.isArray(formats)) return null;
+  if (!Array.isArray(formats)) return [];
 
-  let best: RemoteResolvedStream | null = null;
-  let bestBps = -1;
-
+  const collected: RemoteResolvedStream[] = [];
   for (const raw of formats) {
     if (!raw || typeof raw !== 'object') continue;
     const fmt = raw as Record<string, unknown>;
     const typeRaw = String(fmt.type ?? '').trim();
     if (!typeRaw.toLowerCase().startsWith('audio/')) continue;
-    const url = String(fmt.url ?? '').trim();
+    if (typeRaw.toLowerCase().includes('mhtml')) continue;
+    const url = resolveStreamUrlAgainstOrigin(String(fmt.url ?? ''), baseUrl);
     if (!url) continue;
     const bps = Number(fmt.bitrate ?? 0);
-    if (bps > bestBps) {
-      bestBps = bps;
-      const mimeOnly = typeRaw.split(';')[0]?.trim() || null;
-      best = {
-        url,
-        mimeType: mimeOnly,
-        bitrateKbps: Number.isFinite(bps) && bps > 0 ? Math.round(bps / 1000) : null,
-        codec: typeRaw.includes('opus') ? 'opus' : typeRaw.includes('mp4a') ? 'mp4a.40.2' : null,
-      };
-    }
+    const mimeOnly = typeRaw.split(';')[0]?.trim() || null;
+    collected.push({
+      url,
+      mimeType: mimeOnly,
+      bitrateKbps: Number.isFinite(bps) && bps > 0 ? Math.round(bps / 1000) : null,
+      codec: typeRaw.includes('opus') ? 'opus' : typeRaw.includes('mp4a') ? 'mp4a.40.2' : null,
+    });
   }
-  return best;
+  return prioritizeCompatibleJsStreams(collected);
 }
 
 async function fetchWithTimeout(url: string, signal?: AbortSignal, timeoutMs = 12_000): Promise<Response> {
@@ -574,8 +598,16 @@ async function resolveStreamOnSingleServer(
     let pipedStatus = `HTTP ${resp.status}`;
     if (resp.status === 200) {
       try {
-        const best = parsePipedStreamsPayload(await resp.json());
-        if (best) return { ok: true, stream: best, serverUrl: baseUrl, matchedTrackId: cleanId };
+        const list = parsePipedStreamsPayload(await resp.json(), baseUrl);
+        if (list.length > 0 && list[0]) {
+          return {
+            ok: true,
+            stream: list[0],
+            fallbackStreams: list.slice(1),
+            serverUrl: baseUrl,
+            matchedTrackId: cleanId,
+          };
+        }
         pipedStatus = 'No audioStreams in /streams';
       } catch {
         pipedStatus = 'Invalid JSON from /streams';
@@ -590,15 +622,21 @@ async function resolveStreamOnSingleServer(
         error: `Piped (${pipedStatus}); Invidious /api/v1/videos returned HTTP ${invResp.status}`,
       };
     }
-    const invBest = parseInvidiousStreamsPayload(await invResp.json());
-    if (!invBest) {
+    const invList = parseInvidiousStreamsPayload(await invResp.json(), baseUrl);
+    if (invList.length === 0 || !invList[0]) {
       return {
         ok: false,
         errorCode: 'stream_error',
         error: 'No playable audio streams found in /streams or /api/v1/videos.',
       };
     }
-    return { ok: true, stream: invBest, serverUrl: baseUrl, matchedTrackId: cleanId };
+    return {
+      ok: true,
+      stream: invList[0],
+      fallbackStreams: invList.slice(1),
+      serverUrl: baseUrl,
+      matchedTrackId: cleanId,
+    };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
@@ -764,6 +802,7 @@ export async function matchAndResolveOfficialTrack(
             matchedChannel?: string;
             serverUrl?: string;
             stream?: RemoteResolvedStream;
+            fallbackStreams?: RemoteResolvedStream[];
             errorCode?: RemoteStreamResult['errorCode'];
             error?: string;
           }>
@@ -774,6 +813,7 @@ export async function matchAndResolveOfficialTrack(
         resolve({
           ok: Boolean(detail.ok && detail.stream?.url),
           stream: detail.stream,
+          fallbackStreams: Array.isArray(detail.fallbackStreams) ? detail.fallbackStreams : [],
           matchedTrackId: detail.matchedTrackId,
           matchedTitle: detail.matchedTitle,
           matchedChannel: detail.matchedChannel,
@@ -789,10 +829,10 @@ export async function matchAndResolveOfficialTrack(
           resolve({
             ok: false,
             errorCode: 'stream_error',
-            error: 'Timed out matching official audio stream.',
+            error: 'Server timeout',
           });
         }
-      }, 28_000);
+      }, 32_000);
 
       window.addEventListener('sonora:android-official-match', onEvent);
       try {
@@ -822,28 +862,32 @@ export async function matchAndResolveOfficialTrack(
     if (handled) return handled;
   }
 
-  const queries = [
-    `${official.title} ${official.artist} official audio`.trim(),
-    `${official.title} ${official.artist} - Topic`.trim(),
-  ];
+  const cleanTitle = sanitizeCatalogTitle(official.title);
+  const primaryArtist = extractPrimaryArtist(official.artist);
+  const pass1Query = `${cleanTitle} ${primaryArtist} official audio`.trim();
+  const pass2Query = `${cleanTitle} ${primaryArtist}`.trim();
+  const triedIds = new Set<string>();
+  let candidatesTried = 0;
   const errors: string[] = [];
 
   for (const baseUrl of servers) {
-    for (const q of queries) {
+    for (const q of [pass1Query, pass2Query]) {
+      if (candidatesTried >= 5) break;
       const searchRes = await searchSingleServer(baseUrl, q);
       if (!searchRes.ok) {
         errors.push(`${baseUrl}: ${searchRes.error ?? 'search failed'}`);
         continue;
       }
       const ranked = searchRes.tracks
+        .filter((c) => c.id && !triedIds.has(c.id))
         .map((c) => ({
           track: c,
           score: scoreOfficialAudioCandidate({
             candidateTitle: c.title,
             candidateChannel: c.artist,
             candidateDurationMs: c.durationMs,
-            officialTitle: official.title,
-            officialArtist: official.artist,
+            officialTitle: cleanTitle,
+            officialArtist: primaryArtist,
             officialDurationMs: official.durationMs,
           }),
         }))
@@ -852,23 +896,29 @@ export async function matchAndResolveOfficialTrack(
         .map((x) => x.track);
 
       if (ranked.length === 0) {
-        errors.push(`${baseUrl}: no non-remix official match for "${q}"`);
+        errors.push(`No non-remix official match for "${cleanTitle}"`);
         continue;
       }
 
-      for (const candidate of ranked.slice(0, 2)) {
+      const limit = Math.max(1, 5 - candidatesTried);
+      for (const candidate of ranked.slice(0, limit)) {
+        if (triedIds.has(candidate.id)) continue;
+        triedIds.add(candidate.id);
+        candidatesTried += 1;
         const streamRes = await resolveStreamOnSingleServerWithRetry(baseUrl, candidate.id);
         if (streamRes.ok && streamRes.stream) {
           return {
             ok: true,
             stream: streamRes.stream,
+            fallbackStreams: streamRes.fallbackStreams ?? [],
             matchedTrackId: candidate.id,
             matchedTitle: candidate.title,
             matchedChannel: candidate.artist,
             serverUrl: baseUrl,
           };
         }
-        errors.push(`${baseUrl} (${candidate.id}): ${streamRes.error ?? 'stream failed'}`);
+        errors.push(streamRes.error ?? 'stream failed');
+        if (candidatesTried >= 5) break;
       }
     }
   }
@@ -876,14 +926,38 @@ export async function matchAndResolveOfficialTrack(
   return {
     ok: false,
     errorCode: 'stream_error',
-    error: errors.slice(-2).join(' | ') || `No official audio found for "${official.title}".`,
+    error:
+      candidatesTried > 0
+        ? `No compatible audio format (tried ${candidatesTried} candidates)`
+        : errors.slice(-1)[0] || `No official audio found for "${cleanTitle}".`,
   };
+}
+
+export function sanitizeCatalogTitle(rawTitle: string): string {
+  return rawTitle
+    .replace(/\s*[\[(]\s*(?:feat\.?|ft\.?)[^\])]*[\])]/gi, '')
+    .replace(
+      /\s*[\[(]\s*(?:explicit|clean|deluxe(?:\s+edition)?|bonus\s+track|single\s+version|radio\s+edit|remastered(?:\s+\d{4})?|\d{4}\s+remaster)\s*[\])]/gi,
+      ''
+    )
+    .replace(/\s+-\s+From\s+.+$/i, '')
+    .replace(/\s*\|\s*.+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim() || rawTitle.trim();
+}
+
+export function extractPrimaryArtist(rawArtist: string): string {
+  const first = rawArtist
+    .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*/i)
+    .find((s) => s.trim().length > 0);
+  return (first ?? rawArtist).replace(/\s+/g, ' ').trim();
 }
 
 export function officialTrackToDomain(
   official: OfficialCatalogTrack,
   resolved: RemoteResolvedStream,
-  matchedRemoteId?: string
+  matchedRemoteId?: string,
+  fallbackStreams?: RemoteResolvedStream[]
 ): Track {
   const codecRaw = (resolved.codec || resolved.mimeType?.split('/')[1] || 'AAC').toUpperCase();
   const codec = codecRaw.includes('OPUS')
@@ -895,6 +969,8 @@ export function officialTrackToDomain(
     id: official.id,
     providerId: 'remote_api',
     externalId: matchedRemoteId ?? null,
+    matchedRemoteId: matchedRemoteId ?? null,
+    fallbackStreams: fallbackStreams ?? [],
     title: official.title,
     artistName: official.artist,
     albumTitle: official.album || 'Single',

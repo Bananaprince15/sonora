@@ -50,7 +50,9 @@ data class AndroidQueueTrack(
     val bitrateKbps: Int? = null,
     val sampleRateHz: Int? = null,
     val matchedRemoteId: String? = null,
-    val serverIndex: Int = 0
+    val serverIndex: Int = 0,
+    val fallbackStreamUris: List<String> = emptyList(),
+    val fallbackMimeTypes: List<String?> = emptyList()
 )
 
 /**
@@ -160,6 +162,8 @@ class SonoraPlaybackService : MediaSessionService() {
 
     // Auto-failover / retry state per track
     private val retryAttemptsByTrack = mutableMapOf<String, Int>()
+    private val triedCandidateIdsByTrack = mutableMapOf<String, MutableSet<String>>()
+    private val triedStreamUrlsByTrack = mutableMapOf<String, MutableSet<String>>()
 
     // Listening stats tracker
     private var activeTrackStartedAtMs: Long = 0L
@@ -310,8 +314,8 @@ class SonoraPlaybackService : MediaSessionService() {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(12_000)
-            .setUserAgent("Mozilla/5.0 (Android 14; Mobile)")
+            .setReadTimeoutMs(15_000)
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
@@ -379,20 +383,62 @@ class SonoraPlaybackService : MediaSessionService() {
         val track = queueTracks.getOrNull(idx)
         val resumePos = activePlayer.currentPosition.coerceAtLeast(0L)
         val errMsg = error.localizedMessage ?: "Audio playback error"
+        val candidateId = track?.matchedRemoteId ?: track?.id ?: "unknown"
+        android.util.Log.e(
+            "SonoraPlayback",
+            "PlaybackException candidate=$candidateId code=${error.errorCode} (${error.errorCodeName}) msg=$errMsg",
+            error
+        )
+
         val isRecoverable = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-            errMsg.contains("403") || errMsg.contains("404") || errMsg.contains("timeout", ignoreCase = true)
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            errMsg.contains("403") || errMsg.contains("404") || errMsg.contains("416") ||
+            errMsg.contains("timeout", ignoreCase = true)
 
         if (track == null || !isRecoverable || track.sourceUri.startsWith("file://") || track.sourceUri.startsWith("content://")) {
-            lastError = errMsg
+            lastError = formatCompactPlaybackError(error, errMsg)
             broadcastSnapshot(persist = false)
             return
         }
 
+        val triedUrls = triedStreamUrlsByTrack.getOrPut(track.id) { mutableSetOf() }
+        triedUrls.add(track.sourceUri)
+        val triedCandidates = triedCandidateIdsByTrack.getOrPut(track.id) { mutableSetOf() }
+        if (!track.matchedRemoteId.isNullOrBlank()) {
+            triedCandidates.add(track.matchedRemoteId)
+        }
+
+        // 1) Try next compatible audio format on the current candidate first
+        for (i in track.fallbackStreamUris.indices) {
+            val nextUri = track.fallbackStreamUris[i]
+            if (nextUri.isNotBlank() && triedUrls.add(nextUri)) {
+                val nextMime = track.fallbackMimeTypes.getOrNull(i)
+                val updated = track.copy(
+                    sourceUri = nextUri,
+                    codec = nextMime ?: track.codec
+                )
+                if (idx in queueTracks.indices && queueTracks[idx].id == track.id) {
+                    queueTracks[idx] = updated
+                    lastError = null
+                    activePlayer.replaceMediaItem(idx, buildMediaItem(updated))
+                    activePlayer.seekTo(idx, resumePos)
+                    activePlayer.prepare()
+                    activePlayer.playWhenReady = true
+                    broadcastSnapshot(persist = false)
+                    return
+                }
+            }
+        }
+
+        // 2) Re-resolve a fresh candidate / backup server skipping already-tried candidate IDs
         val attempts = retryAttemptsByTrack[track.id] ?: 0
-        if (attempts >= 2) {
-            lastError = errMsg
+        if (attempts >= 3) {
+            lastError = formatCompactPlaybackError(error, errMsg)
             broadcastSnapshot(persist = false)
             return
         }
@@ -407,21 +453,32 @@ class SonoraPlaybackService : MediaSessionService() {
                     title = track.title,
                     artist = track.artistName,
                     durationMs = track.durationMs,
-                    startServerIndex = nextServerIdx
-                ).map { it.stream to it.serverIndex }
+                    startServerIndex = nextServerIdx,
+                    excludeIds = triedCandidates.toSet()
+                ).map { matched ->
+                    Triple(matched.stream, matched.serverIndex, matched)
+                }
             } else {
                 val targetId = track.matchedRemoteId ?: track.id
                 repo.resolveStreamUrl(targetId, startServerIndex = nextServerIdx)
-                    .map { it to nextServerIdx }
+                    .map { stream -> Triple(stream, nextServerIdx, null as ResolvedOfficialTrack?) }
             }
 
             handler.post {
-                resolved.onSuccess { (stream, usedServerIdx) ->
+                resolved.onSuccess { (stream, usedServerIdx, matched) ->
+                    val newCandidateId = matched?.matchedTrackId ?: track.matchedRemoteId
+                    if (!newCandidateId.isNullOrBlank()) triedCandidates.add(newCandidateId)
+                    val fbUris = matched?.fallbackStreams?.map { it.url } ?: emptyList()
+                    val fbMimes = matched?.fallbackStreams?.map { it.mimeType } ?: emptyList()
                     val updated = track.copy(
                         sourceUri = stream.url,
+                        codec = stream.mimeType ?: track.codec,
                         bitrateKbps = stream.bitrateKbps ?: track.bitrateKbps,
                         sampleRateHz = stream.sampleRateHz ?: track.sampleRateHz,
-                        serverIndex = usedServerIdx
+                        matchedRemoteId = newCandidateId,
+                        serverIndex = usedServerIdx,
+                        fallbackStreamUris = fbUris,
+                        fallbackMimeTypes = fbMimes
                     )
                     if (idx in queueTracks.indices && queueTracks[idx].id == track.id) {
                         queueTracks[idx] = updated
@@ -433,10 +490,26 @@ class SonoraPlaybackService : MediaSessionService() {
                         broadcastSnapshot(persist = true)
                     }
                 }.onFailure { retryErr ->
-                    lastError = retryErr.localizedMessage ?: errMsg
+                    android.util.Log.e("SonoraPlayback", "Failover exhausted for track=${track.id}: ${retryErr.localizedMessage}")
+                    lastError = retryErr.localizedMessage ?: formatCompactPlaybackError(error, errMsg)
                     broadcastSnapshot(persist = false)
                 }
             }
+        }
+    }
+
+    private fun formatCompactPlaybackError(error: PlaybackException, fallbackMsg: String): String {
+        val msg = fallbackMsg.lowercase()
+        return when {
+            msg.contains("403") -> "HTTP 403 from stream host"
+            msg.contains("404") -> "HTTP 404 stream not found"
+            msg.contains("416") -> "HTTP 416 range error"
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT || msg.contains("timeout") ->
+                "Server timeout"
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+                "Unsupported audio format"
+            else -> fallbackMsg
         }
     }
 
@@ -543,6 +616,8 @@ class SonoraPlaybackService : MediaSessionService() {
         lastError = null
         preloadedNextIndex = -1
         retryAttemptsByTrack.clear()
+        triedCandidateIdsByTrack.clear()
+        triedStreamUrlsByTrack.clear()
         queueTracks = tracks.toMutableList()
         val mediaItems = tracks.map { buildMediaItem(it) }
         val safeIdx = if (mediaItems.isEmpty()) 0 else startIndex.coerceIn(0, mediaItems.size - 1)
@@ -747,9 +822,23 @@ class SonoraPlaybackService : MediaSessionService() {
             else -> Uri.fromFile(java.io.File(track.sourceUri))
         }
 
+        val explicitMime = track.codec?.lowercase()?.let { c ->
+            when {
+                c.contains("audio/mp4") || c == "mp4" || c == "m4a" || c == "aac" -> androidx.media3.common.MimeTypes.AUDIO_MP4
+                c.contains("audio/webm") || c == "webm" || c == "opus" -> androidx.media3.common.MimeTypes.AUDIO_WEBM
+                c.startsWith("audio/") -> c.substringBefore(';').trim()
+                else -> null
+            }
+        }
+
         return MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(uri)
+            .apply {
+                if (explicitMime != null) {
+                    setMimeType(explicitMime)
+                }
+            }
             .setMediaMetadata(metaBuilder.build())
             .build()
     }

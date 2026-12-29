@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, Disc3, Loader2, Play, Settings, X } from 'lucide-react';
+import { AlertCircle, Disc3, Heart, Loader2, Play, Settings, X } from 'lucide-react';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import {
   fetchOfficialAlbumDetail,
@@ -12,6 +12,7 @@ import {
   matchAndResolveOfficialTrack,
   officialTrackToDomain,
 } from '@/services/remoteApi';
+import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
@@ -26,6 +27,7 @@ export interface AlbumDetailSheetProps {
 export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClose }) => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { setQueue, currentTrack } = usePlayerStore();
+  const { likedSongs, isTrackLiked, toggleLikeTrackRecord } = useLibraryStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
 
@@ -78,7 +80,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
     try {
       const res = await matchAndResolveOfficialTrack(track);
       if (res.ok && res.stream?.url) {
-        const domain = officialTrackToDomain(track, res.stream, res.matchedTrackId);
+        const domain = officialTrackToDomain(track, res.stream, res.matchedTrackId, res.fallbackStreams);
         setQueue([domain], 0, true);
         pushToast({
           tone: 'success',
@@ -86,7 +88,12 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
           description: res.matchedChannel ?? track.artist,
         });
       } else {
-        setStreamError(res.error ?? 'Could not match an official audio stream.');
+        const msg = res.error ?? 'Could not match an official audio stream.';
+        setStreamError(msg);
+        usePlayerStore.getState().showFailedTrack(
+          officialTrackToDomain(track, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
+          msg
+        );
       }
     } catch (err) {
       setStreamError(err instanceof Error ? err.message : 'Playback failed.');
@@ -273,74 +280,110 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                   {tracks.map((t, idx) => {
                     const isBusy = resolvingId === t.id;
                     const isPlayingThis = currentTrack?.id === t.id;
+                    const isLiked = Boolean(likedSongs) && isTrackLiked(t.id);
                     return (
-                      <button
+                      <div
                         key={t.id}
-                        type="button"
                         className="sn-tactile-row"
-                        disabled={resolvingId !== null}
-                        onClick={() => void handlePlayTrack(t)}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: 12,
+                          gap: 8,
                           minHeight: 50,
-                          padding: '8px 6px',
-                          border: 'none',
                           borderBottom: '1px solid rgba(255,255,255,0.08)',
-                          background: 'transparent',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          color: isPlayingThis ? '#0A84FF' : '#FFFFFF',
                         }}
                       >
-                        <span
-                          className="sn-tabular"
+                        <button
+                          type="button"
+                          disabled={resolvingId !== null}
+                          onClick={() => void handlePlayTrack(t)}
                           style={{
-                            width: 24,
-                            textAlign: 'center',
-                            fontSize: 13,
-                            color: isPlayingThis ? '#0A84FF' : 'var(--text-secondary)',
+                            flex: 1,
+                            minWidth: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 12,
+                            padding: '8px 6px',
+                            border: 'none',
+                            background: 'transparent',
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            color: isPlayingThis ? '#0A84FF' : '#FFFFFF',
+                          }}
+                        >
+                          <span
+                            className="sn-tabular"
+                            style={{
+                              width: 24,
+                              textAlign: 'center',
+                              fontSize: 13,
+                              color: isPlayingThis ? '#0A84FF' : 'var(--text-secondary)',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {isBusy ? (
+                              <Loader2 size={14} className="sn-spin" />
+                            ) : (
+                              t.trackNumber || idx + 1
+                            )}
+                          </span>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: 14.5,
+                                fontWeight: 600,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {t.title}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 12.5,
+                                color: 'var(--text-secondary)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {t.artist}
+                            </div>
+                          </div>
+                          <span
+                            className="sn-tabular"
+                            style={{ fontSize: 12.5, color: 'var(--text-secondary)', flexShrink: 0 }}
+                          >
+                            {t.durationMs > 0 ? formatDuration(t.durationMs) : ''}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={isLiked ? `Unlike ${t.title}` : `Like ${t.title}`}
+                          onClick={() => {
+                            triggerLightHaptic();
+                            void toggleLikeTrackRecord(
+                              officialTrackToDomain(t, { url: '', mimeType: null, bitrateKbps: null, codec: null })
+                            );
+                          }}
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: 10,
+                            border: 'none',
+                            background: 'transparent',
+                            color: isLiked ? '#0A84FF' : 'rgba(255,255,255,0.55)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
                             flexShrink: 0,
                           }}
                         >
-                          {isBusy ? (
-                            <Loader2 size={14} className="sn-spin" />
-                          ) : (
-                            t.trackNumber || idx + 1
-                          )}
-                        </span>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div
-                            style={{
-                              fontSize: 14.5,
-                              fontWeight: 600,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {t.title}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 12.5,
-                              color: 'var(--text-secondary)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {t.artist}
-                          </div>
-                        </div>
-                        <span
-                          className="sn-tabular"
-                          style={{ fontSize: 12.5, color: 'var(--text-secondary)', flexShrink: 0 }}
-                        >
-                          {t.durationMs > 0 ? formatDuration(t.durationMs) : ''}
-                        </span>
-                      </button>
+                          <Heart size={16} fill={isLiked ? '#0A84FF' : 'none'} />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>

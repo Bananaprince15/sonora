@@ -361,51 +361,6 @@
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
 }
 
-/* Precision Minimalist Spinning Vinyl Disc (zero gradients) */
-@keyframes sonora-vinyl-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.sn-vinyl-disc {
-  position: absolute;
-  right: 0;
-  z-index: 1;
-  width: 232px;
-  height: 232px;
-  border-radius: 999px;
-  background-color: #16181e;
-  border: 1.5px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    inset 0 0 0 14px #101218,
-    inset 0 0 0 15px rgba(255, 255, 255, 0.07),
-    inset 0 0 0 32px #16181e,
-    inset 0 0 0 33px rgba(255, 255, 255, 0.07),
-    inset 0 0 0 52px #101218,
-    inset 0 0 0 53px rgba(255, 255, 255, 0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.sn-vinyl-disc--spinning {
-  animation: sonora-vinyl-spin 14s linear infinite;
-}
-
-.sn-vinyl-disc__label {
-  width: 28%;
-  height: 28%;
-  border-radius: 999px;
-  background-color: var(--accent-primary);
-  border: 6px solid #09090b;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.22);
-}
-
 /* Subtle Playing Indicator Bars */
 .sn-eq-bars {
   display: inline-flex;
@@ -2162,12 +2117,6 @@ input[type='search']::-webkit-search-cancel-button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.sn-np-lyric-strip__viz {
-  width: 82px;
-  flex-shrink: 0;
-  opacity: 0.8;
 }
 
 .sn-np-seek-block {

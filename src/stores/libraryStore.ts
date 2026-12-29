@@ -1,5 +1,7 @@
 import { create } from 'zustand';
+import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
+import { usePlayerStore } from '@/stores/playerStore';
 import type { Track } from '@/types/domain';
 import type {
   AlbumRecordIpc,
@@ -16,6 +18,117 @@ import type {
   TrackRecordIpc,
   UserProfileIpc,
 } from '@/types/ipc';
+
+const LIKED_SONGS_STORAGE_KEY = 'sonora.liked_songs.v1';
+
+function likedPayloadToRecord(item: {
+  canonicalId: string;
+  title: string;
+  artist: string;
+  album: string;
+  artworkUrl?: string | null;
+  durationMs: number;
+  collectionId?: string | null;
+  sourceType: string;
+  streamRef?: string | null;
+  likedAt: number;
+}): TrackRecordIpc {
+  return {
+    id: String(item.canonicalId),
+    providerId: item.sourceType || 'remote_api',
+    externalId: item.streamRef ?? null,
+    albumId: item.collectionId ?? null,
+    artistId: null,
+    title: item.title,
+    artistName: item.artist,
+    albumTitle: item.album || 'Single',
+    trackNumber: null,
+    discNumber: 1,
+    durationMs: item.durationMs || 0,
+    releaseYear: null,
+    genre: null,
+    sampleRate: null,
+    bitDepth: null,
+    bitrateKbps: null,
+    codec: null,
+    artworkPath: item.artworkUrl ?? null,
+    sourceUri: item.streamRef ?? '',
+    liked: true,
+    playCount: 0,
+    skipCount: 0,
+    rating: 0,
+    isMissing: false,
+    isDuplicate: false,
+    dateAdded: new Date(item.likedAt || Date.now()).toISOString(),
+  };
+}
+
+function trackToRecordIpc(t: Track | TrackRecordIpc): TrackRecordIpc {
+  return {
+    id: String(t.id),
+    providerId: t.providerId || 'remote_api',
+    externalId: t.externalId ?? null,
+    albumId: t.albumId ?? null,
+    artistId: t.artistId ?? null,
+    title: t.title,
+    artistName: t.artistName,
+    albumTitle: t.albumTitle || 'Single',
+    trackNumber: t.trackNumber ?? null,
+    discNumber: t.discNumber ?? 1,
+    durationMs: t.durationMs || 0,
+    releaseYear: t.releaseYear ?? null,
+    genre: t.genre ?? null,
+    sampleRate: t.sampleRate ?? null,
+    bitDepth: t.bitDepth ?? null,
+    bitrateKbps: t.bitrateKbps ?? null,
+    codec: t.codec ?? null,
+    artworkPath: t.artworkPath ?? null,
+    sourceUri: t.sourceUri || '',
+    liked: true,
+    playCount: t.playCount ?? 0,
+    skipCount: 'skipCount' in t ? t.skipCount : 0,
+    rating: 'rating' in t ? t.rating : 0,
+    isMissing: 'isMissing' in t ? t.isMissing : false,
+    isDuplicate: 'isDuplicate' in t ? t.isDuplicate : false,
+    dateAdded: new Date().toISOString(),
+  };
+}
+
+function readWebLikedSongs(): TrackRecordIpc[] {
+  if (typeof window === 'undefined') return [];
+  for (const key of [LIKED_SONGS_STORAGE_KEY, 'liked_songs', 'favorites']) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((x): x is TrackRecordIpc => Boolean(x && typeof x === 'object' && 'id' in x))
+          .map((x) => ({ ...x, id: String(x.id), liked: true }));
+      }
+    } catch {
+      // ignore malformed legacy entries
+    }
+  }
+  return [];
+}
+
+function writeWebLikedSongs(items: TrackRecordIpc[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LIKED_SONGS_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function syncPlayerLikedState(likedIds: Set<string>): void {
+  const player = usePlayerStore.getState();
+  const cur = player.currentTrack;
+  const nextCurrent = cur ? { ...cur, liked: likedIds.has(String(cur.id)) } : null;
+  const nextQueue = player.queue.map((t) => ({ ...t, liked: likedIds.has(String(t.id)) }));
+  usePlayerStore.setState({ currentTrack: nextCurrent, queue: nextQueue });
+}
 
 export function toDomainTrack(t: TrackRecordIpc): Track {
   return {
@@ -47,6 +160,7 @@ export function toDomainTrack(t: TrackRecordIpc): Track {
 interface LibraryState {
   loading: boolean;
   tracks: TrackRecordIpc[];
+  likedSongs: TrackRecordIpc[];
   albums: AlbumRecordIpc[];
   artists: ArtistRecordIpc[];
   playlists: PlaylistRecordIpc[];
@@ -64,6 +178,22 @@ interface LibraryState {
   sessionToken: string | null;
 
   hydrateAll: () => Promise<void>;
+  hydrateLikedSongs: () => void;
+  applyNativeLikedSongs: (
+    items: {
+      canonicalId: string;
+      title: string;
+      artist: string;
+      album: string;
+      artworkUrl?: string | null;
+      durationMs: number;
+      collectionId?: string | null;
+      sourceType: string;
+      streamRef?: string | null;
+      likedAt: number;
+    }[]
+  ) => void;
+  isTrackLiked: (trackId: string) => boolean;
   refreshTracks: (sortBy?: string) => Promise<void>;
   refreshPlaylists: () => Promise<void>;
   refreshRecommendations: () => Promise<void>;
@@ -73,6 +203,7 @@ interface LibraryState {
   removeLocalFolder: (folderId: string) => Promise<void>;
   rescanAllFolders: () => Promise<string>;
   toggleLikeTrack: (trackId: string) => Promise<boolean>;
+  toggleLikeTrackRecord: (track: Track | TrackRecordIpc) => Promise<boolean>;
   toggleSaveAlbum: (albumId: string) => Promise<boolean>;
   toggleFollowArtist: (artistId: string) => Promise<boolean>;
   createPlaylist: (args: {
@@ -109,6 +240,7 @@ const DEFAULT_GUEST: UserProfileIpc = {
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   loading: false,
   tracks: [],
+  likedSongs: readWebLikedSongs(),
   albums: [],
   artists: [],
   playlists: [],
@@ -125,8 +257,55 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   currentUser: DEFAULT_GUEST,
   sessionToken: null,
 
+  isTrackLiked: (trackId) => {
+    const target = String(trackId);
+    return (
+      get().likedSongs.some((t) => String(t.id) === target) ||
+      get().tracks.some((t) => String(t.id) === target && t.liked)
+    );
+  },
+
+  hydrateLikedSongs: () => {
+    if (androidBridge.isAndroid()) {
+      const nativeItems = androidBridge.getLikedSongs().map(likedPayloadToRecord);
+      const likedIds = new Set(nativeItems.map((t) => String(t.id)));
+      set((s) => ({
+        likedSongs: nativeItems,
+        tracks: s.tracks.map((t) => ({ ...t, liked: likedIds.has(String(t.id)) })),
+        recentlyPlayed: s.recentlyPlayed.map((t) => ({ ...t, liked: likedIds.has(String(t.id)) })),
+      }));
+      syncPlayerLikedState(likedIds);
+      return;
+    }
+    const webItems = readWebLikedSongs();
+    const desktopLiked = get().tracks.filter((t) => t.liked);
+    const mergedMap = new Map<string, TrackRecordIpc>();
+    for (const item of [...webItems, ...desktopLiked]) {
+      const id = String(item.id);
+      if (!mergedMap.has(id)) mergedMap.set(id, { ...item, id, liked: true });
+    }
+    const merged = Array.from(mergedMap.values());
+    const likedIds = new Set(merged.map((t) => String(t.id)));
+    set({ likedSongs: merged });
+    syncPlayerLikedState(likedIds);
+  },
+
+  applyNativeLikedSongs: (items) => {
+    const records = items.map(likedPayloadToRecord);
+    const likedIds = new Set(records.map((t) => String(t.id)));
+    set((s) => ({
+      likedSongs: records,
+      tracks: s.tracks.map((t) => ({ ...t, liked: likedIds.has(String(t.id)) })),
+      recentlyPlayed: s.recentlyPlayed.map((t) => ({ ...t, liked: likedIds.has(String(t.id)) })),
+    }));
+    syncPlayerLikedState(likedIds);
+  },
+
   hydrateAll: async () => {
-    if (!tauriClient.isDesktop()) return;
+    if (!tauriClient.isDesktop()) {
+      get().hydrateLikedSongs();
+      return;
+    }
     set({ loading: true });
     const [
       tracksRes,
@@ -177,6 +356,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       searchHistory: histRes.ok ? histRes.data : [],
       currentUser: userRes.ok ? userRes.data : DEFAULT_GUEST,
     });
+    get().hydrateLikedSongs();
   },
 
   refreshTracks: async (sortBy = 'title') => {
@@ -253,26 +433,91 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     return `Rescanned ${res.data.length} folder(s): ${total} tracks verified.`;
   },
 
-  toggleLikeTrack: async (trackId) => {
-    if (tauriClient.isDesktop()) {
-      const res = await tauriClient.libraryToggleLikeTrack(trackId);
-      if (!res.ok) return false;
-      const liked = res.data;
-      set((s) => ({
-        tracks: s.tracks.map((t) => (t.id === trackId ? { ...t, liked } : t)),
-        recentlyPlayed: s.recentlyPlayed.map((t) => (t.id === trackId ? { ...t, liked } : t)),
-      }));
-      return liked;
+  toggleLikeTrackRecord: async (track) => {
+    const canonicalId = String(track.id);
+    const wasLiked = get().isTrackLiked(canonicalId);
+    const nextLiked = !wasLiked;
+    const record = trackToRecordIpc(track);
+
+    set((s) => {
+      const nextLikedSongs = nextLiked
+        ? [record, ...s.likedSongs.filter((t) => String(t.id) !== canonicalId)]
+        : s.likedSongs.filter((t) => String(t.id) !== canonicalId);
+      return {
+        likedSongs: nextLikedSongs,
+        tracks: s.tracks.map((t) => (String(t.id) === canonicalId ? { ...t, liked: nextLiked } : t)),
+        recentlyPlayed: s.recentlyPlayed.map((t) =>
+          String(t.id) === canonicalId ? { ...t, liked: nextLiked } : t
+        ),
+      };
+    });
+
+    const likedIds = new Set(get().likedSongs.map((t) => String(t.id)));
+    syncPlayerLikedState(likedIds);
+
+    if (androidBridge.isAndroid()) {
+      const called = androidBridge.toggleLikedSong({
+        canonicalId,
+        title: record.title,
+        artist: record.artistName,
+        album: record.albumTitle,
+        artworkUrl: record.artworkPath ?? null,
+        durationMs: record.durationMs,
+        collectionId: record.albumId ?? null,
+        sourceType: record.providerId,
+        streamRef: record.externalId || record.sourceUri || null,
+      });
+      if (called) return nextLiked;
     }
-    let next = false;
-    set((s) => ({
-      tracks: s.tracks.map((t) => {
-        if (t.id !== trackId) return t;
-        next = !t.liked;
-        return { ...t, liked: next };
-      }),
-    }));
-    return next;
+
+    if (
+      tauriClient.isDesktop() &&
+      !canonicalId.startsWith('radio:') &&
+      !canonicalId.startsWith('subsonic:') &&
+      !canonicalId.startsWith('audius:') &&
+      !canonicalId.startsWith('jamendo:') &&
+      !canonicalId.startsWith('catalog:') &&
+      !canonicalId.startsWith('itunes:') &&
+      !canonicalId.startsWith('youtube:')
+    ) {
+      const res = await tauriClient.libraryToggleLikeTrack(canonicalId);
+      if (res.ok) {
+        return res.data;
+      }
+    }
+
+    writeWebLikedSongs(get().likedSongs);
+    return nextLiked;
+  },
+
+  toggleLikeTrack: async (trackId) => {
+    const targetId = String(trackId);
+    const s = get();
+    const player = usePlayerStore.getState();
+    const found: Track | TrackRecordIpc | undefined =
+      s.likedSongs.find((t) => String(t.id) === targetId) ??
+      s.tracks.find((t) => String(t.id) === targetId) ??
+      s.recentlyPlayed.find((t) => String(t.id) === targetId) ??
+      (player.currentTrack && String(player.currentTrack.id) === targetId ? player.currentTrack : undefined) ??
+      player.queue.find((t) => String(t.id) === targetId);
+
+    if (found) {
+      return get().toggleLikeTrackRecord(found);
+    }
+
+    return get().toggleLikeTrackRecord({
+      id: targetId,
+      providerId: 'remote_api',
+      title: 'Liked Track',
+      artistName: 'Unknown Artist',
+      albumTitle: 'Single',
+      discNumber: 1,
+      durationMs: 0,
+      sourceUri: '',
+      liked: false,
+      playCount: 0,
+      dateAdded: new Date().toISOString(),
+    });
   },
 
   toggleSaveAlbum: async (albumId) => {

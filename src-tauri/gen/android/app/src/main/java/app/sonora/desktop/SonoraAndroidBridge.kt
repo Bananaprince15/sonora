@@ -11,6 +11,7 @@ import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
+import app.sonora.desktop.db.LikedSongEntity
 import app.sonora.desktop.db.ListeningEventEntity
 import app.sonora.desktop.db.SonoraDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -92,6 +93,19 @@ class SonoraAndroidBridge(
             val arr = JSONArray(tracksJson)
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val fbArr = o.optJSONArray("fallbackStreams")
+                val fbUris = mutableListOf<String>()
+                val fbMimes = mutableListOf<String?>()
+                if (fbArr != null) {
+                    for (j in 0 until fbArr.length()) {
+                        val fbObj = fbArr.optJSONObject(j) ?: continue
+                        val fbUrl = fbObj.optString("url", "").trim()
+                        if (fbUrl.isNotEmpty() && fbUrl != "null") {
+                            fbUris.add(fbUrl)
+                            fbMimes.add(fbObj.optString("mimeType").takeIf { it.isNotEmpty() && it != "null" })
+                        }
+                    }
+                }
                 parsed.add(
                     AndroidQueueTrack(
                         id = o.optString("id"),
@@ -104,7 +118,9 @@ class SonoraAndroidBridge(
                         codec = o.optString("codec").takeIf { it.isNotEmpty() && it != "null" },
                         bitrateKbps = o.optInt("bitrateKbps", 0).takeIf { it > 0 },
                         sampleRateHz = o.optInt("sampleRateHz", 0).takeIf { it > 0 },
-                        matchedRemoteId = o.optString("matchedRemoteId").takeIf { it.isNotEmpty() && it != "null" }
+                        matchedRemoteId = o.optString("matchedRemoteId").takeIf { it.isNotEmpty() && it != "null" },
+                        fallbackStreamUris = fbUris,
+                        fallbackMimeTypes = fbMimes
                     )
                 )
             }
@@ -496,6 +512,15 @@ class SonoraAndroidBridge(
                             put("mimeType", matched.stream.mimeType ?: JSONObject.NULL)
                             put("bitrateKbps", matched.stream.bitrateKbps ?: JSONObject.NULL)
                         })
+                        val fbJson = JSONArray()
+                        for (fb in matched.fallbackStreams) {
+                            fbJson.put(JSONObject().apply {
+                                put("url", fb.url)
+                                put("mimeType", fb.mimeType ?: JSONObject.NULL)
+                                put("bitrateKbps", fb.bitrateKbps ?: JSONObject.NULL)
+                            })
+                        }
+                        put("fallbackStreams", fbJson)
                     }.onFailure { err ->
                         put("ok", false)
                         put("errorCode", if (err is ServerUrlNotConfiguredException) "no_server_url" else "stream_error")
@@ -907,6 +932,99 @@ class SonoraAndroidBridge(
                 put("ok", false)
                 put("error", err.localizedMessage ?: "Failed to clear cache")
             }.toString()
+        }
+    }
+
+    // =========================================================================
+    // Room DB Liked Songs (Single Source of Truth)
+    // =========================================================================
+
+    private fun serializeLikedSongs(items: List<LikedSongEntity>): JSONArray {
+        val arr = JSONArray()
+        for (it in items) {
+            arr.put(JSONObject().apply {
+                put("canonicalId", it.canonicalId)
+                put("title", it.title)
+                put("artist", it.artist)
+                put("album", it.album)
+                put("artworkUrl", it.artworkUrl ?: JSONObject.NULL)
+                put("durationMs", it.durationMs)
+                put("collectionId", it.collectionId ?: JSONObject.NULL)
+                put("sourceType", it.sourceType)
+                put("streamRef", it.streamRef ?: JSONObject.NULL)
+                put("likedAt", it.likedAt)
+            })
+        }
+        return arr
+    }
+
+    @JavascriptInterface
+    fun getLikedSongsJson(): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val items = SonoraDatabase.getInstance(activity.applicationContext).likedSongDao().getAll()
+                JSONObject().apply {
+                    put("ok", true)
+                    put("count", items.size)
+                    put("items", serializeLikedSongs(items))
+                }.toString()
+            }
+        } catch (err: Throwable) {
+            android.util.Log.e("SonoraLibrary", "getLikedSongsJson failed", err)
+            """{"ok":false,"count":0,"items":[]}"""
+        }
+    }
+
+    @JavascriptInterface
+    fun toggleLikedSong(trackJson: String) {
+        bridgeScope.launch {
+            try {
+                val o = JSONObject(trackJson)
+                val canonicalId = o.optString("canonicalId", o.optString("id", "")).trim()
+                if (canonicalId.isEmpty()) {
+                    throw IllegalArgumentException("Missing canonicalId")
+                }
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).likedSongDao()
+                val alreadyLiked = dao.isLiked(canonicalId)
+                val nextLiked = !alreadyLiked
+                if (alreadyLiked) {
+                    dao.deleteById(canonicalId)
+                } else {
+                    val entity = LikedSongEntity(
+                        canonicalId = canonicalId,
+                        title = o.optString("title", "Untitled").ifBlank { "Untitled" },
+                        artist = o.optString("artist", o.optString("artistName", "Unknown Artist")).ifBlank { "Unknown Artist" },
+                        album = o.optString("album", o.optString("albumTitle", "Single")).ifBlank { "Single" },
+                        artworkUrl = o.optString("artworkUrl", o.optString("artworkPath", ""))
+                            .takeIf { it.isNotBlank() && it != "null" },
+                        durationMs = o.optLong("durationMs", 0L).coerceAtLeast(0L),
+                        collectionId = o.optString("collectionId", o.optString("albumId", ""))
+                            .takeIf { it.isNotBlank() && it != "null" },
+                        sourceType = o.optString("sourceType", o.optString("providerId", "remote_api"))
+                            .ifBlank { "remote_api" },
+                        streamRef = o.optString("streamRef", "")
+                            .takeIf { it.isNotBlank() && it != "null" },
+                        likedAt = System.currentTimeMillis()
+                    )
+                    dao.upsert(entity)
+                }
+                val all = dao.getAll()
+                val payload = JSONObject().apply {
+                    put("ok", true)
+                    put("canonicalId", canonicalId)
+                    put("liked", nextLiked)
+                    put("count", all.size)
+                    put("items", serializeLikedSongs(all))
+                }.toString()
+                emitEventToWebView("sonora:android-liked-songs", payload)
+            } catch (err: Throwable) {
+                android.util.Log.e("SonoraLibrary", "toggleLikedSong failed", err)
+                val payload = JSONObject().apply {
+                    put("ok", false)
+                    put("error", err.localizedMessage ?: "Failed to update Liked Songs")
+                }.toString()
+                emitEventToWebView("sonora:android-liked-songs", payload)
+            }
         }
     }
 

@@ -28,6 +28,8 @@ export interface Track {
   youtubeCandidates?: string[];
   previewFallbackUri?: string | null;
   youtubeTried?: boolean;
+  matchedRemoteId?: string | null;
+  fallbackStreams?: { url: string; mimeType?: string | null; bitrateKbps?: number | null }[];
   liked: boolean;
   playCount: number;
   dateAdded: string;

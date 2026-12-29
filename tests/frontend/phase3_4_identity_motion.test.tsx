@@ -125,7 +125,7 @@ describe('Phase 3 & 4: SONORA Violet-Coral Identity, Audio Visualizer & 60fps Mo
 
     const sheet = await screen.findByRole('dialog', { name: 'Full-screen Now Playing' });
     expect(sheet).toBeInTheDocument();
-    expect(screen.getByLabelText(/audio .* visualizer/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/audio .* visualizer/i)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Now Playing' }));
   });

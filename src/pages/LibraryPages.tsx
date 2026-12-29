@@ -54,13 +54,13 @@ export const LibraryPage: React.FC = () => {
   const [newFolderName, setNewFolderName] = useState('');
   const [folderModalOpen, setFolderModalOpen] = useState(false);
 
-  const { tracks, albums, artists, playlists, refreshTracks } = useLibraryStore();
+  const { tracks, likedSongs, albums, artists, playlists, refreshTracks } = useLibraryStore();
   const { pinned, folders, togglePin, createFolder, deleteFolder } = useLibraryOrgStore();
   const navigate = useNavigationStore((s) => s.navigate);
   const setCreatePlaylistModalOpen = useLayoutStore((s) => s.setCreatePlaylistModalOpen);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const likedCount = useMemo(() => tracks.filter((t) => t.liked).length, [tracks]);
+  const likedCount = likedSongs.length;
 
   const filteredTracks = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -765,12 +765,50 @@ const PlaylistsSection: React.FC<{
 };
 
 export const LikedSongsPage: React.FC = () => {
-  const tracks = useLibraryStore((s) => s.tracks);
+  const likedSongs = useLibraryStore((s) => s.likedSongs);
   const currentUser = useLibraryStore((s) => s.currentUser);
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, toggleShuffle } = usePlayerStore();
-  const liked = useMemo(() => tracks.filter((t) => t.liked), [tracks]);
+  const { setQueue, toggleShuffle, showFailedTrack } = usePlayerStore();
+  const pushToast = useUiStore((s) => s.pushToast);
+  const liked = likedSongs;
   const totalMs = useMemo(() => liked.reduce((acc, t) => acc + t.durationMs, 0), [liked]);
+
+  const playLikedTrack = async (track: (typeof liked)[number], index: number) => {
+    const isLocalOrCached =
+      track.sourceUri.startsWith('file://') ||
+      track.sourceUri.startsWith('content://') ||
+      track.providerId === 'local';
+
+    if (isLocalOrCached || (!track.id.startsWith('itunes:') && track.providerId !== 'remote_api')) {
+      setQueue(liked.map(toDomainTrack), index, true);
+      return;
+    }
+
+    const { matchAndResolveOfficialTrack, officialTrackToDomain } = await import('@/services/remoteApi');
+    const official = {
+      id: track.id,
+      title: track.title,
+      artist: track.artistName,
+      album: track.albumTitle,
+      durationMs: track.durationMs,
+      artworkUrl: track.artworkPath ?? null,
+      releaseYear: track.releaseYear ?? null,
+      genre: track.genre ?? null,
+      previewUrl: null,
+    };
+    const res = await matchAndResolveOfficialTrack(official);
+    if (res.ok && res.stream?.url) {
+      const domain = officialTrackToDomain(official, res.stream, res.matchedTrackId, res.fallbackStreams);
+      domain.liked = true;
+      setQueue([domain], 0, true);
+    } else {
+      const msg = res.error ?? 'Stream unavailable';
+      const failed = officialTrackToDomain(official, { url: '', mimeType: null, bitrateKbps: null, codec: null });
+      failed.liked = true;
+      showFailedTrack(failed, msg);
+      pushToast({ tone: 'error', title: 'Stream unavailable', description: msg });
+    }
+  };
 
   return (
     <div className="sn-page-container">
@@ -799,7 +837,10 @@ export const LikedSongsPage: React.FC = () => {
           <PlayFab
             size="lg"
             aria-label="Play Liked Songs"
-            onClick={() => setQueue(liked.map(toDomainTrack), 0, true)}
+            onClick={() => {
+              const first = liked[0];
+              if (first) void playLikedTrack(first, 0);
+            }}
           />
           <Button
             variant="ghost"
@@ -807,7 +848,9 @@ export const LikedSongsPage: React.FC = () => {
             aria-label="Shuffle Liked Songs"
             onClick={() => {
               toggleShuffle();
-              setQueue(liked.map(toDomainTrack), 0, true);
+              const idx = Math.floor(Math.random() * liked.length);
+              const chosen = liked[idx];
+              if (chosen) void playLikedTrack(chosen, idx);
             }}
             style={{ width: 40, height: 40 }}
           >
@@ -818,14 +861,15 @@ export const LikedSongsPage: React.FC = () => {
 
       <TrackList
         tracks={liked}
+        onPlayTrack={(track, idx) => void playLikedTrack(track, idx)}
         emptyFallback={
           <EmptyState
             icon={<Heart size={30} />}
             title="Songs you like will appear here"
-            description="Save songs by clicking the heart icon or pressing Ctrl+L during playback."
+            description="Tap the heart icon on any song or during playback to save it here."
             action={
-              <Button variant="secondary" size="sm" onClick={() => navigate('local-files')}>
-                Find local music
+              <Button variant="secondary" size="sm" onClick={() => navigate('search')}>
+                Find music
               </Button>
             }
           />

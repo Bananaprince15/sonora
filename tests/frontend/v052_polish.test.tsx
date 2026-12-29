@@ -189,7 +189,7 @@ describe('SONORA v0.5.2 Polish Pass (Settings, About, Home Charts)', () => {
     render(<AboutSonoraCard />);
     expect(screen.getByText('Bosilu Dissanayake')).toBeInTheDocument();
     expect(screen.getByText('Creator & Lead Developer')).toBeInTheDocument();
-    expect(screen.getByText('v0.5.2')).toBeInTheDocument();
+    expect(screen.getByText(/^v\d+\.\d+\.\d+$/)).toBeInTheDocument();
     expect(screen.getByText('Media3 ExoPlayer')).toBeInTheDocument();
     expect(screen.getByText('5-Band EQ · Bass Boost · Crossfade')).toBeInTheDocument();
     expect(screen.getByText('Synced & Offline Cached (LRCLIB)')).toBeInTheDocument();

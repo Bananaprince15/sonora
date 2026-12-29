@@ -101,6 +101,8 @@ interface NativeAndroidInterface {
   fetchItunesAlbumLookup?: (requestId: string, collectionId: string) => void;
   getCacheSummaryJson?: () => string;
   clearAppCache?: () => string;
+  getLikedSongsJson?: () => string;
+  toggleLikedSong?: (trackJson: string) => void;
 }
 
 declare global {
@@ -288,6 +290,10 @@ export const androidBridge = {
       sourceUri: t.sourceUri,
       artworkPath: t.artworkPath ?? '',
       durationMs: Math.round(t.durationMs || 0),
+      codec: t.codec ?? null,
+      bitrateKbps: t.bitrateKbps ?? null,
+      matchedRemoteId: t.matchedRemoteId ?? t.externalId ?? null,
+      fallbackStreams: t.fallbackStreams ?? [],
     }));
     invokeNative('loadQueue', JSON.stringify(payload), startIndex, autoPlay);
   },
@@ -571,6 +577,56 @@ export const androidBridge = {
     } catch {
       return false;
     }
+  },
+
+  getLikedSongs(): {
+    canonicalId: string;
+    title: string;
+    artist: string;
+    album: string;
+    artworkUrl?: string | null;
+    durationMs: number;
+    collectionId?: string | null;
+    sourceType: string;
+    streamRef?: string | null;
+    likedAt: number;
+  }[] {
+    const res = invokeNative('getLikedSongsJson');
+    if (!res.called || typeof res.value !== 'string' || !res.value) return [];
+    try {
+      const parsed = JSON.parse(res.value) as {
+        ok?: boolean;
+        items?: {
+          canonicalId: string;
+          title: string;
+          artist: string;
+          album: string;
+          artworkUrl?: string | null;
+          durationMs: number;
+          collectionId?: string | null;
+          sourceType: string;
+          streamRef?: string | null;
+          likedAt: number;
+        }[];
+      };
+      return Array.isArray(parsed.items) ? parsed.items : [];
+    } catch {
+      return [];
+    }
+  },
+
+  toggleLikedSong(payload: {
+    canonicalId: string;
+    title: string;
+    artist: string;
+    album: string;
+    artworkUrl?: string | null;
+    durationMs: number;
+    collectionId?: string | null;
+    sourceType: string;
+    streamRef?: string | null;
+  }): boolean {
+    return invokeNative('toggleLikedSong', JSON.stringify(payload)).called;
   },
 
   playDesktopStreamUrl(url: string, volume: number, muted: boolean, speed: number, autoPlay: boolean): void {

@@ -102,7 +102,8 @@ export const LeftSidebar: React.FC = () => {
     [leftSidebarWidth, setLeftSidebarWidth]
   );
 
-  const likedCount = useMemo(() => tracks.filter((t) => t.liked).length, [tracks]);
+  const likedSongs = useLibraryStore((s) => s.likedSongs);
+  const likedCount = likedSongs.length;
 
   const libraryItems = useMemo<LibraryListItem[]>(() => {
     const pinned: LibraryListItem[] = [
