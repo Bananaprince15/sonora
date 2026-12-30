@@ -15,6 +15,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
 import android.util.Base64
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -574,8 +575,18 @@ class SonoraAndroidBridge(
         }
     }
 
+    private val activeRequestId = java.util.concurrent.atomic.AtomicLong(0L)
+
+    @JavascriptInterface
+    fun playTrackOnDevice(trackJson: String) {
+        val reqId = "native-${System.currentTimeMillis()}"
+        matchAndResolveOfficialTrack(reqId, trackJson)
+    }
+
     @JavascriptInterface
     fun matchAndResolveOfficialTrack(requestId: String, trackJson: String) {
+        val mySeq = activeRequestId.incrementAndGet()
+        SonoraPlaybackService.instance?.stopAndClearForNewTrack()
         bridgeScope.launch {
             try {
                 val obj = JSONObject(trackJson)
@@ -591,6 +602,10 @@ class SonoraAndroidBridge(
                     artist = artist,
                     durationMs = durationMs
                 )
+                if (activeRequestId.get() != mySeq) {
+                    Log.i("SonoraPlayback", "Discarding stale resolution for '$title' (seq=$mySeq, active=${activeRequestId.get()})")
+                    return@launch
+                }
                 val json = JSONObject().apply {
                     put("requestId", requestId)
                     result.onSuccess { matched ->
@@ -614,6 +629,7 @@ class SonoraAndroidBridge(
                         }
                         put("fallbackStreams", fbJson)
                     }.onFailure { err ->
+                        Log.e("SonoraPlayback", "Track resolution failed for '$title' by '$artist'", err)
                         put("ok", false)
                         put("errorCode", if (err is ServerUrlNotConfiguredException) "no_server_url" else "stream_error")
                         put("error", err.localizedMessage ?: "Could not match an official audio stream.")
@@ -621,6 +637,8 @@ class SonoraAndroidBridge(
                 }.toString()
                 emitEventToWebView("sonora:android-official-match", json)
             } catch (err: Throwable) {
+                if (activeRequestId.get() != mySeq) return@launch
+                Log.e("SonoraPlayback", "matchAndResolveOfficialTrack threw", err)
                 val json = JSONObject().apply {
                     put("requestId", requestId)
                     put("ok", false)

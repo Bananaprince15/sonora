@@ -778,7 +778,7 @@ export async function matchAndResolveOfficialTrack(
   const servers = getAllConfiguredServerUrls();
   if (androidBridge.isAndroid()) {
     const requestId = nextRequestId('omatch');
-    const handled = await new Promise<RemoteStreamResult | null>((resolve) => {
+    const handled = await new Promise<RemoteStreamResult>((resolve) => {
       let settled = false;
       const cleanup = () => {
         window.removeEventListener('sonora:android-official-match', onEvent);
@@ -837,7 +837,11 @@ export async function matchAndResolveOfficialTrack(
         if (!dispatched) {
           settled = true;
           cleanup();
-          resolve(null);
+          resolve({
+            ok: false,
+            errorCode: 'stream_error',
+            error: 'Native Android bridge method matchAndResolveOfficialTrack is unavailable.',
+          });
         }
       } catch (err) {
         if (!settled) {
@@ -851,7 +855,7 @@ export async function matchAndResolveOfficialTrack(
         }
       }
     });
-    if (handled) return handled;
+    return handled;
   }
 
   if (servers.length === 0) {

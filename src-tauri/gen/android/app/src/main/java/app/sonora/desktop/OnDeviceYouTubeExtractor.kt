@@ -146,13 +146,13 @@ object OnDeviceYouTubeExtractor {
         // 1) Audio-only streams: M4A first (highest bitrate), then WEBM_OPUS, then others
         val audioStreams = info.audioStreams ?: emptyList()
         val m4a = audioStreams
-            .filter { it.content.isNotBlank() && (it.format == MediaFormat.M4A || it.format?.mimeType?.contains("mp4", true) == true) }
+            .filter { it.isUrl && it.content.isNotBlank() && (it.format == MediaFormat.M4A || it.format?.mimeType?.contains("mp4", true) == true) }
             .sortedByDescending { it.averageBitrate }
         val opus = audioStreams
-            .filter { it.content.isNotBlank() && (it.format == MediaFormat.WEBMA_OPUS || it.format?.mimeType?.contains("webm", true) == true) }
+            .filter { it.isUrl && it.content.isNotBlank() && (it.format == MediaFormat.WEBMA_OPUS || it.format?.mimeType?.contains("webm", true) == true) }
             .sortedByDescending { it.averageBitrate }
         val otherAudio = audioStreams
-            .filter { it.content.isNotBlank() && it !in m4a && it !in opus }
+            .filter { it.isUrl && it.content.isNotBlank() && it !in m4a && it !in opus }
             .sortedByDescending { it.averageBitrate }
 
         for (s in m4a + opus + otherAudio) {
@@ -186,7 +186,7 @@ object OnDeviceYouTubeExtractor {
 
         // 3) Muxed video+audio fallback where !isVideoOnly
         val muxed = (info.videoStreams ?: emptyList())
-            .filter { !it.isVideoOnly && it.content.isNotBlank() }
+            .filter { !it.isVideoOnly && it.isUrl && it.content.isNotBlank() }
             .sortedByDescending { it.height }
         for (v in muxed) {
             pushUnique(
@@ -222,15 +222,16 @@ object OnDeviceYouTubeExtractor {
         val errors = mutableListOf<String>()
         var candidatesTried = 0
 
+        val maxCandidates = 3
         for ((q, broadFallback) in listOf(pass1Query to false, pass2Query to true)) {
-            if (candidatesTried >= 5) break
+            if (candidatesTried >= maxCandidates) break
             val items: List<StreamInfoItem> = try {
                 val extractor = ServiceList.YouTube.getSearchExtractor(q)
                 extractor.fetchPage()
                 extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
             } catch (err: Throwable) {
                 val formatted = formatThrowable(err)
-                Log.e(TAG, "Search failed for '$q': $formatted", err)
+                Log.e("SonoraPlayback", "On-device search failed for '$q': $formatted", err)
                 errors.add("Search '$q' → $formatted")
                 continue
             }
@@ -264,7 +265,7 @@ object OnDeviceYouTubeExtractor {
                 continue
             }
 
-            val perPassLimit = (5 - candidatesTried).coerceAtLeast(1)
+            val perPassLimit = (maxCandidates - candidatesTried).coerceAtLeast(1)
             for (item in ranked.take(perPassLimit)) {
                 val videoId = extractVideoId(item.url)
                 if (!triedIds.add(videoId)) continue
@@ -274,7 +275,7 @@ object OnDeviceYouTubeExtractor {
                     val streams = collectPlayableStreams(info)
                     if (streams.isNotEmpty()) {
                         Log.i(
-                            TAG,
+                            "SonoraPlayback",
                             "Resolved '$title' -> '${info.name}' ($videoId), ${streams.size} streams, top=${streams.first().mimeType} ${streams.first().bitrateKbps}kbps"
                         )
                         return@withContext Result.success(
@@ -290,15 +291,15 @@ object OnDeviceYouTubeExtractor {
                         )
                     } else {
                         val msg = "StreamInfo($videoId) had 0 audio/HLS/muxed streams"
-                        Log.e(TAG, msg)
+                        Log.e("SonoraPlayback", msg)
                         errors.add(msg)
                     }
                 } catch (err: Throwable) {
                     val formatted = formatThrowable(err)
-                    Log.e(TAG, "StreamInfo failed for $videoId (${item.name}): $formatted", err)
+                    Log.e("SonoraPlayback", "StreamInfo failed for $videoId (${item.name}): $formatted", err)
                     errors.add("$videoId → $formatted")
                 }
-                if (candidatesTried >= 5) break
+                if (candidatesTried >= maxCandidates) break
             }
         }
 

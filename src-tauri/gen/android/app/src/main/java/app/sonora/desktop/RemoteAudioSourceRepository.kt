@@ -317,6 +317,7 @@ class RemoteAudioSourceRepository(
                 Regex("\\bslowed\\b", RegexOption.IGNORE_CASE),
                 Regex("\\b8d\\b", RegexOption.IGNORE_CASE),
                 Regex("\\bmashup\\b", RegexOption.IGNORE_CASE),
+                Regex("\\bmegamix\\b", RegexOption.IGNORE_CASE),
                 Regex("\\bdj\\s*nonstop\\b|\\bnonstop\\s*dj\\b", RegexOption.IGNORE_CASE)
             )
             for (rx in junkRegexes) {
@@ -359,7 +360,7 @@ class RemoteAudioSourceRepository(
                 Long.MAX_VALUE
             }
             val artistAndDurationMatched = artistMatched &&
-                (officialDurationMs <= 0L || candidateDurationMs <= 0L || diffSec <= 40L)
+                (officialDurationMs <= 0L || candidateDurationMs <= 0L || diffSec <= 45L)
 
             // Reject only genuinely unrelated uploads (neither core title nor artist+duration matches)
             if (!coreTitleMatched && !artistAndDurationMatched) {

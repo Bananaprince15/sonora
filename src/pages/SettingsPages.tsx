@@ -543,7 +543,24 @@ export const GeneralSettingsPage: React.FC = () => {
                   <AudioLines size={16} />
                 </span>
                 <div className="sn-ios-row__body">
-                  <span className="sn-ios-row__title">Audio Resolver Engine</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="sn-ios-row__title">Audio Resolver Engine</span>
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        letterSpacing: '0.01em',
+                        color: '#64D2FF',
+                        background: 'rgba(10,132,255,0.14)',
+                        border: '1px solid rgba(10,132,255,0.28)',
+                        borderRadius: 6,
+                        padding: '2px 6px',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      Engine: Native-OnDevice-v2
+                    </span>
+                  </div>
                   <span className="sn-ios-row__desc">
                     On-device NewPipeExtractor resolves full audio directly on your phone without a server.
                   </span>

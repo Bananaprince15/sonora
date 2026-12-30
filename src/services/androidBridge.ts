@@ -120,6 +120,7 @@ interface NativeAndroidInterface {
   setBackupServerUrlsJson?: (json: string) => void;
   testRemoteServerConnection?: (requestId: string) => void;
   searchItunesCatalog?: (requestId: string, query: string) => void;
+  playTrackOnDevice?: (trackJson: string) => void;
   matchAndResolveOfficialTrack?: (requestId: string, trackJson: string) => void;
   searchRemoteApi?: (requestId: string, query: string) => void;
   resolveRemoteStream?: (requestId: string, trackId: string) => void;
@@ -510,6 +511,12 @@ export const androidBridge = {
 
   searchItunesCatalog(requestId: string, query: string): boolean {
     return invokeNative('searchItunesCatalog', requestId, query).called;
+  },
+
+  playTrackOnDevice(
+    payload: { id: string; title: string; artist: string; durationMs: number }
+  ): boolean {
+    return invokeNative('playTrackOnDevice', JSON.stringify(payload)).called;
   },
 
   matchAndResolveOfficialTrack(

@@ -174,6 +174,9 @@ class SonoraPlaybackService : MediaSessionService() {
         const val CUSTOM_CMD_TOGGLE_LIKE = "SONORA_TOGGLE_LIKE"
         private const val PENDING_SCHEME_PREFIX = "sonora://pending/"
         private const val STARTUP_STALL_TIMEOUT_MS = 14_000L
+
+        @Volatile
+        var instance: SonoraPlaybackService? = null
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -392,6 +395,7 @@ class SonoraPlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        instance = this
 
         // Clean monochrome Sonora vector icon in system notification shade
         setMediaNotificationProvider(
@@ -562,6 +566,7 @@ class SonoraPlaybackService : MediaSessionService() {
         handler.removeCallbacks(crossfadeRampRunnable)
         releaseOptionalVisualizer()
         SonoraPlaybackCoordinator.onServiceDestroyed(this)
+        if (instance === this) instance = null
         audioEffects.release()
         serviceScope.cancel()
         mediaSession?.release()
@@ -1063,6 +1068,16 @@ class SonoraPlaybackService : MediaSessionService() {
     // =========================================================================
     // Playback & Zero-Interruption In-Place Queue Control API
     // =========================================================================
+
+    fun stopAndClearForNewTrack() {
+        handler.post {
+            cancelCrossfade()
+            handler.removeCallbacks(startupStallWatchdog)
+            activePlayer.playWhenReady = false
+            activePlayer.stop()
+            activePlayer.clearMediaItems()
+        }
+    }
 
     fun loadQueueAndPlay(tracks: List<AndroidQueueTrack>, startIndex: Int, autoPlay: Boolean) {
         cancelCrossfade()

@@ -29,6 +29,8 @@
 -dontwarn org.schabi.newpipe.**
 -keep class org.mozilla.javascript.** { *; }
 -dontwarn org.mozilla.javascript.**
+-dontwarn org.mozilla.javascript.tools.**
+-keep class org.mozilla.classfile.ClassFileWriter
 -keep class org.mozilla.classfile.** { *; }
 -dontwarn org.mozilla.classfile.**
 -keep class com.grack.nanojson.** { *; }
