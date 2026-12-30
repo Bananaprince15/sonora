@@ -81,6 +81,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     buildFeatures {
@@ -99,6 +100,8 @@ rust {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
+
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
@@ -108,6 +111,9 @@ dependencies {
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // On-device YouTube audio extraction (Java 17 + coreLibraryDesugaring)
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.2")
 
     // Room local persistence (offline lyrics cache, listening stats / Mini-Wrapped, offline downloads)
     implementation("androidx.room:room-runtime:2.8.5")

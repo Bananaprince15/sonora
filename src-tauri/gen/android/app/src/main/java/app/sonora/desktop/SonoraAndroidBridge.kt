@@ -533,6 +533,48 @@ class SonoraAndroidBridge(
     }
 
     @JavascriptInterface
+    fun getPlaybackMode(): String {
+        return RemoteServerPrefs.getPlaybackMode(activity.applicationContext)
+    }
+
+    @JavascriptInterface
+    fun setPlaybackMode(mode: String) {
+        RemoteServerPrefs.setPlaybackMode(activity.applicationContext, mode)
+    }
+
+    @JavascriptInterface
+    fun runPlaybackDiagnostics(requestId: String) {
+        bridgeScope.launch {
+            try {
+                val mode = RemoteServerPrefs.getPlaybackMode(activity.applicationContext)
+                val res = OnDeviceYouTubeExtractor.runSelfTest(mode)
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", res.ok)
+                    put("activeMode", if (res.activeMode == RemoteServerPrefs.MODE_REMOTE) "Remote Server" else "On-Device")
+                    put("newPipeStatus", res.newPipeStatus)
+                    put("audioStreamCount", res.audioStreamCount)
+                    put("hasHls", res.hasHls)
+                    put("topMimeType", res.topMimeType ?: JSONObject.NULL)
+                    put("topBitrateKbps", res.topBitrateKbps ?: JSONObject.NULL)
+                    put("httpProbeStatus", res.httpProbeStatus ?: JSONObject.NULL)
+                    put("error", res.error ?: JSONObject.NULL)
+                }.toString()
+                emitEventToWebView("sonora:android-playback-diagnostics", json)
+            } catch (err: Throwable) {
+                val json = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("activeMode", RemoteServerPrefs.getPlaybackMode(activity.applicationContext))
+                    put("newPipeStatus", "${err.javaClass.simpleName}: ${err.localizedMessage ?: "error"}")
+                    put("error", err.localizedMessage ?: "Diagnostics failed")
+                }.toString()
+                emitEventToWebView("sonora:android-playback-diagnostics", json)
+            }
+        }
+    }
+
+    @JavascriptInterface
     fun matchAndResolveOfficialTrack(requestId: String, trackJson: String) {
         bridgeScope.launch {
             try {
@@ -583,7 +625,7 @@ class SonoraAndroidBridge(
                     put("requestId", requestId)
                     put("ok", false)
                     put("errorCode", "stream_error")
-                    put("error", err.localizedMessage ?: "Invalid official track request.")
+                    put("error", "${err.javaClass.simpleName}: ${err.localizedMessage ?: "Invalid official track request."}")
                 }.toString()
                 emitEventToWebView("sonora:android-official-match", json)
             }

@@ -27,6 +27,29 @@ object RemoteServerPrefs {
     private const val PREFS_NAME = "sonora_remote_api_prefs"
     private const val KEY_SERVER_URL = "server_base_url"
     private const val KEY_BACKUP_URLS = "backup_server_urls_json"
+    private const val KEY_PLAYBACK_MODE = "playback_engine_mode"
+    const val MODE_ON_DEVICE = "on_device"
+    const val MODE_REMOTE = "remote"
+
+    fun getPlaybackMode(context: Context): String {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getString(KEY_PLAYBACK_MODE, MODE_ON_DEVICE)
+            if (saved == MODE_REMOTE) MODE_REMOTE else MODE_ON_DEVICE
+        } catch (_: Throwable) {
+            MODE_ON_DEVICE
+        }
+    }
+
+    fun setPlaybackMode(context: Context, mode: String): String {
+        val clean = if (mode == MODE_REMOTE) MODE_REMOTE else MODE_ON_DEVICE
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(KEY_PLAYBACK_MODE, clean).apply()
+        } catch (_: Throwable) {
+        }
+        return clean
+    }
 
     fun normalizeUrl(raw: String): String {
         val cleaned = raw
@@ -282,6 +305,26 @@ class RemoteAudioSourceRepository(
             val officialTitleLower = officialTitle.lowercase()
             val candidateTitleLower = candidateTitle.lowercase()
 
+            // Always reject Shorts (< 45s) unless official track itself is short
+            if (candidateDurationMs in 1L..44_999L && (officialDurationMs == 0L || officialDurationMs >= 60_000L)) {
+                return Int.MIN_VALUE
+            }
+
+            // Always reject banned junk tags absent from the official title
+            val junkRegexes = listOf(
+                Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE),
+                Regex("\\bnightcore\\b", RegexOption.IGNORE_CASE),
+                Regex("\\bslowed\\b", RegexOption.IGNORE_CASE),
+                Regex("\\b8d\\b", RegexOption.IGNORE_CASE),
+                Regex("\\bmashup\\b", RegexOption.IGNORE_CASE),
+                Regex("\\bdj\\s*nonstop\\b|\\bnonstop\\s*dj\\b", RegexOption.IGNORE_CASE)
+            )
+            for (rx in junkRegexes) {
+                if (rx.containsMatchIn(candidateTitleLower) && !rx.containsMatchIn(officialTitleLower)) {
+                    return Int.MIN_VALUE
+                }
+            }
+
             val modifiers = if (broadFallback) {
                 HARD_BANNED_MODIFIERS + ("remix" to Regex("\\bremix\\b", RegexOption.IGNORE_CASE))
             } else {
@@ -300,6 +343,29 @@ class RemoteAudioSourceRepository(
             val offArtistNorm = normalizeText(extractPrimaryArtist(officialArtist))
             val rawChanTrim = candidateChannel.trim()
 
+            // Core title words match check (handles romanized/alternate spacing)
+            val titleWords = offTitleNorm.split(' ').filter { it.length >= 2 }
+            val titleWordMatches = titleWords.count { candTitleNorm.contains(it) }
+            val coreTitleMatched =
+                (offTitleNorm.isNotEmpty() && candTitleNorm.contains(offTitleNorm)) ||
+                    (titleWords.isNotEmpty() && titleWordMatches >= ((titleWords.size + 1) / 2))
+
+            // Primary artist match check (crucial for Sinhala / Tamil / non-Latin YouTube titles)
+            val artistMatched = offArtistNorm.isNotEmpty() &&
+                (candChanNorm.contains(offArtistNorm) || candTitleNorm.contains(offArtistNorm))
+            val diffSec = if (officialDurationMs > 0L && candidateDurationMs > 0L) {
+                abs(candidateDurationMs - officialDurationMs) / 1000L
+            } else {
+                Long.MAX_VALUE
+            }
+            val artistAndDurationMatched = artistMatched &&
+                (officialDurationMs <= 0L || candidateDurationMs <= 0L || diffSec <= 40L)
+
+            // Reject only genuinely unrelated uploads (neither core title nor artist+duration matches)
+            if (!coreTitleMatched && !artistAndDurationMatched) {
+                return Int.MIN_VALUE
+            }
+
             // Prioritize official label/artist channels
             when {
                 rawChanTrim.endsWith(" - Topic", ignoreCase = true) -> score += 120
@@ -312,6 +378,8 @@ class RemoteAudioSourceRepository(
             when {
                 offTitleNorm.isNotEmpty() && candTitleNorm == offTitleNorm -> score += 80
                 offTitleNorm.isNotEmpty() && candTitleNorm.contains(offTitleNorm) -> score += 60
+                coreTitleMatched -> score += 40
+                artistAndDurationMatched -> score += 35
             }
 
             if (candidateTitleLower.contains("official audio")) {
@@ -322,21 +390,20 @@ class RemoteAudioSourceRepository(
                 score += 10
             }
 
-            // Duration proximity (±20s strict, ±45s broad fallback)
+            // Duration proximity (±40s friendly for non-Latin official uploads)
             if (officialDurationMs > 0L && candidateDurationMs > 0L) {
-                val diffSec = abs(candidateDurationMs - officialDurationMs) / 1000L
                 score += if (!broadFallback) {
                     when {
                         diffSec <= 5L -> 100
                         diffSec <= 20L -> 80
-                        diffSec <= 45L -> 15
+                        diffSec <= 40L -> 50
                         diffSec <= 90L -> -45
                         else -> -100
                     }
                 } else {
                     when {
                         diffSec <= 10L -> 90
-                        diffSec <= 45L -> 65
+                        diffSec <= 40L -> 65
                         diffSec <= 90L -> -20
                         else -> -90
                     }
@@ -927,8 +994,31 @@ class RemoteAudioSourceRepository(
             )
         }
 
+        val mode = RemoteServerPrefs.getPlaybackMode(context)
         val servers = RemoteServerPrefs.getAllConfiguredServers(context)
-        if (servers.isEmpty()) {
+        var onDeviceError: String? = null
+
+        // 2) Try On-Device NewPipeExtractor FIRST when in On-Device (Recommended) mode
+        if (mode == RemoteServerPrefs.MODE_ON_DEVICE) {
+            val localRes = OnDeviceYouTubeExtractor.searchAndResolveOfficialTrack(
+                title = title,
+                artist = artist,
+                durationMs = durationMs,
+                excludeIds = excludeIds
+            )
+            if (localRes.isSuccess) {
+                return@withContext localRes
+            }
+            onDeviceError = localRes.exceptionOrNull()?.let { err ->
+                val msg = err.localizedMessage?.trim().orEmpty()
+                if (msg.isNotEmpty()) msg else err.javaClass.simpleName
+            } ?: "Extraction failed"
+            android.util.Log.e(TAG, "On-device NewPipe failed for '$title' by '$artist': $onDeviceError")
+
+            if (servers.isEmpty()) {
+                return@withContext Result.failure(IOException("On-device: $onDeviceError"))
+            }
+        } else if (servers.isEmpty()) {
             return@withContext Result.failure(ServerUrlNotConfiguredException())
         }
 
@@ -972,7 +1062,7 @@ class RemoteAudioSourceRepository(
                     .map { it.first }
 
                 if (ranked.isEmpty()) {
-                    errors.add("No non-remix match for '$cleanTitle'")
+                    errors.add("No relevant match for '$cleanTitle' ($q)")
                     continue
                 }
 
@@ -997,19 +1087,19 @@ class RemoteAudioSourceRepository(
                     } else {
                         val errMsg = resolved.exceptionOrNull()?.localizedMessage ?: "stream unavailable"
                         android.util.Log.e(TAG, "Candidate ${candidate.id} failed on $baseUrl: $errMsg")
-                        errors.add(errMsg)
+                        errors.add("${candidate.id}: $errMsg")
                     }
                     if (candidatesTried >= 5) break
                 }
             }
         }
 
-        val finalMsg = when {
-            errors.any { it.contains("Timed out", ignoreCase = true) } -> "Server timeout"
-            errors.any { it.contains("HTTP 403") } -> "HTTP 403 from stream host"
-            candidatesTried > 0 -> "No compatible audio format (tried $candidatesTried candidates)"
-            errors.isNotEmpty() -> errors.last()
-            else -> "No official audio stream found for '$cleanTitle'."
+        val remoteDiag = errors.distinct().take(2).joinToString("; ")
+            .ifBlank { "No playable remote stream returned for '$cleanTitle'" }
+        val finalMsg = if (onDeviceError != null) {
+            "On-device: $onDeviceError | Remote: $remoteDiag"
+        } else {
+            "Remote: $remoteDiag"
         }
         Result.failure(IOException(finalMsg))
     }
@@ -1104,7 +1194,7 @@ class RemoteAudioSourceRepository(
         return if (invStreams.isNotEmpty()) {
             Result.success(invStreams)
         } else {
-            Result.failure(IOException("No compatible audio format for '$cleanId'."))
+            Result.failure(IOException("HTTP 200 but 0 audio streams parsed for '$cleanId'"))
         }
     }
 

@@ -34,6 +34,11 @@ class MainActivity : TauriActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            OnDeviceYouTubeExtractor.ensureInitialized()
+        } catch (err: Throwable) {
+            android.util.Log.e("SonoraExtractor", "Deferred NewPipe init failed onCreate", err)
+        }
         applyDarkSystemChrome()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)

@@ -192,7 +192,7 @@ export const HomePage: React.FC = () => {
 
   const handlePlayChartSong = async (song: ChartSong) => {
     triggerLightHaptic();
-    if (getAllConfiguredServerUrls().length === 0) {
+    if (!androidBridge.isAndroid() && getAllConfiguredServerUrls().length === 0) {
       setStreamError('No Server URL configured. Open Settings to enable full-length playback.');
       pushToast({
         tone: 'warning',

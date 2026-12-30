@@ -131,6 +131,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
   const [langPickerOpen, setLangPickerOpen] = useState(false);
+  const [errorExpanded, setErrorExpanded] = useState(false);
   const [swipeDir, setSwipeDir] = useState<number>(1);
   const [quickSeekFlash, setQuickSeekFlash] = useState<{ dir: 'back' | 'fwd'; seq: number } | null>(null);
   const lastHeroTapRef = React.useRef<{ time: number; side: 'back' | 'fwd' } | null>(null);
@@ -842,19 +843,39 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   <div
                     role="alert"
                     className="sn-np-error-banner"
-                    style={{ margin: 0, color: '#FFFFFF', fontSize: 12.5 }}
+                    style={{
+                      margin: 0,
+                      color: '#FFFFFF',
+                      fontSize: 12.5,
+                      alignItems: errorExpanded ? 'flex-start' : 'center',
+                    }}
                   >
-                    <span
+                    <button
+                      type="button"
+                      aria-expanded={errorExpanded}
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setErrorExpanded((v) => !v);
+                      }}
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
+                        padding: 0,
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#FFFFFF',
+                        fontSize: 12.5,
+                        lineHeight: 1.38,
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        overflow: errorExpanded ? 'visible' : 'hidden',
+                        textOverflow: errorExpanded ? 'clip' : 'ellipsis',
+                        whiteSpace: errorExpanded ? 'normal' : 'nowrap',
+                        wordBreak: errorExpanded ? 'break-word' : 'normal',
                       }}
                     >
                       {playbackError}
-                    </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

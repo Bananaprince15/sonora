@@ -776,14 +776,6 @@ export async function matchAndResolveOfficialTrack(
   }
 
   const servers = getAllConfiguredServerUrls();
-  if (servers.length === 0) {
-    return {
-      ok: false,
-      errorCode: 'no_server_url',
-      error: 'No Server URL configured. Open Settings to enter your primary server URL.',
-    };
-  }
-
   if (androidBridge.isAndroid()) {
     const requestId = nextRequestId('omatch');
     const handled = await new Promise<RemoteStreamResult | null>((resolve) => {
@@ -829,7 +821,7 @@ export async function matchAndResolveOfficialTrack(
           resolve({
             ok: false,
             errorCode: 'stream_error',
-            error: 'Server timeout',
+            error: 'Native resolver timed out after 32s',
           });
         }
       }, 32_000);
@@ -860,6 +852,14 @@ export async function matchAndResolveOfficialTrack(
       }
     });
     if (handled) return handled;
+  }
+
+  if (servers.length === 0) {
+    return {
+      ok: false,
+      errorCode: 'no_server_url',
+      error: 'No Server URL configured. Open Settings to enter your primary server URL.',
+    };
   }
 
   const cleanTitle = sanitizeCatalogTitle(official.title);
@@ -896,7 +896,7 @@ export async function matchAndResolveOfficialTrack(
         .map((x) => x.track);
 
       if (ranked.length === 0) {
-        errors.push(`No non-remix official match for "${cleanTitle}"`);
+        errors.push(`No relevant match for "${cleanTitle}" (${q})`);
         continue;
       }
 
@@ -917,7 +917,7 @@ export async function matchAndResolveOfficialTrack(
             serverUrl: baseUrl,
           };
         }
-        errors.push(streamRes.error ?? 'stream failed');
+        errors.push(`${candidate.id}: ${streamRes.error ?? 'stream failed'}`);
         if (candidatesTried >= 5) break;
       }
     }
@@ -927,9 +927,9 @@ export async function matchAndResolveOfficialTrack(
     ok: false,
     errorCode: 'stream_error',
     error:
-      candidatesTried > 0
-        ? `No compatible audio format (tried ${candidatesTried} candidates)`
-        : errors.slice(-1)[0] || `No official audio found for "${cleanTitle}".`,
+      errors.length > 0
+        ? `Remote: ${Array.from(new Set(errors)).slice(0, 2).join('; ')}`
+        : `No playable audio stream found for "${cleanTitle}".`,
   };
 }
 

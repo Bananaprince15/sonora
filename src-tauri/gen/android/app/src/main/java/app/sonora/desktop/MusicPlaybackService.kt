@@ -115,7 +115,7 @@ class MusicPlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(25_000)
-            .setUserAgent("SONORA/0.5.5 (Android; Hi-Fi Audio)")
+            .setUserAgent(OnDeviceYouTubeExtractor.DESKTOP_USER_AGENT)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(DefaultDataSource.Factory(this, httpFactory))

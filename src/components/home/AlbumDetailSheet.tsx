@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, Disc3, Heart, Loader2, Pin, Play, Settings, X } from 'lucide-react';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
+import { androidBridge } from '@/services/androidBridge';
 import {
   fetchOfficialAlbumDetail,
   type AlbumDetailTrack,
@@ -90,7 +91,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
 
   const handlePlayTrack = async (track: AlbumDetailTrack) => {
     triggerLightHaptic();
-    if (getAllConfiguredServerUrls().length === 0) {
+    if (!androidBridge.isAndroid() && getAllConfiguredServerUrls().length === 0) {
       setStreamError(
         'No Server URL configured. Open Settings to connect your server for full-length playback.'
       );

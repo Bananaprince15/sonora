@@ -111,6 +111,9 @@ interface NativeAndroidInterface {
   setGyroEnabled?: (enabled: boolean) => void;
   saveReplayCardPng?: (requestId: string, base64Png: string, filename: string) => void;
   setSystemBarColors: (statusHex: string, navHex: string) => void;
+  getPlaybackMode?: () => string;
+  setPlaybackMode?: (mode: string) => void;
+  runPlaybackDiagnostics?: (requestId: string) => void;
   getRemoteServerUrl?: () => string;
   setRemoteServerUrl?: (url: string) => void;
   getBackupServerUrlsJson?: () => string;
@@ -437,6 +440,32 @@ export const androidBridge = {
 
   pickSafAudioFiles(): void {
     invokeNative('pickSafAudioFiles');
+  },
+
+  getPlaybackMode(): 'on_device' | 'remote' {
+    try {
+      const res = invokeNative('getPlaybackMode');
+      if (res.called && res.value === 'remote') return 'remote';
+      return 'on_device';
+    } catch {
+      return 'on_device';
+    }
+  },
+
+  setPlaybackMode(mode: 'on_device' | 'remote'): void {
+    try {
+      invokeNative('setPlaybackMode', mode);
+    } catch {
+      // ignore if older bridge
+    }
+  },
+
+  runPlaybackDiagnostics(requestId: string): boolean {
+    try {
+      return invokeNative('runPlaybackDiagnostics', requestId).called;
+    } catch {
+      return false;
+    }
   },
 
   getRemoteServerUrl(): string {

@@ -139,8 +139,76 @@ export const GeneralSettingsPage: React.FC = () => {
   const initialCloud = getPersonalCloudConfig();
   const [apiServerUrl, setApiServerUrl] = useState(() => getConfiguredServerUrl());
   const [savedServerUrl, setSavedServerUrl] = useState(() => getConfiguredServerUrl());
+  const [playbackMode, setPlaybackMode] = useState<'on_device' | 'remote'>(() => androidBridge.getPlaybackMode());
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diagResult, setDiagResult] = useState<{
+    ok: boolean;
+    activeMode: string;
+    newPipeStatus: string;
+    topMimeType?: string | null;
+    topBitrateKbps?: number | null;
+    httpProbeStatus?: number | null;
+    error?: string | null;
+  } | null>(null);
   const [backupServers, setBackupServers] = useState<string[]>(() => getBackupServerUrls());
   const [newBackupUrl, setNewBackupUrl] = useState('');
+
+  const handleRunDiagnostics = () => {
+    triggerLightHaptic();
+    if (!androidBridge.isAndroid()) {
+      setDiagResult({
+        ok: false,
+        activeMode: 'Desktop / Web',
+        newPipeStatus: 'On-device NewPipeExtractor runs on Android only.',
+        error: null,
+      });
+      return;
+    }
+    const requestId = `diag-${Date.now()}`;
+    setDiagRunning(true);
+    setDiagResult(null);
+    const cleanup = () => {
+      window.removeEventListener('sonora:android-playback-diagnostics', onEvent);
+      window.clearTimeout(timer);
+    };
+    const onEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<Record<string, unknown>>).detail;
+      if (!detail || detail.requestId !== requestId) return;
+      cleanup();
+      setDiagRunning(false);
+      setDiagResult({
+        ok: Boolean(detail.ok),
+        activeMode: String(detail.activeMode ?? 'On-Device'),
+        newPipeStatus: String(detail.newPipeStatus ?? 'Unknown'),
+        topMimeType: typeof detail.topMimeType === 'string' ? detail.topMimeType : null,
+        topBitrateKbps: typeof detail.topBitrateKbps === 'number' ? detail.topBitrateKbps : null,
+        httpProbeStatus: typeof detail.httpProbeStatus === 'number' ? detail.httpProbeStatus : null,
+        error: typeof detail.error === 'string' ? detail.error : null,
+      });
+    };
+    const timer = window.setTimeout(() => {
+      cleanup();
+      setDiagRunning(false);
+      setDiagResult({
+        ok: false,
+        activeMode: playbackMode === 'remote' ? 'Remote Server' : 'On-Device',
+        newPipeStatus: 'Timed out after 25s',
+        error: 'Timed out waiting for native self-test',
+      });
+    }, 25_000);
+    window.addEventListener('sonora:android-playback-diagnostics', onEvent);
+    const sent = androidBridge.runPlaybackDiagnostics(requestId);
+    if (!sent) {
+      cleanup();
+      setDiagRunning(false);
+      setDiagResult({
+        ok: false,
+        activeMode: playbackMode === 'remote' ? 'Remote Server' : 'On-Device',
+        newPipeStatus: 'Bridge method unavailable',
+        error: 'runPlaybackDiagnostics missing on native bridge',
+      });
+    }
+  };
 
   // Morphing button states
   const [savePhase, setSavePhase] = useState<SavePhase>('idle');
@@ -469,6 +537,96 @@ export const GeneralSettingsPage: React.FC = () => {
         <motion.div className="sn-ios-group" {...sectionAnim(1)}>
           <span className="sn-ios-group__label">MUSIC SOURCE &amp; FAILOVER</span>
           <section className="sn-ios-card">
+            <div className="sn-ios-row sn-ios-row--col">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
+                <span className="sn-settings-badge-blue">
+                  <AudioLines size={16} />
+                </span>
+                <div className="sn-ios-row__body">
+                  <span className="sn-ios-row__title">Audio Resolver Engine</span>
+                  <span className="sn-ios-row__desc">
+                    On-device NewPipeExtractor resolves full audio directly on your phone without a server.
+                  </span>
+                </div>
+              </div>
+              <div style={{ width: '100%', paddingTop: 4 }}>
+                <SegmentedControl<'on_device' | 'remote'>
+                  ariaLabel="Audio resolver engine"
+                  options={[
+                    { value: 'on_device', label: 'On-Device (Recommended)' },
+                    { value: 'remote', label: 'Remote Server' },
+                  ]}
+                  value={playbackMode}
+                  onChange={(nextMode) => {
+                    setPlaybackMode(nextMode);
+                    androidBridge.setPlaybackMode(nextMode);
+                    pushToast({
+                      tone: 'info',
+                      title: nextMode === 'on_device' ? 'On-Device resolver active' : 'Remote Server resolver active',
+                    });
+                  }}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 2 }}>
+                <TactileButton
+                  variant="glass"
+                  loading={diagRunning}
+                  leftIcon={!diagRunning ? <RefreshCw size={13} /> : undefined}
+                  onClick={handleRunDiagnostics}
+                >
+                  {diagRunning ? 'Running Self-Test…' : 'Run Diagnostics'}
+                </TactileButton>
+              </div>
+              {diagResult && (
+                <div
+                  role="status"
+                  data-playback-diagnostics="true"
+                  className="sn-tabular"
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    backgroundColor: diagResult.ok
+                      ? 'rgba(48, 209, 88, 0.1)'
+                      : 'rgba(255, 69, 58, 0.1)',
+                    border: `1px solid ${diagResult.ok ? 'rgba(48,209,88,0.26)' : 'rgba(255,69,58,0.28)'}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    fontSize: 12,
+                    lineHeight: 1.4,
+                    color: '#FFFFFF',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  <div>
+                    <span style={{ color: 'rgba(255,255,255,0.62)' }}>Active Mode: </span>
+                    <strong>{diagResult.activeMode}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: 'rgba(255,255,255,0.62)' }}>NewPipeExtractor: </span>
+                    <span style={{ color: diagResult.ok ? '#30D158' : '#FF6961' }}>
+                      {diagResult.newPipeStatus}
+                    </span>
+                  </div>
+                  {(diagResult.topMimeType || diagResult.httpProbeStatus != null) && (
+                    <div>
+                      <span style={{ color: 'rgba(255,255,255,0.62)' }}>Top Stream: </span>
+                      <span>
+                        {[
+                          diagResult.topMimeType ?? 'unknown MIME',
+                          diagResult.topBitrateKbps ? `${diagResult.topBitrateKbps} kbps` : null,
+                          diagResult.httpProbeStatus != null ? `HTTP ${diagResult.httpProbeStatus}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="sn-ios-row sn-ios-row--col">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
                 <span className="sn-settings-badge-blue">

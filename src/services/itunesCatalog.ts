@@ -77,10 +77,42 @@ export function scoreOfficialAudioCandidate(params: {
 
   let score = 0;
   const candTitleNorm = normalizeText(candidateTitle);
+  // Reject Shorts (< 45s) unless official track itself is short
+  if (candidateDurationMs > 0 && candidateDurationMs < 45_000 && (officialDurationMs === 0 || officialDurationMs >= 60_000)) {
+    return null;
+  }
+
+  // Reject junk tags absent from official title
+  for (const rx of [/\bkaraoke\b/i, /\bnightcore\b/i, /\bslowed\b/i, /\b8d\b/i, /\bmashup\b/i, /\bdj\s*nonstop\b/i]) {
+    if (rx.test(candidateTitle) && !rx.test(officialTitle)) {
+      return null;
+    }
+  }
+
   const candChanNorm = normalizeText(candidateChannel);
   const offTitleNorm = normalizeText(officialTitle);
   const offArtistNorm = normalizeText(officialArtist);
   const chanTrim = candidateChannel.trim();
+
+  const titleWords = offTitleNorm.split(' ').filter((w) => w.length >= 2);
+  const titleWordMatches = titleWords.filter((w) => candTitleNorm.includes(w)).length;
+  const coreTitleMatched =
+    (offTitleNorm.length > 0 && candTitleNorm.includes(offTitleNorm)) ||
+    (titleWords.length > 0 && titleWordMatches >= Math.ceil(titleWords.length / 2));
+
+  const artistMatched =
+    offArtistNorm.length > 0 &&
+    (candChanNorm.includes(offArtistNorm) || candTitleNorm.includes(offArtistNorm));
+  const diffSec =
+    officialDurationMs > 0 && candidateDurationMs > 0
+      ? Math.abs(candidateDurationMs - officialDurationMs) / 1000
+      : Number.POSITIVE_INFINITY;
+  const artistAndDurationMatched =
+    artistMatched && (officialDurationMs <= 0 || candidateDurationMs <= 0 || diffSec <= 40);
+
+  if (!coreTitleMatched && !artistAndDurationMatched) {
+    return null;
+  }
 
   if (/-\s*topic$/i.test(chanTrim)) {
     score += 120;
@@ -96,6 +128,10 @@ export function scoreOfficialAudioCandidate(params: {
     score += 80;
   } else if (offTitleNorm && candTitleNorm.includes(offTitleNorm)) {
     score += 60;
+  } else if (coreTitleMatched) {
+    score += 40;
+  } else if (artistAndDurationMatched) {
+    score += 35;
   }
 
   if (/official\s+audio/i.test(candidateTitle)) {
@@ -105,10 +141,9 @@ export function scoreOfficialAudioCandidate(params: {
   }
 
   if (officialDurationMs > 0 && candidateDurationMs > 0) {
-    const diffSec = Math.abs(candidateDurationMs - officialDurationMs) / 1000;
     if (diffSec <= 5) score += 100;
-    else if (diffSec <= 15) score += 80;
-    else if (diffSec <= 30) score += 20;
+    else if (diffSec <= 20) score += 80;
+    else if (diffSec <= 40) score += 50;
     else if (diffSec <= 90) score -= 45;
     else score -= 100;
   }

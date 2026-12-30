@@ -23,3 +23,18 @@
 -dontwarn androidx.room.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# Preserve NewPipeExtractor and its JS / parsing runtime (Rhino, nanojson, protobuf, jsoup)
+-keep class org.schabi.newpipe.** { *; }
+-dontwarn org.schabi.newpipe.**
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.mozilla.javascript.**
+-keep class org.mozilla.classfile.** { *; }
+-dontwarn org.mozilla.classfile.**
+-keep class com.grack.nanojson.** { *; }
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**
+-keep class com.google.protobuf.** { *; }
+-dontwarn com.google.protobuf.**
+-dontwarn javax.script.**
+-dontwarn javax.annotation.**
