@@ -79,9 +79,15 @@ describe('SONORA v0.5.6 On-Device NewPipeExtractor & Diagnostics', () => {
       });
 
     const result = await matchAndResolveOfficialTrack({
+      id: 'itunes-ai-kale',
       title: 'Ai Kale',
       artist: 'Yugantha Perera',
+      album: 'Ai Kale - Single',
       durationMs: 210_000,
+      artworkUrl: null,
+      releaseYear: 2026,
+      genre: 'Pop',
+      previewUrl: null,
     });
 
     expect(matchSpy).toHaveBeenCalledTimes(1);
