@@ -134,9 +134,19 @@ export function useAudioSync(): void {
         bufferedPositionMs: detail.bufferedPositionMs ?? 0,
         durationMs: detail.durationMs || usePlayerStore.getState().durationMs,
         audioQualityLabel: detail.audioQualityLabel ?? null,
+        isLossless: Boolean(detail.isLossless),
+        isHiRes: Boolean(detail.isHiRes),
+        limiterActive: Boolean(detail.limiterActive),
+        skipSilenceEnabled:
+          typeof detail.skipSilenceEnabled === 'boolean'
+            ? detail.skipSilenceEnabled
+            : usePlayerStore.getState().skipSilenceEnabled,
+        usbBitPerfectActive: Boolean(detail.usbBitPerfectActive),
+        activeSourceTag: detail.activeSourceTag ?? null,
         nativePalette: detail.palette ?? null,
         bassEnergy: typeof detail.bassEnergy === 'number' ? detail.bassEnergy : null,
         sleepTimerEndOfTrack: detail.sleepTimerEndOfTrack,
+        sleepTimerEndAtMs: detail.sleepTimerEndAtMs ?? null,
         volume: detail.volume,
         muted: detail.muted,
         playbackSpeed: detail.playbackSpeed,
@@ -276,17 +286,67 @@ export function useAudioSync(): void {
       }
     };
 
+    const onAndroidRestore = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          ok?: boolean;
+          cancelled?: boolean;
+          likedCount?: number;
+          playlistCount?: number;
+          pinnedCount?: number;
+          historyCount?: number;
+          frontendState?: Record<string, unknown>;
+          error?: string;
+        }>
+      ).detail;
+      if (!detail || detail.cancelled) return;
+      if (!detail.ok) {
+        useUiStore.getState().pushToast({
+          tone: 'error',
+          title: 'Backup restore failed',
+          description: detail.error ?? 'Could not read backup JSON.',
+        });
+        return;
+      }
+      const fe = detail.frontendState ?? {};
+      if (fe.eq && typeof fe.eq === 'object') {
+        const eqObj = fe.eq as Record<string, unknown>;
+        usePlayerStore.getState().setEqState({
+          eqEnabled: Boolean(eqObj.eqEnabled),
+          eqPresetName: typeof eqObj.eqPresetName === 'string' ? eqObj.eqPresetName : 'Custom',
+          eqBandsDb: Array.isArray(eqObj.eqBandsDb) ? eqObj.eqBandsDb.map((v) => Number(v) || 0) : undefined,
+          bassBoostDb: typeof eqObj.bassBoostDb === 'number' ? eqObj.bassBoostDb : undefined,
+        });
+      }
+      if (typeof fe.chartRegion === 'string' || typeof fe.lyricsTargetLang === 'string') {
+        useUiStore.getState().updateUiPrefs({
+          ...(typeof fe.chartRegion === 'string' ? { chartRegion: fe.chartRegion as import('@/stores/uiStore').ChartRegion } : {}),
+          ...(typeof fe.lyricsTargetLang === 'string' ? { lyricsTargetLang: fe.lyricsTargetLang } : {}),
+        });
+      }
+      useLibraryStore.getState().hydrateLikedSongs();
+      useLibraryOrgStore.getState().hydratePinned?.();
+      useListeningStatsStore.getState().hydrate();
+      useUiStore.getState().pushToast({
+        tone: 'success',
+        title: `Restored ${detail.likedCount ?? 0} liked songs, ${detail.playlistCount ?? 0} playlists`,
+        description: `${detail.pinnedCount ?? 0} pinned · ${detail.historyCount ?? 0} plays merged safely.`,
+      });
+    };
+
     window.addEventListener('sonora:android-playback', onAndroidPlayback);
     window.addEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
     window.addEventListener('sonora:android-scan-result', onAndroidScan);
     window.addEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
     window.addEventListener('sonora:android-pinned-items', onAndroidPinnedItems);
+    window.addEventListener('sonora:android-restore-result', onAndroidRestore);
     return () => {
       window.removeEventListener('sonora:android-playback', onAndroidPlayback);
       window.removeEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
       window.removeEventListener('sonora:android-scan-result', onAndroidScan);
       window.removeEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
       window.removeEventListener('sonora:android-pinned-items', onAndroidPinnedItems);
+      window.removeEventListener('sonora:android-restore-result', onAndroidRestore);
     };
   }, []);
 
@@ -375,11 +435,11 @@ export function useAudioSync(): void {
     const interval = window.setInterval(() => {
       const player = usePlayerStore.getState();
 
-      if (player.sleepTimerEndAt && Date.now() >= player.sleepTimerEndAt) {
+      if (!androidBridge.isAndroid() && player.sleepTimerEndAt && Date.now() >= player.sleepTimerEndAt) {
         player.setSleepTimerMinutes(null);
         if (player.status === 'playing') {
           player.togglePlayPause();
-          if (!androidBridge.isAndroid() && tauriClient.isDesktop() && !isYouTubeTrack(player.currentTrack)) {
+          if (tauriClient.isDesktop() && !isYouTubeTrack(player.currentTrack)) {
             void tauriClient.audioPause();
           }
         }

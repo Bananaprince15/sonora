@@ -230,15 +230,33 @@ function resolveStreamUrlAgainstOrigin(rawUrl: string, baseUrl: string): string 
   return /^https?:\/\//i.test(resolved) ? resolved : null;
 }
 
-function prioritizeCompatibleJsStreams(streams: RemoteResolvedStream[]): RemoteResolvedStream[] {
+export function getAudioCodecPreference(): 'opus' | 'aac' {
+  return androidBridge.getAudioCodecPreference();
+}
+
+export function prioritizeCompatibleJsStreams(
+  streams: RemoteResolvedStream[],
+  codecPref: 'opus' | 'aac' = getAudioCodecPreference()
+): RemoteResolvedStream[] {
   const rank = (s: RemoteResolvedStream): number => {
     const mime = `${s.mimeType ?? ''} ${s.codec ?? ''}`.toLowerCase();
     const kbps = s.bitrateKbps ?? 0;
     const isMp4 = mime.includes('mp4') || mime.includes('m4a') || mime.includes('aac') || mime.includes('mp4a');
     const isWebm = mime.includes('webm') || mime.includes('opus');
-    if (isMp4 && kbps >= 128 && kbps <= 256) return 400 + kbps;
-    if (isMp4) return 300 + kbps;
-    if (isWebm) return 200 + kbps;
+    if (codecPref === 'aac') {
+      if (isMp4 && kbps >= 128 && kbps <= 320) return 500 + kbps;
+      if (isMp4) return 400 + kbps;
+      if (isWebm && kbps >= 120) return 300 + kbps;
+      if (isWebm) return 200 + kbps;
+      return 100 + kbps;
+    }
+    // Default: Opus 48 kHz first (itag 774 / 251)
+    if (isWebm && kbps >= 200) return 600 + kbps;
+    if (isWebm && kbps >= 120) return 500 + kbps;
+    if (isWebm) return 400 + kbps;
+    if (isMp4 && kbps >= 200) return 350 + kbps;
+    if (isMp4 && kbps >= 128) return 300 + kbps;
+    if (isMp4) return 200 + kbps;
     return 100 + kbps;
   };
   const seen = new Set<string>();
@@ -249,7 +267,7 @@ function prioritizeCompatibleJsStreams(streams: RemoteResolvedStream[]): RemoteR
       return true;
     })
     .sort((a, b) => rank(b) - rank(a))
-    .slice(0, 4);
+    .slice(0, 5);
 }
 
 function parsePipedStreamsPayload(json: unknown, baseUrl = ''): RemoteResolvedStream[] {

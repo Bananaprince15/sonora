@@ -292,6 +292,8 @@ describe('SONORA Android Mobile & Global Streaming', () => {
       offlineCount: 1,
       lyricsBytes: 256,
       lyricsCount: 2,
+      streamCacheBytes: 0,
+      cacheCapMb: 1024,
     });
     expect(androidBridge.clearAppCache()).toBe(true);
 

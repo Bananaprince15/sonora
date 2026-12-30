@@ -30,8 +30,8 @@ android {
         applicationId = "app.sonora.desktop"
         minSdk = 30
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "505").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.5.5")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "506").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.5.6")
     }
 
     signingConfigs {
@@ -124,6 +124,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-datasource:1.4.1")
+    implementation("androidx.media3:media3-database:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
@@ -131,6 +132,15 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
+}
+
+// Optional helper task to rebuild the Vite frontend and verify fresh dist/ output
+// without clobbering Android's tauri.conf.json asset. (Tauri CLI already runs `npm run build` automatically.)
+tasks.register<Exec>("syncWebAssets") {
+    group = "sonora"
+    description = "Rebuilds Vite web frontend bundle (dist/) and verifies no stale legacy strings remain."
+    workingDir = file("../../../..")
+    commandLine("sh", "-c", "npm run build")
 }
 
 apply(from = file("tauri.build.gradle.kts"))

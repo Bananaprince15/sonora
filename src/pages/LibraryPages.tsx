@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronRight,
   Clock,
+  Cloud,
   Disc3,
   Download,
   Folder,
@@ -47,6 +48,7 @@ import {
 } from '@/stores/libraryOrgStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore, type ContextMenuEntry } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import { formatDuration } from '@/utils/format';
@@ -63,6 +65,116 @@ export const LibraryPage: React.FC = () => {
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [pinMenu, setPinMenu] = useState<{ x: number; y: number; item: PinnedFavoriteItem; idx: number } | null>(null);
   const [selectedChartAlbum, setSelectedChartAlbum] = useState<ChartAlbum | null>(null);
+  const [cloudAlbums, setCloudAlbums] = useState<Array<{ id: string; title: string; artist: string; artworkUrl?: string | null; trackCount?: number }>>([]);
+  const [cloudPlaylists, setCloudPlaylists] = useState<Array<{ id: string; name: string; trackCount?: number }>>([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudOpen, setCloudOpen] = useState(false);
+
+  const cloudEnabled = Boolean(
+    androidBridge.isAndroid() && androidBridge.getOpenSubsonicConfig()?.enabled
+  );
+
+  const loadCloudLibrary = () => {
+    if (!cloudEnabled) return;
+    setCloudLoading(true);
+    setCloudError(null);
+    const reqId = `oslib-${Date.now()}`;
+    const cleanup = () => {
+      window.removeEventListener('sonora:android-opensubsonic-library', onEvt);
+      window.clearTimeout(timer);
+    };
+    const onEvt = (evt: Event) => {
+      const d = (evt as CustomEvent<{
+        requestId?: string;
+        ok?: boolean;
+        albums?: Array<{ id: string; title: string; artist: string; artworkUrl?: string | null; trackCount?: number }>;
+        playlists?: Array<{ id: string; name: string; trackCount?: number }>;
+        error?: string;
+      }>).detail;
+      if (!d || d.requestId !== reqId) return;
+      cleanup();
+      setCloudLoading(false);
+      if (d.ok) {
+        setCloudAlbums(Array.isArray(d.albums) ? d.albums : []);
+        setCloudPlaylists(Array.isArray(d.playlists) ? d.playlists : []);
+      } else {
+        setCloudError(d.error ?? 'Could not load Hi-Fi Cloud library.');
+      }
+    };
+    const timer = window.setTimeout(() => {
+      cleanup();
+      setCloudLoading(false);
+      setCloudError('Timed out loading Hi-Fi Cloud library.');
+    }, 15_000);
+    window.addEventListener('sonora:android-opensubsonic-library', onEvt);
+    if (!androidBridge.fetchOpenSubsonicLibrary(reqId)) {
+      cleanup();
+      setCloudLoading(false);
+      setCloudError('OpenSubsonic bridge unavailable.');
+    }
+  };
+
+  const playCloudCollection = (kind: 'album' | 'playlist', id: string, title: string) => {
+    const reqId = `ostracks-${Date.now()}`;
+    const cleanup = () => {
+      window.removeEventListener('sonora:android-opensubsonic-tracks', onEvt);
+      window.clearTimeout(timer);
+    };
+    const onEvt = (evt: Event) => {
+      const d = (evt as CustomEvent<{
+        requestId?: string;
+        ok?: boolean;
+        tracks?: Array<{
+          id: string;
+          title: string;
+          artistName: string;
+          albumTitle: string;
+          durationMs: number;
+          sourceUri: string;
+          artworkUrl?: string | null;
+          codec?: string | null;
+          bitrateKbps?: number | null;
+        }>;
+        error?: string;
+      }>).detail;
+      if (!d || d.requestId !== reqId) return;
+      cleanup();
+      if (d.ok && Array.isArray(d.tracks) && d.tracks.length > 0) {
+        setQueue(
+          d.tracks.map((t) => ({
+            id: t.id,
+            providerId: 'opensubsonic',
+            title: t.title,
+            artistName: t.artistName,
+            albumTitle: t.albumTitle || title,
+            discNumber: 1,
+            durationMs: t.durationMs || 0,
+            codec: t.codec ?? undefined,
+            bitrateKbps: t.bitrateKbps ?? undefined,
+            artworkPath: t.artworkUrl ?? null,
+            sourceUri: t.sourceUri,
+            liked: false,
+            playCount: 0,
+            dateAdded: new Date().toISOString(),
+          })),
+          0,
+          true
+        );
+        pushToast({ tone: 'success', title: `Playing ${title}` });
+      } else {
+        pushToast({ tone: 'warning', title: d.error ?? `No playable tracks in "${title}"` });
+      }
+    };
+    const timer = window.setTimeout(() => {
+      cleanup();
+      pushToast({ tone: 'warning', title: 'Timed out loading cloud tracks' });
+    }, 15_000);
+    window.addEventListener('sonora:android-opensubsonic-tracks', onEvt);
+    if (!androidBridge.fetchOpenSubsonicCollectionTracks(reqId, kind, id)) {
+      cleanup();
+    }
+  };
 
   const { tracks, likedSongs, albums, artists, playlists, refreshTracks } = useLibraryStore();
   const { pinned, folders, togglePin, movePin, createFolder, deleteFolder } = useLibraryOrgStore();
@@ -147,6 +259,21 @@ export const LibraryPage: React.FC = () => {
     { label: 'Downloads', icon: <Download size={21} />, onClick: () => navigate('downloads') },
     { label: 'On this phone', icon: <Smartphone size={21} />, onClick: () => navigate('local-files') },
     { label: 'History', icon: <History size={21} />, onClick: () => navigate('recently-played') },
+    ...(cloudEnabled
+      ? [
+          {
+            label: 'Hi-Fi Cloud',
+            icon: <Cloud size={21} />,
+            onClick: () => {
+              const next = !cloudOpen;
+              setCloudOpen(next);
+              if (next && cloudAlbums.length === 0 && cloudPlaylists.length === 0) {
+                loadCloudLibrary();
+              }
+            },
+          },
+        ]
+      : []),
     {
       label: 'Wrapped',
       icon: <Sparkles size={21} />,
@@ -421,6 +548,61 @@ export const LibraryPage: React.FC = () => {
           </button>
         ))}
       </nav>
+
+      {cloudEnabled && cloudOpen && (
+        <section className="sn-oled-section" aria-label="Hi-Fi Cloud Library">
+          <div className="sn-oled-section__row">
+            <h2 className="sn-oled-section__title">Hi-Fi Cloud</h2>
+            <button
+              type="button"
+              className="sn-oled-clear-link"
+              onClick={loadCloudLibrary}
+            >
+              {cloudLoading ? 'Loading…' : 'Refresh'}
+            </button>
+          </div>
+          {cloudError && (
+            <p style={{ fontSize: 13, color: '#FF6961' }}>{cloudError}</p>
+          )}
+          {!cloudLoading && !cloudError && cloudAlbums.length === 0 && cloudPlaylists.length === 0 && (
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              No cloud albums or playlists returned yet.
+            </p>
+          )}
+          {cloudAlbums.length > 0 && (
+            <div className="sn-oled-rail">
+              {cloudAlbums.map((al) => (
+                <button
+                  key={`os-al-${al.id}`}
+                  type="button"
+                  className="sn-oled-square-card"
+                  onClick={() => playCloudCollection('album', al.id, al.title)}
+                >
+                  <div className="sn-oled-square-card__art">
+                    <Artwork src={al.artworkUrl ?? null} alt={al.title} size={140} fallbackKind="album" />
+                  </div>
+                  <span className="sn-oled-square-caption">{al.title}</span>
+                  <span className="sn-oled-square-sub">{al.artist}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {cloudPlaylists.length > 0 && (
+            <div className="sn-chip-rail" style={{ marginTop: 6 }}>
+              {cloudPlaylists.map((pl) => (
+                <button
+                  key={`os-pl-${pl.id}`}
+                  type="button"
+                  className="sn-chip"
+                  onClick={() => playCloudCollection('playlist', pl.id, pl.name)}
+                >
+                  {pl.name} {pl.trackCount ? `(${pl.trackCount})` : ''}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Your playlists > Section with Coral Liked Songs Tile + User Playlists (Screenshot 3 Bottom) */}
       <section className="sn-oled-section">
@@ -1026,6 +1208,34 @@ export const LikedSongsPage: React.FC = () => {
         >
           {likedPinned ? 'Pinned' : 'Pin to Library'}
         </Button>
+        {liked.length > 0 && (
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Download size={14} />}
+            onClick={() => {
+              void (async () => {
+                const offline = useOfflineCacheStore.getState();
+                const uncached = liked.filter((t) => !offline.isDownloaded(t.id));
+                if (uncached.length === 0) {
+                  pushToast({ tone: 'info', title: 'All liked songs already saved offline' });
+                  return;
+                }
+                let queued = 0;
+                for (const t of uncached) {
+                  const res = await offline.downloadTrack(toDomainTrack(t));
+                  if (res.ok) queued++;
+                }
+                pushToast({
+                  tone: queued > 0 ? 'success' : 'warning',
+                  title: queued > 0 ? `Downloading ${queued} liked track${queued === 1 ? '' : 's'}` : 'Could not queue downloads',
+                });
+              })();
+            }}
+          >
+            Download All
+          </Button>
+        )}
       </div>
 
       <TrackList

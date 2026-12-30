@@ -27,6 +27,15 @@ object SonoraLocalMusicScanner {
     private val albumThumbCache = HashMap<String, String>()
 
     fun scanMediaStore(context: Context): JSONArray {
+        return LocalAudioRepository.scanAll(context)
+    }
+
+    internal fun loadAlbumArtThumbnail(context: Context, audioUri: Uri, albumId: Long): String? {
+        return loadMediaStoreAlbumThumbnail(context, audioUri, albumId)
+    }
+
+    @Suppress("unused")
+    private fun legacyScanMediaStore(context: Context): JSONArray {
         val out = JSONArray()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,

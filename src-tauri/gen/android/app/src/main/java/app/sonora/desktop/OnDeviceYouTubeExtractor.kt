@@ -133,7 +133,10 @@ object OnDeviceYouTubeExtractor {
         return regex.find(url)?.groupValues?.getOrNull(1) ?: url.trim()
     }
 
-    private fun collectPlayableStreams(info: StreamInfo): List<AudioStream> {
+    private fun collectPlayableStreams(
+        info: StreamInfo,
+        codecPref: String = RemoteServerPrefs.CODEC_OPUS
+    ): List<AudioStream> {
         val result = mutableListOf<AudioStream>()
         val seen = mutableSetOf<String>()
 
@@ -143,35 +146,94 @@ object OnDeviceYouTubeExtractor {
             if (seen.add(u)) result.add(stream.copy(url = u))
         }
 
-        // 1) Audio-only streams: M4A first (highest bitrate), then WEBM_OPUS, then others
         val audioStreams = info.audioStreams ?: emptyList()
-        val m4a = audioStreams
-            .filter { it.isUrl && it.content.isNotBlank() && (it.format == MediaFormat.M4A || it.format?.mimeType?.contains("mp4", true) == true) }
-            .sortedByDescending { it.averageBitrate }
+
+        // Priority 1 (default): Opus 48 kHz (itag 774 256kbps -> itag 251 ~128-160kbps VBR -> other Opus)
         val opus = audioStreams
-            .filter { it.isUrl && it.content.isNotBlank() && (it.format == MediaFormat.WEBMA_OPUS || it.format?.mimeType?.contains("webm", true) == true) }
-            .sortedByDescending { it.averageBitrate }
+            .filter {
+                it.isUrl && it.content.isNotBlank() && (
+                    it.format == MediaFormat.WEBMA_OPUS ||
+                        it.format?.mimeType?.contains("opus", true) == true ||
+                        it.format?.mimeType?.contains("webm", true) == true
+                    )
+            }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                    when {
+                        it.itag == 774 || it.averageBitrate >= 200 -> 3
+                        it.itag == 251 || it.averageBitrate in 120..199 -> 2
+                        else -> 1
+                    }
+                }.thenByDescending { it.averageBitrate }
+            )
+
+        // Priority 2: M4A / AAC (itag 141 256kbps -> itag 140 128kbps -> other M4A)
+        val m4a = audioStreams
+            .filter {
+                it.isUrl && it.content.isNotBlank() && (
+                    it.format == MediaFormat.M4A ||
+                        it.format?.mimeType?.contains("mp4", true) == true ||
+                        it.format?.mimeType?.contains("aac", true) == true
+                    )
+            }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                    when {
+                        it.itag == 141 || it.averageBitrate >= 200 -> 3
+                        it.itag == 140 || it.averageBitrate in 120..199 -> 2
+                        else -> 1
+                    }
+                }.thenByDescending { it.averageBitrate }
+            )
+
         val otherAudio = audioStreams
-            .filter { it.isUrl && it.content.isNotBlank() && it !in m4a && it !in opus }
+            .filter { it.isUrl && it.content.isNotBlank() && it !in opus && it !in m4a }
             .sortedByDescending { it.averageBitrate }
 
-        for (s in m4a + opus + otherAudio) {
-            val mime = s.format?.mimeType ?: when (s.format) {
-                MediaFormat.M4A -> "audio/mp4"
-                MediaFormat.WEBMA_OPUS, MediaFormat.WEBMA -> "audio/webm"
+        val orderedAudio = if (codecPref == RemoteServerPrefs.CODEC_AAC) {
+            m4a + opus + otherAudio
+        } else {
+            opus + m4a + otherAudio
+        }
+
+        for (s in orderedAudio) {
+            val isOpus = s in opus
+            val isM4a = s in m4a
+            val mime = s.format?.mimeType ?: when {
+                isOpus -> "audio/webm"
+                isM4a -> "audio/mp4"
                 else -> "audio/mp4"
+            }
+            val defaultRate = when {
+                isOpus -> 48_000
+                isM4a -> 44_100
+                else -> null
+            }
+            val tag = when {
+                isOpus -> "OnDevice-Opus"
+                isM4a -> "OnDevice-AAC"
+                else -> "OnDevice-Audio"
+            }
+            val loudness = try {
+                // NewPipeExtractor StreamInfo exposes loudnessDb optionally via reflection/accessor when present
+                val m = info.javaClass.methods.firstOrNull { it.name == "getLoudnessDb" && it.parameterCount == 0 }
+                (m?.invoke(info) as? Number)?.toFloat()
+            } catch (_: Throwable) {
+                null
             }
             pushUnique(
                 AudioStream(
                     url = s.content,
                     mimeType = mime,
                     bitrateKbps = s.averageBitrate.takeIf { it > 0 },
-                    sampleRateHz = null
+                    sampleRateHz = defaultRate,
+                    loudnessDb = loudness,
+                    sourceTag = tag
                 )
             )
         }
 
-        // 2) HLS manifest fallback (played via media3-exoplayer-hls DefaultMediaSourceFactory)
+        // Priority 3: HLS manifest fallback (played via media3-exoplayer-hls DefaultMediaSourceFactory)
         val hlsUrl = info.hlsUrl?.trim().orEmpty()
         if (hlsUrl.startsWith("http")) {
             pushUnique(
@@ -179,12 +241,13 @@ object OnDeviceYouTubeExtractor {
                     url = hlsUrl,
                     mimeType = "application/x-mpegURL",
                     bitrateKbps = null,
-                    sampleRateHz = null
+                    sampleRateHz = null,
+                    sourceTag = "OnDevice-HLS"
                 )
             )
         }
 
-        // 3) Muxed video+audio fallback where !isVideoOnly
+        // Priority 4: Progressive muxed MP4 fallback (!isVideoOnly) strictly as last resort
         val muxed = (info.videoStreams ?: emptyList())
             .filter { !it.isVideoOnly && it.isUrl && it.content.isNotBlank() }
             .sortedByDescending { it.height }
@@ -194,7 +257,8 @@ object OnDeviceYouTubeExtractor {
                     url = v.content,
                     mimeType = v.format?.mimeType ?: "video/mp4",
                     bitrateKbps = null,
-                    sampleRateHz = null
+                    sampleRateHz = null,
+                    sourceTag = "OnDevice-Muxed"
                 )
             )
         }
@@ -206,11 +270,19 @@ object OnDeviceYouTubeExtractor {
         title: String,
         artist: String,
         durationMs: Long,
-        excludeIds: Set<String> = emptySet()
+        excludeIds: Set<String> = emptySet(),
+        codecPref: String = RemoteServerPrefs.CODEC_OPUS,
+        requestId: String = ""
     ): Result<ResolvedOfficialTrack> = withContext(Dispatchers.IO) {
         try {
             ensureInitialized()
         } catch (err: Throwable) {
+            PlaybackLogBuffer.log(
+                source = "OnDevice-Init",
+                requestId = requestId,
+                errorCode = err.javaClass.simpleName,
+                message = formatThrowable(err)
+            )
             return@withContext Result.failure(IOException(formatThrowable(err), err))
         }
 
@@ -272,11 +344,21 @@ object OnDeviceYouTubeExtractor {
                 candidatesTried += 1
                 try {
                     val info = StreamInfo.getInfo(ServiceList.YouTube, item.url)
-                    val streams = collectPlayableStreams(info)
+                    val streams = collectPlayableStreams(info, codecPref)
                     if (streams.isNotEmpty()) {
+                        val top = streams.first()
                         Log.i(
                             "SonoraPlayback",
-                            "Resolved '$title' -> '${info.name}' ($videoId), ${streams.size} streams, top=${streams.first().mimeType} ${streams.first().bitrateKbps}kbps"
+                            "Resolved '$title' -> '${info.name}' ($videoId), ${streams.size} streams, top=${top.mimeType} ${top.bitrateKbps}kbps (${top.sourceTag})"
+                        )
+                        PlaybackLogBuffer.log(
+                            source = top.sourceTag ?: "OnDevice-Opus",
+                            requestId = requestId,
+                            videoId = videoId,
+                            mime = top.mimeType,
+                            bitrateKbps = top.bitrateKbps,
+                            sampleRateHz = top.sampleRateHz,
+                            message = "Resolved '${info.name}' (${streams.size} streams, pref=$codecPref)"
                         )
                         return@withContext Result.success(
                             ResolvedOfficialTrack(
@@ -285,18 +367,32 @@ object OnDeviceYouTubeExtractor {
                                 matchedChannel = info.uploaderName ?: item.uploaderName.orEmpty(),
                                 serverUrl = "device://newpipe",
                                 serverIndex = -1,
-                                stream = streams.first(),
+                                stream = top,
                                 fallbackStreams = streams.drop(1).take(5)
                             )
                         )
                     } else {
                         val msg = "StreamInfo($videoId) had 0 audio/HLS/muxed streams"
                         Log.e("SonoraPlayback", msg)
+                        PlaybackLogBuffer.log(
+                            source = "OnDevice",
+                            requestId = requestId,
+                            videoId = videoId,
+                            errorCode = "NO_STREAMS",
+                            message = msg
+                        )
                         errors.add(msg)
                     }
                 } catch (err: Throwable) {
                     val formatted = formatThrowable(err)
                     Log.e("SonoraPlayback", "StreamInfo failed for $videoId (${item.name}): $formatted", err)
+                    PlaybackLogBuffer.log(
+                        source = "OnDevice",
+                        requestId = requestId,
+                        videoId = videoId,
+                        errorCode = err.javaClass.simpleName,
+                        message = formatted
+                    )
                     errors.add("$videoId → $formatted")
                 }
                 if (candidatesTried >= maxCandidates) break
@@ -311,7 +407,10 @@ object OnDeviceYouTubeExtractor {
         Result.failure(IOException(summary))
     }
 
-    suspend fun resolveByVideoId(videoIdOrUrl: String): Result<List<AudioStream>> =
+    suspend fun resolveByVideoId(
+        videoIdOrUrl: String,
+        codecPref: String = RemoteServerPrefs.CODEC_OPUS
+    ): Result<List<AudioStream>> =
         withContext(Dispatchers.IO) {
             try {
                 ensureInitialized()
@@ -321,7 +420,7 @@ object OnDeviceYouTubeExtractor {
                     "https://www.youtube.com/watch?v=${extractVideoId(videoIdOrUrl)}"
                 }
                 val info = StreamInfo.getInfo(ServiceList.YouTube, url)
-                val streams = collectPlayableStreams(info)
+                val streams = collectPlayableStreams(info, codecPref)
                 if (streams.isNotEmpty()) {
                     Result.success(streams)
                 } else {
@@ -334,16 +433,28 @@ object OnDeviceYouTubeExtractor {
             }
         }
 
-    suspend fun runSelfTest(activeMode: String): SelfTestResult = withContext(Dispatchers.IO) {
+    suspend fun runSelfTest(
+        activeMode: String,
+        codecPref: String = RemoteServerPrefs.CODEC_OPUS
+    ): SelfTestResult = withContext(Dispatchers.IO) {
         try {
             ensureInitialized()
             val info = StreamInfo.getInfo(ServiceList.YouTube, SELF_TEST_VIDEO_URL)
             val audioCount = info.audioStreams?.size ?: 0
             val hasHls = !info.hlsUrl.isNullOrBlank()
-            val playable = collectPlayableStreams(info)
+            val playable = collectPlayableStreams(info, codecPref)
             val top = playable.firstOrNull()
             val probeCode = top?.url?.let { probeStreamHttpStatus(it) }
-            val status = "OK: $audioCount audio streams, HLS: ${if (hasHls) "yes" else "no"}"
+            val status = "OK: $audioCount audio streams, HLS: ${if (hasHls) "yes" else "no"}, pref: $codecPref"
+            PlaybackLogBuffer.log(
+                source = top?.sourceTag ?: "OnDevice-SelfTest",
+                videoId = "z5y8Clp_TdE",
+                mime = top?.mimeType,
+                bitrateKbps = top?.bitrateKbps,
+                sampleRateHz = top?.sampleRateHz,
+                errorCode = if (probeCode != null && probeCode >= 400) "HTTP_$probeCode" else null,
+                message = "Self-test $status (HTTP ${probeCode ?: "err"})"
+            )
             SelfTestResult(
                 ok = playable.isNotEmpty(),
                 activeMode = activeMode,
@@ -358,6 +469,12 @@ object OnDeviceYouTubeExtractor {
         } catch (err: Throwable) {
             val formatted = formatThrowable(err)
             Log.e(TAG, "Self-test failed: $formatted", err)
+            PlaybackLogBuffer.log(
+                source = "OnDevice-SelfTest",
+                videoId = "z5y8Clp_TdE",
+                errorCode = err.javaClass.simpleName,
+                message = formatted
+            )
             SelfTestResult(
                 ok = false,
                 activeMode = activeMode,

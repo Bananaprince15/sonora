@@ -79,7 +79,7 @@ img {
 
 ::-webkit-scrollbar-thumb {
   background-color: rgba(168, 178, 255, 0.22);
-  border-radius: 999px;
+  border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

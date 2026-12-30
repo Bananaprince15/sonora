@@ -91,6 +91,35 @@ data class OfflineDownloadEntity(
     val downloadedAtMs: Long
 )
 
+@Entity(tableName = "play_history")
+data class PlayHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val canonicalId: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artworkUrl: String?,
+    val listenedMs: Long,
+    val completed: Boolean,
+    val playedAt: Long
+)
+
+@Entity(tableName = "downloaded_tracks")
+data class DownloadedTrackEntity(
+    @PrimaryKey val canonicalId: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artworkUrl: String?,
+    val durationMs: Long,
+    val localFilePath: String,
+    val codec: String?,
+    val bitrate: Int?,
+    val sampleRate: Int?,
+    val fileSizeBytes: Long,
+    val downloadedAt: Long
+)
+
 data class TopTrackStat(
     val trackId: String,
     val title: String,
@@ -250,6 +279,87 @@ interface LikedSongDao {
     suspend fun countAll(): Int
 }
 
+@Dao
+interface PlayHistoryDao {
+    @Insert
+    suspend fun insert(entry: PlayHistoryEntity): Long
+
+    @Query("UPDATE play_history SET listenedMs = :listenedMs, completed = :completed WHERE id = :id")
+    suspend fun updateProgress(id: Long, listenedMs: Long, completed: Boolean)
+
+    @Query("SELECT COUNT(*) FROM play_history WHERE playedAt >= :sinceMs")
+    suspend fun countPlaysSince(sinceMs: Long): Int
+
+    @Query("SELECT COALESCE(SUM(listenedMs), 0) FROM play_history WHERE playedAt >= :sinceMs")
+    suspend fun sumListenedMsSince(sinceMs: Long): Long
+
+    @Query(
+        """
+        SELECT canonicalId AS trackId,
+               MAX(title) AS title,
+               MAX(artist) AS artistName,
+               MAX(album) AS albumTitle,
+               MAX(artworkUrl) AS artworkUrl,
+               COUNT(*) AS playCount,
+               COALESCE(SUM(listenedMs), 0) AS totalListenedMs
+        FROM play_history
+        WHERE playedAt >= :sinceMs
+        GROUP BY canonicalId
+        ORDER BY playCount DESC, totalListenedMs DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopTracksSince(sinceMs: Long, limit: Int = 15): List<TopTrackStat>
+
+    @Query(
+        """
+        SELECT artist AS artistName,
+               MAX(artworkUrl) AS artworkUrl,
+               COUNT(*) AS playCount,
+               COALESCE(SUM(listenedMs), 0) AS totalListenedMs
+        FROM play_history
+        WHERE playedAt >= :sinceMs
+        GROUP BY artist
+        ORDER BY totalListenedMs DESC, playCount DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopArtistsSince(sinceMs: Long, limit: Int = 15): List<TopArtistStat>
+
+    @Query("SELECT * FROM play_history WHERE playedAt >= :sinceMs ORDER BY playedAt DESC LIMIT :limit")
+    suspend fun getRecentSince(sinceMs: Long, limit: Int = 50): List<PlayHistoryEntity>
+
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT 500")
+    suspend fun getAllForBackup(): List<PlayHistoryEntity>
+
+    @Query("SELECT playedAt FROM play_history ORDER BY playedAt DESC LIMIT 1000")
+    suspend fun getAllPlayedAtDesc(): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<PlayHistoryEntity>)
+}
+
+@Dao
+interface DownloadedTrackDao {
+    @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
+    suspend fun getAll(): List<DownloadedTrackEntity>
+
+    @Query("SELECT * FROM downloaded_tracks WHERE canonicalId = :canonicalId LIMIT 1")
+    suspend fun getById(canonicalId: String): DownloadedTrackEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: DownloadedTrackEntity)
+
+    @Query("DELETE FROM downloaded_tracks WHERE canonicalId = :canonicalId")
+    suspend fun deleteById(canonicalId: String)
+
+    @Query("DELETE FROM downloaded_tracks")
+    suspend fun clearAll()
+
+    @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM downloaded_tracks")
+    suspend fun getTotalStorageBytes(): Long
+}
+
 @Database(
     entities = [
         CachedLyricsEntity::class,
@@ -257,9 +367,11 @@ interface LikedSongDao {
         OfflineDownloadEntity::class,
         LikedSongEntity::class,
         PinnedItemEntity::class,
-        LyricsTranslationEntity::class
+        LyricsTranslationEntity::class,
+        PlayHistoryEntity::class,
+        DownloadedTrackEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
@@ -269,6 +381,8 @@ abstract class SonoraDatabase : RoomDatabase() {
     abstract fun listeningStatsDao(): ListeningStatsDao
     abstract fun offlineDownloadDao(): OfflineDownloadDao
     abstract fun likedSongDao(): LikedSongDao
+    abstract fun playHistoryDao(): PlayHistoryDao
+    abstract fun downloadedTrackDao(): DownloadedTrackDao
 
     companion object {
         @Volatile
@@ -327,6 +441,59 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS play_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        canonicalId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        listenedMs INTEGER NOT NULL,
+                        completed INTEGER NOT NULL,
+                        playedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS downloaded_tracks (
+                        canonicalId TEXT NOT NULL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        durationMs INTEGER NOT NULL,
+                        localFilePath TEXT NOT NULL,
+                        codec TEXT,
+                        bitrate INTEGER,
+                        sampleRate INTEGER,
+                        fileSizeBytes INTEGER NOT NULL,
+                        downloadedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                // Non-destructive backfill from legacy v3 tables so zero user data is lost
+                db.execSQL(
+                    """
+                    INSERT INTO play_history (canonicalId, title, artist, album, artworkUrl, listenedMs, completed, playedAt)
+                    SELECT trackId, title, artistName, albumTitle, artworkUrl, durationListenedMs, 0, playedAtMs
+                    FROM listening_events
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO downloaded_tracks (canonicalId, title, artist, album, artworkUrl, durationMs, localFilePath, codec, bitrate, sampleRate, fileSizeBytes, downloadedAt)
+                    SELECT trackId, title, artistName, albumTitle, COALESCE(localArtworkPath, remoteArtworkUrl), durationMs, localAudioPath, mimeType, bitrateKbps, NULL, fileSizeBytes, downloadedAtMs
+                    FROM offline_downloads
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -334,7 +501,7 @@ abstract class SonoraDatabase : RoomDatabase() {
                     SonoraDatabase::class.java,
                     "sonora_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

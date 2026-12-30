@@ -43,7 +43,10 @@ data class AudioQualityInfo(
     val mimeType: String? = null,
     val codecLabel: String = "MP3",
     val bitrateKbps: Int? = null,
-    val sampleRateHz: Int? = null
+    val sampleRateHz: Int? = null,
+    val bitDepth: Int? = null,
+    val isLossless: Boolean = false,
+    val isHiRes: Boolean = false
 ) {
     fun formatBadge(): String {
         val parts = mutableListOf(codecLabel)
@@ -58,6 +61,9 @@ data class AudioQualityInfo(
                 String.format(Locale.US, "%.1f kHz", khz)
             }
             parts.add(formattedKhz)
+        }
+        if (bitDepth != null && bitDepth >= 16) {
+            parts.add("$bitDepth-bit")
         }
         return parts.joinToString(" · ")
     }
@@ -83,11 +89,22 @@ data class AudioQualityInfo(
             }
             val kbps = if (rawBitrate > 0) (rawBitrate / 1000).coerceAtLeast(32) else null
             val sr = if (format.sampleRate > 0) format.sampleRate else null
+            val depth = when (format.pcmEncoding) {
+                C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
+                C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
+                C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> 16
+                else -> if (codecLabel == "FLAC" || codecLabel == "ALAC" || codecLabel == "PCM") 16 else null
+            }
+            val lossless = codecLabel == "FLAC" || codecLabel == "ALAC" || codecLabel == "PCM"
+            val hiRes = lossless && ((sr ?: 0) >= 88_200 || (depth ?: 0) >= 24)
             return AudioQualityInfo(
                 mimeType = mime,
                 codecLabel = codecLabel,
                 bitrateKbps = kbps,
-                sampleRateHz = sr
+                sampleRateHz = sr,
+                bitDepth = if (lossless) depth else null,
+                isLossless = lossless,
+                isHiRes = hiRes
             )
         }
     }

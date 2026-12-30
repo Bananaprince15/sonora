@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
+  Copy,
   Download,
   Globe,
   HardDrive,
@@ -19,8 +20,11 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Terminal,
   Timer,
   Trash2,
+  Upload,
+  Usb,
   User,
   UserPlus,
   Volume2,
@@ -58,6 +62,7 @@ import {
   type RemoteServerCheck,
 } from '@/services/remoteApi';
 import { tauriClient } from '@/services/tauriClient';
+import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { isNewYearThemeActive, useNewYearStore } from '@/stores/newYearStore';
@@ -79,6 +84,18 @@ const AUDIO_QUALITY_OPTIONS: readonly { value: 'Low' | 'High' | 'Lossless'; labe
   { value: 'Low', label: 'Low' },
   { value: 'High', label: 'High' },
   { value: 'Lossless', label: 'Lossless' },
+];
+
+const CODEC_PREF_OPTIONS: readonly { value: 'opus' | 'aac'; label: string }[] = [
+  { value: 'opus', label: 'Opus 48 kHz (Best Quality)' },
+  { value: 'aac', label: 'AAC (Max Compatibility)' },
+];
+
+const CACHE_CAP_OPTIONS: readonly { value: '500' | '1024' | '2048' | '4096'; label: string }[] = [
+  { value: '500', label: '500 MB' },
+  { value: '1024', label: '1 GB' },
+  { value: '2048', label: '2 GB' },
+  { value: '4096', label: '4 GB' },
 ];
 
 function formatBytesMb(bytes: number): string {
@@ -121,6 +138,7 @@ export const GeneralSettingsPage: React.FC = () => {
     chartRegion,
     hideDjRemixes,
     newYear2027Enabled,
+    lyricsTargetLang,
     updateUiPrefs,
     pushToast,
   } = useUiStore();
@@ -129,14 +147,31 @@ export const GeneralSettingsPage: React.FC = () => {
     setNormalizationEnabled,
     gaplessEnabled,
     setGaplessEnabled,
+    skipSilenceEnabled,
+    setSkipSilenceEnabled,
     crossfadeMs,
     setCrossfadeMs,
+    eqEnabled,
+    eqPresetName,
+    eqBandsDb,
+    bassBoostDb,
     setQueue,
   } = usePlayerStore();
-  const { currentUser } = useLibraryStore();
+  const { currentUser, playlists } = useLibraryStore();
+  const folders = useLibraryOrgStore((s) => s.folders);
   const { totalBytes: offlineStoreBytes, hydrate: hydrateOffline } = useOfflineCacheStore();
 
+  const nativeAdv = androidBridge.isAndroid() ? androidBridge.getAudioAdvancedPrefs() : null;
+  const nativeCloud = androidBridge.isAndroid() ? androidBridge.getOpenSubsonicConfig() : null;
   const initialCloud = getPersonalCloudConfig();
+  const [codecPref, setCodecPref] = useState<'opus' | 'aac'>(() =>
+    nativeAdv?.codecPref ?? androidBridge.getAudioCodecPreference()
+  );
+  const [usbBitPerfectEnabled, setUsbBitPerfectEnabled] = useState<boolean>(
+    () => Boolean(nativeAdv?.usbBitPerfectEnabled)
+  );
+  const sdkInt = nativeAdv?.sdkInt ?? (androidBridge.isAndroid() ? androidBridge.getDeviceInfo()?.sdkInt ?? 0 : 0);
+
   const [apiServerUrl, setApiServerUrl] = useState(() => getConfiguredServerUrl());
   const [savedServerUrl, setSavedServerUrl] = useState(() => getConfiguredServerUrl());
   const [playbackMode, setPlaybackMode] = useState<'on_device' | 'remote'>(() => androidBridge.getPlaybackMode());
@@ -222,18 +257,34 @@ export const GeneralSettingsPage: React.FC = () => {
   } | null>(null);
 
   const [cloudPanelOpen, setCloudPanelOpen] = useState(false);
-  const [cloudUrl, setCloudUrl] = useState(initialCloud.serverUrl);
-  const [cloudUser, setCloudUser] = useState(initialCloud.username);
-  const [cloudPass, setCloudPass] = useState(initialCloud.passwordOrToken);
+  const [cloudUrl, setCloudUrl] = useState(nativeCloud?.serverUrl || initialCloud.serverUrl);
+  const [cloudUser, setCloudUser] = useState(nativeCloud?.username || initialCloud.username);
+  const [cloudPass, setCloudPass] = useState(nativeCloud?.password || initialCloud.passwordOrToken);
+  const [cloudEnabled, setCloudEnabled] = useState(Boolean(nativeCloud?.enabled || initialCloud.enabled));
+  const [cloudPreferFirst, setCloudPreferFirst] = useState<boolean>(
+    nativeCloud?.preferCloudFirst ?? true
+  );
   const [testingCloud, setTestingCloud] = useState(false);
+  const [cloudTestOnlyBusy, setCloudTestOnlyBusy] = useState(false);
+  const [cloudTestMsg, setCloudTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorLogs, setInspectorLogs] = useState<ReturnType<typeof androidBridge.getPlaybackLogs>>([]);
 
   const [linkPanelOpen, setLinkPanelOpen] = useState(false);
   const [playlistLink, setPlaylistLink] = useState('');
   const [importingLink, setImportingLink] = useState(false);
 
   const [clearCachePhase, setClearCachePhase] = useState<ClearCachePhase>('idle');
+  const [clearStreamPhase, setClearStreamPhase] = useState<ClearCachePhase>('idle');
+  const [exportPhase, setExportPhase] = useState<'idle' | 'busy' | 'done'>('idle');
+  const [importPhase, setImportPhase] = useState<'idle' | 'busy' | 'done'>('idle');
   const [cacheBytes, setCacheBytes] = useState(0);
+  const [cacheCapMb, setCacheCapMb] = useState<number>(() =>
+    androidBridge.isAndroid() ? androidBridge.getAudioCacheCapMb() : 1024
+  );
   const [cacheCountLabel, setCacheCountLabel] = useState('');
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const timersRef = useRef<number[]>([]);
   const schedule = (fn: () => void, ms: number) => {
@@ -248,14 +299,23 @@ export const GeneralSettingsPage: React.FC = () => {
     };
   }, []);
 
+  const refreshInspectorLogs = () => {
+    setInspectorLogs(androidBridge.getPlaybackLogs());
+  };
+
+  useEffect(() => {
+    if (inspectorOpen) refreshInspectorLogs();
+  }, [inspectorOpen]);
+
   const refreshCacheUsage = () => {
     const chartBytes = getHomeChartsCacheBytes();
     const native = androidBridge.isAndroid() ? androidBridge.getCacheSummary() : null;
     if (native) {
-      const total = native.offlineBytes + native.lyricsBytes + chartBytes;
+      const total = native.streamCacheBytes + native.offlineBytes + native.lyricsBytes + chartBytes;
       setCacheBytes(total);
+      setCacheCapMb(native.cacheCapMb > 0 ? native.cacheCapMb : 1024);
       setCacheCountLabel(
-        `${native.offlineCount} offline track${native.offlineCount === 1 ? '' : 's'} · ${native.lyricsCount} cached lyric${native.lyricsCount === 1 ? '' : 's'}`
+        `Stream cache ${formatBytesMb(native.streamCacheBytes)} · ${native.offlineCount} offline · ${native.lyricsCount} cached lyrics`
       );
     } else {
       setCacheBytes(offlineStoreBytes + chartBytes);
@@ -339,26 +399,92 @@ export const GeneralSettingsPage: React.FC = () => {
     }
   };
 
-  const handleSaveCloud = async () => {
-    setTestingCloud(true);
+  const runOpenSubsonicProbe = async (cfg: { serverUrl: string; username: string; password: string }) => {
+    if (androidBridge.isAndroid()) {
+      return await new Promise<{ ok: boolean; message: string }>((resolve) => {
+        const reqId = `os-${Date.now()}`;
+        const cleanup = () => {
+          window.removeEventListener('sonora:android-opensubsonic-test', onEvt);
+          window.clearTimeout(timer);
+        };
+        const onEvt = (evt: Event) => {
+          const d = (evt as CustomEvent<{ requestId?: string; ok?: boolean; message?: string }>).detail;
+          if (!d || d.requestId !== reqId) return;
+          cleanup();
+          resolve({ ok: Boolean(d.ok), message: String(d.message ?? (d.ok ? 'Connected' : 'Failed')) });
+        };
+        const timer = window.setTimeout(() => {
+          cleanup();
+          resolve({ ok: false, message: 'Timed out after 15s' });
+        }, 15_000);
+        window.addEventListener('sonora:android-opensubsonic-test', onEvt);
+        const sent = androidBridge.testOpenSubsonicConnection(reqId, cfg);
+        if (!sent) {
+          cleanup();
+          resolve({ ok: false, message: 'Native OpenSubsonic bridge unavailable' });
+        }
+      });
+    }
+    return await testPersonalCloudConnection({
+      enabled: Boolean(cfg.serverUrl && cfg.username),
+      serverUrl: cfg.serverUrl,
+      username: cfg.username,
+      passwordOrToken: cfg.password,
+    });
+  };
+
+  const handleTestCloudOnly = async () => {
+    if (!cloudUrl.trim()) return;
+    setCloudTestOnlyBusy(true);
+    setCloudTestMsg(null);
     try {
-      const nextCfg = {
-        enabled: Boolean(cloudUrl.trim() && cloudUser.trim()),
+      const res = await runOpenSubsonicProbe({
         serverUrl: cloudUrl.trim(),
         username: cloudUser.trim(),
+        password: cloudPass,
+      });
+      setCloudTestMsg({ ok: res.ok, text: res.message });
+    } finally {
+      setCloudTestOnlyBusy(false);
+    }
+  };
+
+  const handleSaveCloud = async () => {
+    setTestingCloud(true);
+    setCloudTestMsg(null);
+    try {
+      const cleanUrl = cloudUrl.trim();
+      const cleanUser = cloudUser.trim();
+      const res = await runOpenSubsonicProbe({
+        serverUrl: cleanUrl,
+        username: cleanUser,
+        password: cloudPass,
+      });
+      const ok = res.ok && Boolean(cleanUrl && cleanUser);
+      setCloudEnabled(ok);
+      setCloudTestMsg({ ok: res.ok, text: res.message });
+      savePersonalCloudConfig({
+        enabled: ok,
+        serverUrl: cleanUrl,
+        username: cleanUser,
         passwordOrToken: cloudPass,
-      };
-      const res = await testPersonalCloudConnection(nextCfg);
-      if (res.ok) {
-        savePersonalCloudConfig(nextCfg);
+      });
+      if (androidBridge.isAndroid()) {
+        androidBridge.saveOpenSubsonicConfig({
+          serverUrl: cleanUrl,
+          username: cleanUser,
+          password: cloudPass,
+          enabled: ok,
+          preferCloudFirst: cloudPreferFirst,
+        });
+      }
+      if (ok) {
         pushToast({
           tone: 'success',
           title: 'Personal Hi-Fi Cloud connected',
-          description: nextCfg.serverUrl,
+          description: cleanUrl,
         });
-        setCloudPanelOpen(false);
       } else {
-        savePersonalCloudConfig({ ...nextCfg, enabled: false });
         pushToast({ tone: 'warning', title: 'Connection failed', description: res.message });
       }
     } finally {
@@ -384,6 +510,20 @@ export const GeneralSettingsPage: React.FC = () => {
     }
   };
 
+  const handleClearStreamCache = () => {
+    if (clearStreamPhase === 'clearing') return;
+    setClearStreamPhase('clearing');
+    if (androidBridge.isAndroid()) {
+      androidBridge.clearAudioStreamCache();
+    }
+    schedule(() => {
+      refreshCacheUsage();
+      setClearStreamPhase('cleared');
+      pushToast({ tone: 'success', title: 'Audio stream cache cleared' });
+      schedule(() => setClearStreamPhase('idle'), 1800);
+    }, 240);
+  };
+
   const handleClearCache = () => {
     if (clearCachePhase === 'clearing') return;
     setClearCachePhase('clearing');
@@ -403,6 +543,147 @@ export const GeneralSettingsPage: React.FC = () => {
       pushToast({ tone: 'success', title: 'Cache cleared' });
       schedule(() => setClearCachePhase('idle'), 1800);
     }, 260);
+  };
+
+  const handleExportLibraryBackup = () => {
+    triggerLightHaptic();
+    const frontendState = {
+      playlists,
+      folders,
+      eq: {
+        eqEnabled,
+        eqPresetName,
+        eqBandsDb,
+        bassBoostDb,
+      },
+      chartRegion,
+      lyricsTargetLang,
+    };
+
+    if (androidBridge.isAndroid()) {
+      const reqId = `exp-${Date.now()}`;
+      setExportPhase('busy');
+      const cleanup = () => {
+        window.removeEventListener('sonora:android-backup-result', onDone);
+      };
+      const onDone = (evt: Event) => {
+        const d = (evt as CustomEvent<{
+          requestId?: string;
+          ok?: boolean;
+          cancelled?: boolean;
+          likedCount?: number;
+          pinnedCount?: number;
+          historyCount?: number;
+          error?: string;
+        }>).detail;
+        if (!d || d.requestId !== reqId) return;
+        cleanup();
+        if (d.cancelled) {
+          setExportPhase('idle');
+          return;
+        }
+        if (d.ok) {
+          setExportPhase('done');
+          pushToast({
+            tone: 'success',
+            title: 'Library backup exported',
+            description: `${d.likedCount ?? 0} liked · ${d.pinnedCount ?? 0} pinned · ${d.historyCount ?? 0} plays`,
+          });
+          schedule(() => setExportPhase('idle'), 1800);
+        } else {
+          setExportPhase('idle');
+          pushToast({ tone: 'error', title: 'Export failed', description: d.error ?? 'Could not save backup.' });
+        }
+      };
+      window.addEventListener('sonora:android-backup-result', onDone);
+      const sent = androidBridge.exportLibraryBackup(reqId, frontendState);
+      if (!sent) {
+        cleanup();
+        setExportPhase('idle');
+        pushToast({ tone: 'warning', title: 'Native backup unavailable' });
+      }
+      return;
+    }
+
+    try {
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const payload = JSON.stringify(
+        { schema: 'sonora-backup-v1', exportedAt: Date.now(), frontendState },
+        null,
+        2
+      );
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sonora-backup-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setExportPhase('done');
+      pushToast({ tone: 'success', title: `Exported sonora-backup-${dateStr}.json` });
+      schedule(() => setExportPhase('idle'), 1800);
+    } catch {
+      pushToast({ tone: 'warning', title: 'Export failed on this browser' });
+    }
+  };
+
+  const handleImportLibraryBackup = () => {
+    triggerLightHaptic();
+    if (androidBridge.isAndroid()) {
+      const reqId = `imp-${Date.now()}`;
+      setImportPhase('busy');
+      const onDone = (evt: Event) => {
+        const d = (evt as CustomEvent<{ requestId?: string; ok?: boolean; cancelled?: boolean }>).detail;
+        if (!d || d.requestId !== reqId) return;
+        window.removeEventListener('sonora:android-restore-result', onDone);
+        if (d.ok) {
+          setImportPhase('done');
+          schedule(() => setImportPhase('idle'), 1800);
+        } else {
+          setImportPhase('idle');
+        }
+      };
+      window.addEventListener('sonora:android-restore-result', onDone);
+      const sent = androidBridge.importLibraryBackup(reqId);
+      if (!sent) {
+        window.removeEventListener('sonora:android-restore-result', onDone);
+        setImportPhase('idle');
+      }
+      return;
+    }
+    importFileInputRef.current?.click();
+  };
+
+  const handleWebBackupFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as { frontendState?: Record<string, unknown> };
+      const fe = parsed.frontendState ?? {};
+      if (fe.eq && typeof fe.eq === 'object') {
+        const eqObj = fe.eq as Record<string, unknown>;
+        usePlayerStore.getState().setEqState({
+          eqEnabled: Boolean(eqObj.eqEnabled),
+          eqPresetName: typeof eqObj.eqPresetName === 'string' ? eqObj.eqPresetName : 'Custom',
+          eqBandsDb: Array.isArray(eqObj.eqBandsDb) ? eqObj.eqBandsDb.map((v) => Number(v) || 0) : undefined,
+          bassBoostDb: typeof eqObj.bassBoostDb === 'number' ? eqObj.bassBoostDb : undefined,
+        });
+      }
+      if (typeof fe.chartRegion === 'string' || typeof fe.lyricsTargetLang === 'string') {
+        updateUiPrefs({
+          ...(typeof fe.chartRegion === 'string' ? { chartRegion: fe.chartRegion as ChartRegion } : {}),
+          ...(typeof fe.lyricsTargetLang === 'string' ? { lyricsTargetLang: fe.lyricsTargetLang } : {}),
+        });
+      }
+      setImportPhase('done');
+      pushToast({ tone: 'success', title: 'Backup settings merged safely' });
+      schedule(() => setImportPhase('idle'), 1800);
+    } catch {
+      pushToast({ tone: 'error', title: 'Invalid backup JSON file' });
+    }
   };
 
   const sectionAnim = (index: number) =>
@@ -429,7 +710,10 @@ export const GeneralSettingsPage: React.FC = () => {
             ? 'sn-status-dot sn-status-dot--online'
             : 'sn-status-dot';
 
-  const storageFillPct = Math.min(100, Math.max(cacheBytes > 0 ? 6 : 0, (cacheBytes / (250 * 1024 * 1024)) * 100));
+  const storageFillPct = Math.min(
+    100,
+    Math.max(cacheBytes > 0 ? 6 : 0, (cacheBytes / (Math.max(500, cacheCapMb) * 1024 * 1024)) * 100)
+  );
 
   return (
     <div className="sn-oled-page">
@@ -478,7 +762,7 @@ export const GeneralSettingsPage: React.FC = () => {
               <div className="sn-ios-row__body">
                 <span className="sn-ios-row__title">Volume Normalization</span>
                 <span className="sn-ios-row__desc">
-                  Levels quiet and loud songs smoothly via LoudnessEnhancer.
+                  Negative-only -14 LUFS leveling with zero digital clipping.
                 </span>
               </div>
               <Switch
@@ -505,6 +789,79 @@ export const GeneralSettingsPage: React.FC = () => {
               />
             </div>
 
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-neutral">
+                <Timer size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Trim Dead Silence</span>
+                <span className="sn-ios-row__desc">
+                  Skips long digital silence on playlists &amp; podcasts (auto-bypassed on studio albums).
+                </span>
+              </div>
+              <Switch
+                label=""
+                checked={skipSilenceEnabled}
+                onChange={setSkipSilenceEnabled}
+              />
+            </div>
+
+            <div className="sn-ios-row sn-ios-row--col">
+              <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span className="sn-ios-row__title">Audio Codec Preference</span>
+                <span className="sn-ios-row__desc sn-tabular">
+                  {codecPref === 'opus' ? 'Opus 48 kHz' : 'AAC'}
+                </span>
+              </div>
+              <SegmentedControl<'opus' | 'aac'>
+                ariaLabel="Audio codec preference"
+                options={CODEC_PREF_OPTIONS}
+                value={codecPref}
+                onChange={(pref) => {
+                  triggerLightHaptic();
+                  setCodecPref(pref);
+                  androidBridge.setAudioCodecPreference(pref);
+                  pushToast({
+                    tone: 'info',
+                    title: pref === 'opus' ? 'Opus 48 kHz preferred' : 'AAC compatibility preferred',
+                  });
+                }}
+              />
+            </div>
+
+            {(sdkInt >= 34 || !androidBridge.isAndroid() || sdkInt > 0) && (
+              <div className="sn-ios-row">
+                <span
+                  className="sn-settings-badge-neutral"
+                  style={
+                    sdkInt >= 34
+                      ? { backgroundColor: 'rgba(245, 208, 138, 0.14)', color: '#F5D08A' }
+                      : undefined
+                  }
+                >
+                  <Usb size={16} />
+                </span>
+                <div className="sn-ios-row__body">
+                  <span className="sn-ios-row__title">USB-C Bit-Perfect Output</span>
+                  <span className="sn-ios-row__desc">
+                    {sdkInt >= 34
+                      ? 'Routes lossless audio directly to supported USB-C DACs without resampling.'
+                      : 'Requires Android 14+ & compatible USB-C DAC.'}
+                  </span>
+                </div>
+                <Switch
+                  label=""
+                  checked={usbBitPerfectEnabled}
+                  disabled={androidBridge.isAndroid() && sdkInt > 0 && sdkInt < 34}
+                  onChange={(v) => {
+                    triggerLightHaptic();
+                    setUsbBitPerfectEnabled(v);
+                    androidBridge.setUsbBitPerfectEnabled(v);
+                  }}
+                />
+              </div>
+            )}
+
             <div className="sn-ios-row sn-ios-row--col">
               <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className="sn-ios-row__title">Audio Quality</span>
@@ -525,7 +882,7 @@ export const GeneralSettingsPage: React.FC = () => {
               <div className="sn-ios-row__body">
                 <span className="sn-ios-row__title">Equalizer &amp; DSP</span>
                 <span className="sn-ios-row__desc">
-                  5-band EQ, Bass Boost, presets, and playback speed.
+                  10-band DynamicsProcessing EQ, Peak Limiter, Bass Boost.
                 </span>
               </div>
               <ChevronRight size={17} className="sn-ios-row__chevron" />
@@ -845,8 +1202,8 @@ export const GeneralSettingsPage: React.FC = () => {
               <div className="sn-ios-row__body">
                 <span className="sn-ios-row__title">Personal Hi-Fi Cloud (OpenSubsonic)</span>
                 <span className="sn-ios-row__desc">
-                  {initialCloud.enabled
-                    ? `Connected · ${initialCloud.serverUrl}`
+                  {cloudEnabled && cloudUrl
+                    ? `Connected · ${cloudUrl}`
                     : 'Stream FLAC & 320kbps from Navidrome or Subsonic'}
                 </span>
               </div>
@@ -878,7 +1235,40 @@ export const GeneralSettingsPage: React.FC = () => {
                     onChange={(e) => setCloudPass(e.target.value)}
                   />
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <Switch
+                  label="Prefer Hi-Fi Cloud Matches First"
+                  description="Checks your Navidrome/Subsonic library for lossless exact matches before streaming."
+                  checked={cloudPreferFirst}
+                  onChange={(v) => {
+                    setCloudPreferFirst(v);
+                    if (androidBridge.isAndroid()) {
+                      androidBridge.saveOpenSubsonicConfig({
+                        serverUrl: cloudUrl.trim(),
+                        username: cloudUser.trim(),
+                        password: cloudPass,
+                        enabled: cloudEnabled,
+                        preferCloudFirst: v,
+                      });
+                    }
+                  }}
+                />
+                {cloudTestMsg && (
+                  <div
+                    role="status"
+                    className="sn-tabular"
+                    style={{
+                      fontSize: 12,
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      color: cloudTestMsg.ok ? '#30D158' : '#FF6961',
+                      backgroundColor: cloudTestMsg.ok ? 'rgba(48,209,88,0.1)' : 'rgba(255,69,58,0.1)',
+                      border: `1px solid ${cloudTestMsg.ok ? 'rgba(48,209,88,0.25)' : 'rgba(255,69,58,0.25)'}`,
+                    }}
+                  >
+                    {cloudTestMsg.text}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <TactileButton
                     variant="primary"
                     loading={testingCloud}
@@ -886,9 +1276,124 @@ export const GeneralSettingsPage: React.FC = () => {
                   >
                     Connect &amp; Verify
                   </TactileButton>
+                  <TactileButton
+                    variant="glass"
+                    loading={cloudTestOnlyBusy}
+                    onClick={() => void handleTestCloudOnly()}
+                  >
+                    Test Connection
+                  </TactileButton>
                   <TactileButton variant="ghost" onClick={() => setCloudPanelOpen(false)}>
                     Cancel
                   </TactileButton>
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            {/* Collapsible Playback Inspector */}
+            <TactileSettingRow
+              onClick={() => setInspectorOpen((v) => !v)}
+              aria-expanded={inspectorOpen}
+            >
+              <span className="sn-settings-badge-neutral">
+                <Terminal size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Playback Inspector</span>
+                <span className="sn-ios-row__desc">
+                  Inspect recent stream resolutions, codecs, bitrates &amp; errors.
+                </span>
+              </div>
+              <ChevronDown
+                size={17}
+                className={`sn-ios-row__chevron sn-chevron-rot ${inspectorOpen ? 'sn-chevron-rot--open' : ''}`.trim()}
+              />
+            </TactileSettingRow>
+            <CollapsibleSection open={inspectorOpen}>
+              <div className="sn-ios-inline-form" data-playback-inspector="true">
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <TactileButton
+                    variant="glass"
+                    leftIcon={<RefreshCw size={13} />}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      refreshInspectorLogs();
+                    }}
+                  >
+                    Refresh
+                  </TactileButton>
+                  <TactileButton
+                    variant="glass"
+                    leftIcon={<Copy size={13} />}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      const text = inspectorLogs
+                        .map((l) => {
+                          const ts = new Date(l.timestampMs).toISOString();
+                          const spec = [l.mime, l.bitrateKbps ? `${l.bitrateKbps}kbps` : null, l.sampleRateHz ? `${l.sampleRateHz}Hz` : null]
+                            .filter(Boolean)
+                            .join(' ');
+                          return `[${ts}] ${l.source}${spec ? ` (${spec})` : ''}${l.errorCode ? ` [${l.errorCode}]` : ''}: ${l.message}`;
+                        })
+                        .join('\n');
+                      void navigator.clipboard?.writeText(text || 'No playback events recorded.');
+                      pushToast({ tone: 'success', title: 'Playback log copied' });
+                    }}
+                  >
+                    Copy Log
+                  </TactileButton>
+                  <TactileButton
+                    variant="ghost"
+                    leftIcon={<Trash2 size={13} />}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      androidBridge.clearPlaybackLogs();
+                      setInspectorLogs([]);
+                    }}
+                  >
+                    Clear Log
+                  </TactileButton>
+                </div>
+                <div
+                  className="font-mono sn-tabular"
+                  style={{
+                    maxHeight: 210,
+                    overflowY: 'auto',
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(9, 9, 11, 0.72)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    fontSize: 11,
+                    lineHeight: 1.5,
+                    color: 'rgba(255,255,255,0.82)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {inspectorLogs.length === 0 ? (
+                    <span style={{ color: 'rgba(255,255,255,0.5)' }}>No playback events recorded yet.</span>
+                  ) : (
+                    inspectorLogs.map((entry, idx) => (
+                      <div
+                        key={`${entry.timestampMs}-${idx}`}
+                        style={{
+                          borderBottom: '1px solid rgba(255,255,255,0.06)',
+                          paddingBottom: 5,
+                        }}
+                      >
+                        <span style={{ color: '#64D2FF' }}>{entry.source}</span>
+                        {entry.mime ? ` · ${entry.mime}` : ''}
+                        {entry.bitrateKbps ? ` · ${entry.bitrateKbps} kbps` : ''}
+                        {entry.sampleRateHz ? ` · ${(entry.sampleRateHz / 1000).toFixed(1)} kHz` : ''}
+                        {entry.errorCode ? (
+                          <span style={{ color: '#FF6961' }}> · {entry.errorCode}</span>
+                        ) : null}
+                        <div style={{ color: 'rgba(255,255,255,0.68)' }}>{entry.message}</div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </CollapsibleSection>
@@ -1021,7 +1526,25 @@ export const GeneralSettingsPage: React.FC = () => {
               <div className="sn-storage-track" aria-hidden="true">
                 <div className="sn-storage-fill" style={{ width: `${storageFillPct}%` }} />
               </div>
-              <div style={{ display: 'flex', gap: 8, paddingTop: 2 }}>
+              <div style={{ display: 'flex', gap: 8, paddingTop: 2, flexWrap: 'wrap' }}>
+                <TactileButton
+                  variant={clearStreamPhase === 'cleared' ? 'success' : 'glass'}
+                  loading={clearStreamPhase === 'clearing'}
+                  leftIcon={
+                    clearStreamPhase === 'cleared' ? (
+                      <AnimatedCheckSvg size={14} />
+                    ) : (
+                      <Trash2 size={13} />
+                    )
+                  }
+                  onClick={handleClearStreamCache}
+                >
+                  {clearStreamPhase === 'cleared'
+                    ? 'Audio Cache Cleared'
+                    : clearStreamPhase === 'clearing'
+                      ? 'Clearing…'
+                      : 'Clear Audio Cache'}
+                </TactileButton>
                 <TactileButton
                   variant={clearCachePhase === 'cleared' ? 'success' : 'glass'}
                   loading={clearCachePhase === 'clearing'}
@@ -1040,6 +1563,64 @@ export const GeneralSettingsPage: React.FC = () => {
                       ? 'Clearing…'
                       : 'Clear Cache'}
                 </TactileButton>
+              </div>
+            </div>
+
+            <div className="sn-ios-row sn-ios-row--col">
+              <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="sn-ios-row__title">Audio Cache Limit</span>
+                <span className="sn-ios-row__desc sn-tabular">
+                  {cacheCapMb >= 1024 ? `${cacheCapMb / 1024} GB` : `${cacheCapMb} MB`}
+                </span>
+              </div>
+              <SegmentedControl<'500' | '1024' | '2048' | '4096'>
+                ariaLabel="Audio cache limit"
+                options={CACHE_CAP_OPTIONS}
+                value={String(cacheCapMb) as '500' | '1024' | '2048' | '4096'}
+                onChange={(rawCap) => {
+                  const cap = Number(rawCap);
+                  triggerLightHaptic();
+                  setCacheCapMb(cap);
+                  androidBridge.setAudioCacheCapMb(cap);
+                  pushToast({
+                    tone: 'info',
+                    title: `Audio cache limit set to ${cap >= 1024 ? `${cap / 1024} GB` : `${cap} MB`}`,
+                  });
+                }}
+              />
+            </div>
+
+            <div className="sn-ios-row sn-ios-row--col">
+              <div style={{ width: '100%' }}>
+                <span className="sn-ios-row__title">Library Backup &amp; Restore</span>
+                <span className="sn-ios-row__desc" style={{ display: 'block', marginTop: 2 }}>
+                  Export or safely merge Liked Songs, playlists, pins, play history &amp; EQ settings as JSON.
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 4 }}>
+                <TactileButton
+                  variant={exportPhase === 'done' ? 'success' : 'glass'}
+                  loading={exportPhase === 'busy'}
+                  leftIcon={exportPhase === 'done' ? <AnimatedCheckSvg size={14} /> : <Download size={13} />}
+                  onClick={handleExportLibraryBackup}
+                >
+                  {exportPhase === 'done' ? 'Exported' : 'Export Library Backup'}
+                </TactileButton>
+                <TactileButton
+                  variant={importPhase === 'done' ? 'success' : 'glass'}
+                  loading={importPhase === 'busy'}
+                  leftIcon={importPhase === 'done' ? <AnimatedCheckSvg size={14} /> : <Upload size={13} />}
+                  onClick={handleImportLibraryBackup}
+                >
+                  {importPhase === 'done' ? 'Restored' : 'Import Backup'}
+                </TactileButton>
+                <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handleWebBackupFileChange(e)}
+                />
               </div>
             </div>
 

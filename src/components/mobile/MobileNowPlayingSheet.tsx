@@ -53,15 +53,16 @@ type StageMode = 'artwork' | 'lyrics';
 type QueueTab = 'up_next' | 'recent';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-const EQ_5_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
+const EQ_10_LABELS = ['32 Hz', '64 Hz', '125 Hz', '250 Hz', '500 Hz', '1 kHz', '2 kHz', '4 kHz', '8 kHz', '16 kHz'];
+const EQ_10_SHORT = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
 
-const EQ_5_PRESETS: { name: string; bands: number[]; bass: number; treble: number }[] = [
-  { name: 'Flat', bands: [0, 0, 0, 0, 0], bass: 0, treble: 0 },
-  { name: 'Bass Boost', bands: [6, 4, 0, 0, 1], bass: 7, treble: 0 },
-  { name: 'Vocal', bands: [-2, 1, 4, 2, -1], bass: 0, treble: 1 },
-  { name: 'Electronic', bands: [5, 2, -1, 3, 5], bass: 5, treble: 3 },
-  { name: 'Rock', bands: [4, 1, -1, 3, 4], bass: 3, treble: 2 },
-  { name: 'Acoustic', bands: [3, 1, 2, 3, 2], bass: 2, treble: 1 },
+const EQ_10_PRESETS: { name: string; bands: number[]; bass: number; treble: number }[] = [
+  { name: 'Flat', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bass: 0, treble: 0 },
+  { name: 'Acoustic', bands: [2, 2, 1, 0, 1, 1, 2, 3, 2, 1], bass: 1, treble: 1 },
+  { name: 'Bass Punch', bands: [5, 4, 3, 1, 0, 0, 1, 1, 1, 0], bass: 4, treble: 0 },
+  { name: 'Vocal Clarity', bands: [-2, -1, 0, 1, 3, 4, 3, 2, 0, -1], bass: 0, treble: 1 },
+  { name: 'Late Night', bands: [2, 2, 1, 0, 0, 1, 1, 0, -2, -3], bass: 2, treble: -1 },
+  { name: 'Electronic', bands: [4, 4, 2, 0, -1, 1, 2, 3, 4, 3], bass: 3, treble: 2 },
 ];
 
 const SHEET_SPRING = { type: 'spring' as const, stiffness: 320, damping: 30 };
@@ -77,6 +78,10 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     positionMs,
     durationMs,
     audioQualityLabel,
+    isLossless,
+    isHiRes,
+    limiterActive,
+    usbBitPerfectActive,
     bassEnergy,
     playbackError,
     shuffle,
@@ -197,18 +202,22 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     return '';
   }, [syncedLines, activeLineIdx, lyricsRecord]);
 
-  const bands5 = useMemo(() => {
-    if (eqBandsDb.length === 5) return eqBandsDb;
-    if (eqBandsDb.length >= 10) {
-      return [
-        eqBandsDb[1] ?? 0,
-        eqBandsDb[3] ?? 0,
-        eqBandsDb[5] ?? 0,
-        eqBandsDb[7] ?? 0,
-        eqBandsDb[9] ?? 0,
-      ];
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open || !sleepTimerEndAt) return;
+    setNowTickMs(Date.now());
+    const id = window.setInterval(() => setNowTickMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [open, sleepTimerEndAt]);
+
+  const bands10 = useMemo(() => {
+    if (eqBandsDb.length === 10) return eqBandsDb;
+    if (eqBandsDb.length === 5) {
+      const [b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0] = eqBandsDb;
+      return [b0, b0, (b0 + b1) / 2, b1, (b1 + b2) / 2, b2, (b2 + b3) / 2, b3, (b3 + b4) / 2, b4];
     }
-    return [0, 0, 0, 0, 0];
+    return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   }, [eqBandsDb]);
 
   const handleShare = async () => {
@@ -280,12 +289,27 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     return null;
   }, [audioQualityLabel, currentTrack]);
 
-  const sleepStatusLabel =
-    sleepTimerMode === 'end_of_track'
-      ? 'End of Track'
-      : sleepTimerEndAt
-        ? `${Math.max(1, Math.ceil((sleepTimerEndAt - Date.now()) / 60_000))}m left`
-        : 'Off';
+  const effectiveHiRes = useMemo(() => {
+    if (isHiRes) return true;
+    const rawCodec = (currentTrack?.codec ?? '').toUpperCase();
+    const isLosslessCodec = rawCodec === 'FLAC' || rawCodec === 'WAV' || rawCodec === 'ALAC';
+    return Boolean(isLosslessCodec && (currentTrack?.sampleRate ?? 0) > 48_000);
+  }, [isHiRes, currentTrack]);
+
+  const effectiveLossless = useMemo(() => {
+    if (isLossless || effectiveHiRes) return true;
+    const rawCodec = (currentTrack?.codec ?? '').toUpperCase();
+    return rawCodec === 'FLAC' || rawCodec === 'WAV' || rawCodec === 'ALAC';
+  }, [isLossless, effectiveHiRes, currentTrack]);
+
+  const sleepStatusLabel = useMemo(() => {
+    if (sleepTimerMode === 'end_of_track') return 'End of Track';
+    if (!sleepTimerEndAt) return 'Off';
+    const remSec = Math.max(0, Math.ceil((sleepTimerEndAt - nowTickMs) / 1000));
+    const mins = Math.floor(remSec / 60);
+    const secs = remSec % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }, [sleepTimerMode, sleepTimerEndAt, nowTickMs]);
 
   const fullArtUrl = resolveArtworkSrc(currentTrack?.artworkPath, 'full');
   const meshPalette = useMemo(
@@ -916,13 +940,13 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     onSeek={seek}
                   />
 
-                  <div className="sn-np-telemetry-pills" style={{ minHeight: 26, marginTop: 2 }}>
+                  <div className="sn-np-telemetry-pills" style={{ minHeight: 26, marginTop: 2, flexWrap: 'wrap' }}>
                     <AnimatePresence>
                       {verifiedAudioSpec && (
                         <motion.span
                           key={verifiedAudioSpec}
                           data-audio-spec-badge="true"
-                          className="sn-np-spec-badge"
+                          className="sn-np-spec-badge sn-tabular"
                           initial={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
                           animate={{ opacity: 1, scale: 1 }}
                           exit={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
@@ -932,6 +956,56 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         </motion.span>
                       )}
                     </AnimatePresence>
+                    {effectiveHiRes ? (
+                      <span
+                        data-hires-badge="true"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: '0.04em',
+                          color: '#F5D08A',
+                          backgroundColor: 'rgba(245, 208, 138, 0.14)',
+                          border: '1px solid rgba(245, 208, 138, 0.34)',
+                          borderRadius: 8,
+                          padding: '2px 7px',
+                        }}
+                      >
+                        HI-RES
+                      </span>
+                    ) : effectiveLossless ? (
+                      <span
+                        data-lossless-badge="true"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: '0.04em',
+                          color: '#64D2FF',
+                          backgroundColor: 'rgba(10, 132, 255, 0.16)',
+                          border: '1px solid rgba(10, 132, 255, 0.34)',
+                          borderRadius: 8,
+                          padding: '2px 7px',
+                        }}
+                      >
+                        LOSSLESS
+                      </span>
+                    ) : null}
+                    {usbBitPerfectActive && (
+                      <span
+                        data-usb-dac-badge="true"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: '0.03em',
+                          color: '#F5D08A',
+                          backgroundColor: 'rgba(245, 208, 138, 0.12)',
+                          border: '1px solid rgba(245, 208, 138, 0.28)',
+                          borderRadius: 8,
+                          padding: '2px 7px',
+                        }}
+                      >
+                        USB DAC
+                      </span>
+                    )}
                     <button
                       type="button"
                       className="sn-np-best-pill"
@@ -942,6 +1016,23 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     >
                       <Sparkles size={11} />
                       <span>EQ</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-np-best-pill sn-tabular"
+                      aria-label="Sleep timer"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setOptionsMenuOpen(true);
+                      }}
+                      style={
+                        sleepTimerMode !== 'off'
+                          ? { color: '#64D2FF', borderColor: 'rgba(10, 132, 255, 0.38)' }
+                          : undefined
+                      }
+                    >
+                      <Moon size={11} />
+                      <span>{sleepTimerMode !== 'off' ? sleepStatusLabel : 'Timer'}</span>
                     </button>
                   </div>
                 </motion.div>
@@ -1044,7 +1135,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   <button
                     type="button"
                     className={`sn-np-action-capsule__btn ${soundSheetOpen || eqEnabled ? 'sn-np-action-capsule__btn--active' : ''}`.trim()}
-                    aria-label="Toggle 5-Band EQ & Sound Sheet"
+                    aria-label="Toggle 10-Band EQ & Sound Sheet"
                     onClick={() => {
                       androidBridge.haptic();
                       setSoundSheetOpen((v) => !v);
@@ -1234,7 +1325,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
               )}
             </AnimatePresence>
 
-            {/* Built-in 5-Band Equalizer Modal */}
+            {/* Built-in 10-Band DynamicsProcessing Equalizer Modal */}
             <AnimatePresence>
               {soundSheetOpen && (
                 <motion.div
@@ -1246,7 +1337,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 >
                   <motion.section
                     role="dialog"
-                    aria-label="5-Band Equalizer and Sound Controls"
+                    aria-label="10-Band Equalizer and Sound Controls"
                     className="sn-sound-sheet sn-sound-sheet--modal"
                     initial={motionSafe ? { opacity: 0, y: 80 } : undefined}
                     animate={{ opacity: 1, y: 0 }}
@@ -1257,11 +1348,28 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     <div className="sn-drawer__grabber" />
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <Sliders size={17} style={{ color: 'var(--np-accent, #0A84FF)' }} />
                         <span style={{ fontSize: 16, fontWeight: 700, color: '#FFFFFF' }}>
-                          5-Band Equalizer
+                          10-Band Equalizer
                         </span>
+                        {(eqEnabled || limiterActive || bassBoostDb > 0) && (
+                          <span
+                            data-limiter-badge="true"
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 600,
+                              letterSpacing: '0.02em',
+                              color: '#64D2FF',
+                              backgroundColor: 'rgba(10, 132, 255, 0.14)',
+                              border: '1px solid rgba(10, 132, 255, 0.3)',
+                              borderRadius: 8,
+                              padding: '2px 7px',
+                            }}
+                          >
+                            Limiter Active
+                          </span>
+                        )}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         {verifiedAudioSpec && <Badge tone="accent">{verifiedAudioSpec}</Badge>}
@@ -1278,7 +1386,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     </div>
 
                     <div className="sn-chip-rail" role="group" aria-label="EQ Presets">
-                      {EQ_5_PRESETS.map((preset) => {
+                      {EQ_10_PRESETS.map((preset) => {
                         const active =
                           (preset.name === 'Flat' && !eqEnabled) ||
                           (eqEnabled && eqPresetName === preset.name);
@@ -1307,15 +1415,15 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <span className="sn-tabular" style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.78)' }}>
-                          BASS BOOST · {bassBoostDb > 0 ? `+${bassBoostDb} dB` : `${bassBoostDb} dB`}
+                          BASS BOOST · {bassBoostDb > 0 ? `+${bassBoostDb.toFixed(1)} dB` : `${bassBoostDb.toFixed(1)} dB`}
                         </span>
                         <input
                           type="range"
                           aria-label="Bass boost dB"
                           min={0}
-                          max={12}
-                          step={1}
-                          value={bassBoostDb}
+                          max={6}
+                          step={0.5}
+                          value={Math.min(6, Math.max(0, bassBoostDb))}
                           onChange={(e) =>
                             setEqState({
                               eqEnabled: true,
@@ -1328,8 +1436,8 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       </label>
 
                       <Switch
-                        label="Volume Normalization (LoudnessEnhancer)"
-                        description="Balances loudness across quiet and loud songs"
+                        label="Volume Normalization (-14 LUFS)"
+                        description="Negative-only gain protection; never boosts above 0 dBFS"
                         checked={normalizationEnabled}
                         onChange={setNormalizationEnabled}
                       />
@@ -1337,30 +1445,32 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
                     <div
                       className="sn-sound-sheet__bands"
-                      aria-label="5-band studio equalizer"
-                      style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}
+                      aria-label="10-band studio equalizer"
                     >
-                      {EQ_5_LABELS.map((freq, idx) => (
-                        <div key={freq} className="sn-sound-sheet__band">
-                          <span className="sn-sound-sheet__db sn-tabular">
-                            {(bands5[idx] ?? 0) > 0 ? `+${bands5[idx]}` : bands5[idx] ?? 0}
-                          </span>
-                          <input
-                            type="range"
-                            aria-label={`${freq} band`}
-                            min={-12}
-                            max={12}
-                            step={1}
-                            value={bands5[idx] ?? 0}
-                            onChange={(e) => {
-                              const next = [...bands5];
-                              next[idx] = Number(e.target.value);
-                              setEqState({ eqEnabled: true, eqPresetName: 'Custom', eqBandsDb: next });
-                            }}
-                          />
-                          <span>{freq}</span>
-                        </div>
-                      ))}
+                      {EQ_10_LABELS.map((freq, idx) => {
+                        const val = Math.min(8, Math.max(-8, bands10[idx] ?? 0));
+                        return (
+                          <div key={freq} className="sn-sound-sheet__band">
+                            <span className="sn-sound-sheet__db sn-tabular">
+                              {val > 0 ? `+${val}` : val}
+                            </span>
+                            <input
+                              type="range"
+                              aria-label={`${freq} band`}
+                              min={-8}
+                              max={8}
+                              step={0.5}
+                              value={val}
+                              onChange={(e) => {
+                                const next = [...bands10];
+                                next[idx] = Number(e.target.value);
+                                setEqState({ eqEnabled: true, eqPresetName: 'Custom', eqBandsDb: next });
+                              }}
+                            />
+                            <span>{EQ_10_SHORT[idx]}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </motion.section>
                 </motion.div>

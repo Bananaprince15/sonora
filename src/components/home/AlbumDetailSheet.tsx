@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, Disc3, Heart, Loader2, Pin, Play, Settings, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Disc3, Download, Heart, Loader2, Pin, Play, Settings, X } from 'lucide-react';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
@@ -17,6 +17,7 @@ import {
 import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import {
@@ -37,8 +38,35 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
   const { setQueue, currentTrack } = usePlayerStore();
   const { likedSongs, isTrackLiked, toggleLikeTrackRecord } = useLibraryStore();
   const { isPinned, togglePin } = useLibraryOrgStore();
+  const { downloadTrack, isDownloaded, progressById } = useOfflineCacheStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
+
+  const [downloadingAll, setDownloadingAll] = useState(false);
+
+  const handleDownloadAll = async () => {
+    const uncached = tracks.filter((t) => !isDownloaded(t.id));
+    if (uncached.length === 0) {
+      pushToast({ tone: 'info', title: 'All album tracks already saved offline' });
+      return;
+    }
+    triggerLightHaptic();
+    setDownloadingAll(true);
+    try {
+      let queued = 0;
+      for (const t of uncached) {
+        const domain = officialTrackToDomain(t, { url: '', mimeType: null, bitrateKbps: null, codec: null });
+        const res = await downloadTrack(domain);
+        if (res.ok) queued++;
+      }
+      pushToast({
+        tone: queued > 0 ? 'success' : 'warning',
+        title: queued > 0 ? `Downloading ${queued} track${queued === 1 ? '' : 's'} offline` : 'Could not queue album downloads',
+      });
+    } finally {
+      setDownloadingAll(false);
+    }
+  };
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -345,6 +373,17 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                         {isPinned(meta.collectionId, 'album') ? 'Pinned' : 'Pin to Library'}
                       </TactileButton>
                     )}
+                    {tracks.length > 0 && (
+                      <TactileButton
+                        variant="glass"
+                        size="sm"
+                        loading={downloadingAll}
+                        leftIcon={!downloadingAll ? <Download size={14} /> : undefined}
+                        onClick={() => void handleDownloadAll()}
+                      >
+                        Download All
+                      </TactileButton>
+                    )}
                   </div>
                 </div>
               </div>
@@ -504,6 +543,46 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                         >
                           <Heart size={16} fill={isLiked ? accentHex : 'none'} />
                         </button>
+                        {(() => {
+                          const cached = isDownloaded(t.id);
+                          const dlStatus = progressById[t.id]?.status;
+                          const dlBusy = dlStatus === 'resolving' || dlStatus === 'downloading';
+                          return (
+                            <button
+                              type="button"
+                              aria-label={cached ? `${t.title} downloaded` : `Download ${t.title}`}
+                              onClick={() => {
+                                triggerLightHaptic();
+                                void downloadTrack(
+                                  officialTrackToDomain(t, { url: '', mimeType: null, bitrateKbps: null, codec: null })
+                                ).then((res) => {
+                                  pushToast({ tone: res.ok ? 'info' : 'warning', title: res.message });
+                                });
+                              }}
+                              style={{
+                                width: 34,
+                                height: 34,
+                                borderRadius: 10,
+                                border: 'none',
+                                background: 'transparent',
+                                color: cached ? '#30D158' : 'rgba(255,255,255,0.55)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {cached ? (
+                                <CheckCircle2 size={15} />
+                              ) : dlBusy ? (
+                                <Loader2 size={15} className="sn-spin" />
+                              ) : (
+                                <Download size={15} />
+                              )}
+                            </button>
+                          );
+                        })()}
                       </div>
                     );
                   })}

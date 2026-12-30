@@ -30,7 +30,10 @@ data class AudioStream(
     val url: String,
     val mimeType: String? = null,
     val bitrateKbps: Int? = null,
-    val sampleRateHz: Int? = null
+    val sampleRateHz: Int? = null,
+    val loudnessDb: Float? = null,
+    val sourceTag: String? = null,
+    val bitDepth: Int? = null
 )
 
 /**

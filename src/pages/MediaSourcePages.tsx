@@ -121,6 +121,32 @@ export const LocalFilesPage: React.FC = () => {
       </div>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {isAndroid && !androidBridge.hasLocalAudioPermission() && (
+          <div
+            className="sn-ios-card"
+            style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}
+          >
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#FFFFFF' }}>
+              Local Audio Library Permission Needed
+            </div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.68)' }}>
+              Grant audio access to discover hi-res FLAC, WAV, ALAC, OPUS, M4A, and MP3 tracks via Android MediaStore without copying files.
+            </div>
+            <div>
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Smartphone size={14} />}
+                onClick={() => {
+                  androidBridge.scanDeviceMusic();
+                  pushToast({ tone: 'info', title: 'Requesting audio permission…' });
+                }}
+              >
+                Grant Audio Permission &amp; Scan
+              </Button>
+            </div>
+          </div>
+        )}
         {isAndroid ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             <Button
@@ -301,10 +327,22 @@ export const DownloadsPage: React.FC = () => {
                       <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {item.title}
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} className="sn-tabular">
                         {item.artistName} · {item.fileSizeBytes > 0 ? formatBytes(item.fileSizeBytes) : 'Cached'}{item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : ''}
                       </div>
                     </div>
+                    {(item.mimeType || item.bitrateKbps) && (
+                      <Badge tone="neutral">
+                        <span className="sn-tabular">
+                          {[
+                            item.mimeType ? item.mimeType.replace(/^audio\//i, '').toUpperCase() : null,
+                            item.bitrateKbps ? `${item.bitrateKbps} kbps` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </Badge>
+                    )}
                   </button>
                   <Button
                     variant="ghost"

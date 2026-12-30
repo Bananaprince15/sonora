@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Disc3, Flame, Play, Sparkles, TrendingUp, Trophy, User } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
+import { SegmentedControl, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
+import { RollingNumber } from '@/components/ui/RollingNumber';
 import { androidBridge } from '@/services/androidBridge';
 import {
   CHART_REGIONS,
@@ -329,17 +331,41 @@ export const DiscoverPage: React.FC = () => {
       {/* Listening Insights (Mini-Wrapped) Dashboard backed by Room DB */}
       {tab === 'wrapped' && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 16 }} aria-label="Listening Insights">
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+          <SegmentedControl<'7' | '30' | '0'>
+            ariaLabel="Stats timeframe"
+            options={[
+              { value: '7', label: '7 Days' },
+              { value: '30', label: '30 Days' },
+              { value: '0', label: 'All Time' },
+            ]}
+            value={String(stats.windowDays) as '7' | '30' | '0'}
+            onChange={(days) => {
+              triggerLightHaptic();
+              stats.setWindowDays(Number(days) as 0 | 7 | 30);
+            }}
+          />
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(136px, 1fr))', gap: 10 }}>
             <div className="sn-ios-card" style={{ padding: 14 }}>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Listening Time</span>
-              <div style={{ fontSize: 24, fontWeight: 700, color: '#FFFFFF', marginTop: 4 }}>
-                {wrappedStats.totalMinutes} <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)' }}>min</span>
+              <div className="sn-tabular" style={{ fontSize: 24, fontWeight: 700, color: '#FFFFFF', marginTop: 4 }}>
+                <RollingNumber value={wrappedStats.totalMinutes} />{' '}
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)' }}>min</span>
               </div>
             </div>
             <div className="sn-ios-card" style={{ padding: 14 }}>
-              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Total Plays</span>
-              <div style={{ fontSize: 24, fontWeight: 700, color: '#FFFFFF', marginTop: 4 }}>
-                {wrappedStats.totalPlays}
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Total Streams</span>
+              <div className="sn-tabular" style={{ fontSize: 24, fontWeight: 700, color: '#FFFFFF', marginTop: 4 }}>
+                <RollingNumber value={wrappedStats.totalPlays} />
+              </div>
+            </div>
+            <div className="sn-ios-card" style={{ padding: 14 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Listening Streak</span>
+              <div className="sn-tabular" style={{ fontSize: 24, fontWeight: 700, color: '#0A84FF', marginTop: 4 }}>
+                <RollingNumber value={stats.streakDays} />{' '}
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)' }}>
+                  {stats.streakDays === 1 ? 'day' : 'days'}
+                </span>
               </div>
             </div>
             <div className="sn-ios-card" style={{ padding: 14 }}>
@@ -366,7 +392,7 @@ export const DiscoverPage: React.FC = () => {
               </span>
               <div className="sn-ios-row__body">
                 <span className="sn-ios-row__title">Total Listening Plays</span>
-                <span className="sn-ios-row__desc">{wrappedStats.totalPlays} plays · {wrappedStats.totalMinutes} minutes tracked</span>
+                <span className="sn-ios-row__desc sn-tabular">{wrappedStats.totalPlays} plays · {wrappedStats.totalMinutes} minutes tracked</span>
               </div>
             </div>
             <div className="sn-ios-row">
@@ -375,51 +401,105 @@ export const DiscoverPage: React.FC = () => {
               </span>
               <div className="sn-ios-row__body">
                 <span className="sn-ios-row__title">Songs on This Phone</span>
-                <span className="sn-ios-row__desc">{wrappedStats.deviceSongs} lossless / local tracks</span>
+                <span className="sn-ios-row__desc sn-tabular">{wrappedStats.deviceSongs} lossless / local tracks</span>
               </div>
             </div>
           </section>
 
-          {stats.topTracks.length > 0 && (
-            <section className="sn-oled-section">
-              <h2 className="sn-oled-section__title">Top Tracks</h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {stats.topTracks.slice(0, 10).map((t, i) => (
-                  <div key={t.trackId} className="sn-chart-row">
-                    <span className={`sn-chart-row__rank ${i < 3 ? 'sn-chart-row__rank--top' : ''}`.trim()}>
-                      {String(i + 1).padStart(2, '0')}
-                    </span>
-                    <Artwork src={t.artworkUrl} alt={t.title} size={46} />
-                    <div className="sn-chart-row__meta">
-                      <span className="sn-chart-row__title">{t.title}</span>
-                      <span className="sn-chart-row__sub">
-                        {t.artistName} · {t.playCount} {t.playCount === 1 ? 'play' : 'plays'} · {Math.max(1, Math.round(t.totalListenedMs / 60_000))} min
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+          {stats.topTracks.length > 0 && (() => {
+            const maxTrackPlays = Math.max(1, ...stats.topTracks.map((x) => x.playCount));
+            return (
+              <section className="sn-oled-section">
+                <h2 className="sn-oled-section__title">Top Tracks</h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {stats.topTracks.slice(0, 10).map((t, i) => {
+                    const sharePct = Math.max(8, Math.round((t.playCount / maxTrackPlays) * 100));
+                    return (
+                      <div key={t.trackId} className="sn-chart-row" style={{ borderRadius: 12, paddingRight: 10 }}>
+                        <span className={`sn-chart-row__rank sn-tabular ${i < 3 ? 'sn-chart-row__rank--top' : ''}`.trim()}>
+                          {String(i + 1).padStart(2, '0')}
+                        </span>
+                        <Artwork src={t.artworkUrl} alt={t.title} size={46} />
+                        <div className="sn-chart-row__meta" style={{ gap: 4 }}>
+                          <span className="sn-chart-row__title">{t.title}</span>
+                          <span className="sn-chart-row__sub sn-tabular">
+                            {t.artistName} · {t.playCount} {t.playCount === 1 ? 'play' : 'plays'} · {Math.max(1, Math.round(t.totalListenedMs / 60_000))} min
+                          </span>
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              width: '100%',
+                              height: 4,
+                              borderRadius: 4,
+                              backgroundColor: 'rgba(255,255,255,0.08)',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <div
+                              data-play-share-bar="true"
+                              style={{
+                                width: `${sharePct}%`,
+                                height: '100%',
+                                borderRadius: 4,
+                                backgroundColor: '#0A84FF',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })()}
 
-          {stats.topArtists.length > 0 && (
-            <section className="sn-oled-section">
-              <h2 className="sn-oled-section__title">Top Artists</h2>
-              <div className="sn-oled-rail">
-                {stats.topArtists.slice(0, 10).map((a) => (
-                  <div key={a.artistName} className="sn-oled-square-card">
-                    <div className="sn-oled-square-card__art">
-                      <Artwork src={a.artworkUrl} alt={a.artistName} size={132} circle fallbackKind="artist" />
-                    </div>
-                    <span className="sn-oled-square-caption">{a.artistName}</span>
-                    <span className="sn-oled-square-sub">
-                      {a.playCount} plays · {Math.max(1, Math.round(a.totalListenedMs / 60_000))} min
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+          {stats.topArtists.length > 0 && (() => {
+            const maxArtistPlays = Math.max(1, ...stats.topArtists.map((x) => x.playCount));
+            return (
+              <section className="sn-oled-section">
+                <h2 className="sn-oled-section__title">Top Artists</h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {stats.topArtists.slice(0, 10).map((a, i) => {
+                    const sharePct = Math.max(8, Math.round((a.playCount / maxArtistPlays) * 100));
+                    return (
+                      <div key={a.artistName} className="sn-chart-row" style={{ borderRadius: 12, paddingRight: 10 }}>
+                        <span className={`sn-chart-row__rank sn-tabular ${i < 3 ? 'sn-chart-row__rank--top' : ''}`.trim()}>
+                          {String(i + 1).padStart(2, '0')}
+                        </span>
+                        <Artwork src={a.artworkUrl} alt={a.artistName} size={46} fallbackKind="artist" />
+                        <div className="sn-chart-row__meta" style={{ gap: 4 }}>
+                          <span className="sn-chart-row__title">{a.artistName}</span>
+                          <span className="sn-chart-row__sub sn-tabular">
+                            {a.playCount} plays · {Math.max(1, Math.round(a.totalListenedMs / 60_000))} min
+                          </span>
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              width: '100%',
+                              height: 4,
+                              borderRadius: 4,
+                              backgroundColor: 'rgba(255,255,255,0.08)',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: `${sharePct}%`,
+                                height: '100%',
+                                borderRadius: 4,
+                                backgroundColor: '#0A84FF',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })()}
         </section>
       )}
     </div>

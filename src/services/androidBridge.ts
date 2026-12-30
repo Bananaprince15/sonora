@@ -16,7 +16,15 @@ export interface AndroidPlaybackSnapshot {
   audioQualityLabel?: string | null;
   bitrateKbps?: number | null;
   sampleRateHz?: number | null;
+  bitDepth?: number | null;
+  isLossless?: boolean;
+  isHiRes?: boolean;
+  limiterActive?: boolean;
+  skipSilenceEnabled?: boolean;
+  usbBitPerfectActive?: boolean;
+  activeSourceTag?: string | null;
   sleepTimerEndOfTrack?: boolean;
+  sleepTimerEndAtMs?: number | null;
   bassEnergy?: number | null;
   palette?: {
     dominantHex: string;
@@ -142,6 +150,26 @@ interface NativeAndroidInterface {
   clearAppCache?: () => string;
   getLikedSongsJson?: () => string;
   toggleLikedSong?: (trackJson: string) => void;
+  getAudioCodecPreference?: () => string;
+  setAudioCodecPreference?: (pref: string) => void;
+  getAudioAdvancedPrefsJson?: () => string;
+  setSkipSilenceEnabled?: (enabled: boolean) => void;
+  setUsbBitPerfectEnabled?: (enabled: boolean) => void;
+  setSleepTimerDurationMs?: (durationMs: number) => void;
+  getAudioCacheCapMb?: () => number;
+  setAudioCacheCapMb?: (capMb: number) => void;
+  clearAudioStreamCache?: () => string;
+  getPlaybackLogsJson?: () => string;
+  clearPlaybackLogs?: () => void;
+  hasLocalAudioPermission?: () => boolean;
+  getOpenSubsonicConfigJson?: () => string;
+  saveOpenSubsonicConfig?: (configJson: string) => string;
+  testOpenSubsonicConnection?: (requestId: string, configJson: string) => void;
+  fetchOpenSubsonicLibrary?: (requestId: string) => void;
+  fetchOpenSubsonicCollectionTracks?: (requestId: string, kind: string, id: string) => void;
+  getListeningStatsForWindowJson?: (windowDays: number) => string;
+  exportLibraryBackup?: (requestId: string, frontendStateJson: string) => void;
+  importLibraryBackup?: (requestId: string) => void;
 }
 
 declare global {
@@ -779,6 +807,8 @@ export const androidBridge = {
     offlineCount: number;
     lyricsBytes: number;
     lyricsCount: number;
+    streamCacheBytes: number;
+    cacheCapMb: number;
   } | null {
     try {
       const res = invokeNative('getCacheSummaryJson');
@@ -789,6 +819,8 @@ export const androidBridge = {
         offlineCount: Number(parsed.offlineCount ?? 0),
         lyricsBytes: Number(parsed.lyricsBytes ?? 0),
         lyricsCount: Number(parsed.lyricsCount ?? 0),
+        streamCacheBytes: Number(parsed.streamCacheBytes ?? 0),
+        cacheCapMb: Number(parsed.cacheCapMb ?? 1024),
       };
     } catch {
       return null;
@@ -801,6 +833,252 @@ export const androidBridge = {
     } catch {
       return false;
     }
+  },
+
+  getAudioCodecPreference(): 'opus' | 'aac' {
+    try {
+      const res = invokeNative('getAudioCodecPreference');
+      if (res.called && res.value === 'aac') return 'aac';
+      if (res.called && res.value === 'opus') return 'opus';
+    } catch {
+      // ignore
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        return window.localStorage.getItem('sonora.codec_pref.v1') === 'aac' ? 'aac' : 'opus';
+      } catch {
+        // ignore
+      }
+    }
+    return 'opus';
+  },
+
+  setAudioCodecPreference(pref: 'opus' | 'aac'): void {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('sonora.codec_pref.v1', pref);
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      invokeNative('setAudioCodecPreference', pref);
+    } catch {
+      // ignore
+    }
+  },
+
+  getAudioAdvancedPrefs(): {
+    codecPref: 'opus' | 'aac';
+    skipSilenceEnabled: boolean;
+    usbBitPerfectEnabled: boolean;
+    normalizationEnabled: boolean;
+    cacheCapMb: number;
+    sdkInt: number;
+  } | null {
+    try {
+      const res = invokeNative('getAudioAdvancedPrefsJson');
+      if (!res.called || !res.value) return null;
+      const p = JSON.parse(res.value) as Record<string, unknown>;
+      return {
+        codecPref: p.codecPref === 'aac' ? 'aac' : 'opus',
+        skipSilenceEnabled: Boolean(p.skipSilenceEnabled),
+        usbBitPerfectEnabled: Boolean(p.usbBitPerfectEnabled),
+        normalizationEnabled: p.normalizationEnabled !== false,
+        cacheCapMb: Number(p.cacheCapMb ?? 1024),
+        sdkInt: Number(p.sdkInt ?? 0),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  setSkipSilenceEnabled(enabled: boolean): void {
+    try {
+      invokeNative('setSkipSilenceEnabled', enabled);
+    } catch {
+      // ignore
+    }
+  },
+
+  setUsbBitPerfectEnabled(enabled: boolean): void {
+    try {
+      invokeNative('setUsbBitPerfectEnabled', enabled);
+    } catch {
+      // ignore
+    }
+  },
+
+  setSleepTimerDurationMs(durationMs: number): void {
+    try {
+      invokeNative('setSleepTimerDurationMs', Math.max(0, Math.round(durationMs)));
+    } catch {
+      // ignore
+    }
+  },
+
+  getAudioCacheCapMb(): number {
+    try {
+      const res = invokeNative('getAudioCacheCapMb');
+      return res.called && typeof res.value === 'number' && res.value > 0 ? res.value : 1024;
+    } catch {
+      return 1024;
+    }
+  },
+
+  setAudioCacheCapMb(capMb: number): void {
+    try {
+      invokeNative('setAudioCacheCapMb', capMb);
+    } catch {
+      // ignore
+    }
+  },
+
+  clearAudioStreamCache(): { ok: boolean; freedBytes?: number; error?: string } {
+    try {
+      const res = invokeNative('clearAudioStreamCache');
+      if (!res.called || !res.value) return { ok: false, error: 'Bridge unavailable' };
+      return JSON.parse(res.value) as { ok: boolean; freedBytes?: number; error?: string };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed' };
+    }
+  },
+
+  getPlaybackLogs(): Array<{
+    timestampMs: number;
+    requestId: string;
+    source: string;
+    videoId?: string | null;
+    mime?: string | null;
+    bitrateKbps?: number | null;
+    sampleRateHz?: number | null;
+    errorCode?: string | null;
+    message: string;
+  }> {
+    try {
+      const res = invokeNative('getPlaybackLogsJson');
+      if (!res.called || !res.value) return [];
+      const parsed = JSON.parse(res.value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  clearPlaybackLogs(): void {
+    try {
+      invokeNative('clearPlaybackLogs');
+    } catch {
+      // ignore
+    }
+  },
+
+  hasLocalAudioPermission(): boolean {
+    try {
+      const res = invokeNative('hasLocalAudioPermission');
+      return res.called ? Boolean(res.value) : true;
+    } catch {
+      return true;
+    }
+  },
+
+  getOpenSubsonicConfig(): {
+    serverUrl: string;
+    username: string;
+    password: string;
+    enabled: boolean;
+    preferCloudFirst: boolean;
+  } | null {
+    try {
+      const res = invokeNative('getOpenSubsonicConfigJson');
+      if (!res.called || !res.value) return null;
+      return JSON.parse(res.value);
+    } catch {
+      return null;
+    }
+  },
+
+  saveOpenSubsonicConfig(cfg: {
+    serverUrl: string;
+    username: string;
+    password: string;
+    enabled: boolean;
+    preferCloudFirst: boolean;
+  }): { ok: boolean; error?: string } {
+    try {
+      const res = invokeNative('saveOpenSubsonicConfig', JSON.stringify(cfg));
+      if (!res.called || !res.value) return { ok: false };
+      return JSON.parse(res.value);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Save failed' };
+    }
+  },
+
+  testOpenSubsonicConnection(requestId: string, cfg: { serverUrl: string; username: string; password: string }): boolean {
+    return invokeNative('testOpenSubsonicConnection', requestId, JSON.stringify(cfg)).called;
+  },
+
+  fetchOpenSubsonicLibrary(requestId: string): boolean {
+    return invokeNative('fetchOpenSubsonicLibrary', requestId).called;
+  },
+
+  fetchOpenSubsonicCollectionTracks(requestId: string, kind: 'album' | 'playlist', id: string): boolean {
+    return invokeNative('fetchOpenSubsonicCollectionTracks', requestId, kind, id).called;
+  },
+
+  getListeningStatsForWindow(windowDays: 0 | 7 | 30): {
+    totalPlays: number;
+    totalListenedMs: number;
+    streakDays?: number;
+    topTracks: Array<{
+      trackId: string;
+      title: string;
+      artistName: string;
+      albumTitle: string;
+      artworkUrl?: string | null;
+      playCount: number;
+      totalListenedMs: number;
+    }>;
+    topArtists: Array<{
+      artistName: string;
+      artworkUrl?: string | null;
+      playCount: number;
+      totalListenedMs: number;
+    }>;
+    recentEvents: Array<{
+      trackId: string;
+      title: string;
+      artistName: string;
+      albumTitle: string;
+      artworkUrl?: string | null;
+      durationListenedMs: number;
+      playedAtMs: number;
+    }>;
+    jumpBackIn?: Array<{
+      trackId: string;
+      title: string;
+      artistName: string;
+      albumTitle: string;
+      artworkUrl?: string | null;
+      durationListenedMs: number;
+      playedAtMs: number;
+    }>;
+  } | null {
+    try {
+      const res = invokeNative('getListeningStatsForWindowJson', windowDays);
+      if (!res.called || !res.value) return null;
+      return JSON.parse(res.value);
+    } catch {
+      return null;
+    }
+  },
+
+  exportLibraryBackup(requestId: string, frontendState: Record<string, unknown>): boolean {
+    return invokeNative('exportLibraryBackup', requestId, JSON.stringify(frontendState)).called;
+  },
+
+  importLibraryBackup(requestId: string): boolean {
+    return invokeNative('importLibraryBackup', requestId).called;
   },
 
   getLikedSongs(): {

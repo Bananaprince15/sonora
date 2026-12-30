@@ -28,8 +28,103 @@ object RemoteServerPrefs {
     private const val KEY_SERVER_URL = "server_base_url"
     private const val KEY_BACKUP_URLS = "backup_server_urls_json"
     private const val KEY_PLAYBACK_MODE = "playback_engine_mode"
+    private const val KEY_CODEC_PREF = "audio_codec_preference"
+    private const val KEY_SKIP_SILENCE = "audio_skip_silence"
+    private const val KEY_USB_BIT_PERFECT = "audio_usb_bit_perfect"
+    private const val KEY_NORMALIZATION = "audio_normalization"
+    private const val KEY_EQ_STATE_JSON = "audio_eq_state_json"
     const val MODE_ON_DEVICE = "on_device"
     const val MODE_REMOTE = "remote"
+    const val CODEC_OPUS = "opus"
+    const val CODEC_AAC = "aac"
+
+    fun getCodecPreference(context: Context): String {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getString(KEY_CODEC_PREF, CODEC_OPUS)
+            if (saved == CODEC_AAC) CODEC_AAC else CODEC_OPUS
+        } catch (_: Throwable) {
+            CODEC_OPUS
+        }
+    }
+
+    fun setCodecPreference(context: Context, pref: String): String {
+        val clean = if (pref == CODEC_AAC) CODEC_AAC else CODEC_OPUS
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(KEY_CODEC_PREF, clean).apply()
+        } catch (_: Throwable) {
+        }
+        return clean
+    }
+
+    fun getSkipSilenceEnabled(context: Context): Boolean {
+        return try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_SKIP_SILENCE, false)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun setSkipSilenceEnabled(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_SKIP_SILENCE, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getUsbBitPerfectEnabled(context: Context): Boolean {
+        return try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_USB_BIT_PERFECT, false)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun setUsbBitPerfectEnabled(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_USB_BIT_PERFECT, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getNormalizationEnabled(context: Context): Boolean {
+        return try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_NORMALIZATION, true)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    fun setNormalizationEnabled(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_NORMALIZATION, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getEqStateJson(context: Context): String {
+        return try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_EQ_STATE_JSON, "") ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun setEqStateJson(context: Context, json: String) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_EQ_STATE_JSON, json).apply()
+        } catch (_: Throwable) {
+        }
+    }
 
     fun getPlaybackMode(context: Context): String {
         return try {
@@ -996,8 +1091,20 @@ class RemoteAudioSourceRepository(
         }
 
         val mode = RemoteServerPrefs.getPlaybackMode(context)
+        val codecPref = RemoteServerPrefs.getCodecPreference(context)
         val servers = RemoteServerPrefs.getAllConfiguredServers(context)
         var onDeviceError: String? = null
+
+        // 1.5) Try OpenSubsonic / Navidrome exact lossless match when enabled & preferred
+        val subsonicMatch = OpenSubsonicClient.findExactTrackMatch(
+            context = context,
+            title = title,
+            artist = artist,
+            durationMs = durationMs
+        )
+        if (subsonicMatch != null) {
+            return@withContext Result.success(subsonicMatch)
+        }
 
         // 2) Try On-Device NewPipeExtractor FIRST when in On-Device (Recommended) mode
         if (mode == RemoteServerPrefs.MODE_ON_DEVICE) {
@@ -1005,7 +1112,8 @@ class RemoteAudioSourceRepository(
                 title = title,
                 artist = artist,
                 durationMs = durationMs,
-                excludeIds = excludeIds
+                excludeIds = excludeIds,
+                codecPref = codecPref
             )
             if (localRes.isSuccess) {
                 return@withContext localRes
@@ -1289,22 +1397,44 @@ class RemoteAudioSourceRepository(
     }
 
     private fun prioritizeCompatibleStreams(candidates: List<AudioStream>): List<AudioStream> {
+        val codecPref = RemoteServerPrefs.getCodecPreference(context)
         fun rankStream(s: AudioStream): Int {
             val mime = s.mimeType?.lowercase().orEmpty()
             val kbps = s.bitrateKbps ?: 0
             val isMp4 = mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") || mime.contains("mp4a")
             val isWebm = mime.contains("webm") || mime.contains("opus")
-            return when {
-                isMp4 && kbps in 128..256 -> 400 + kbps
-                isMp4 -> 300 + kbps
-                isWebm -> 200 + kbps
-                else -> 100 + kbps
+            return if (codecPref == RemoteServerPrefs.CODEC_AAC) {
+                when {
+                    isMp4 && kbps in 128..320 -> 500 + kbps
+                    isMp4 -> 400 + kbps
+                    isWebm && kbps >= 120 -> 300 + kbps
+                    isWebm -> 200 + kbps
+                    else -> 100 + kbps
+                }
+            } else {
+                // Default: Opus 48 kHz first
+                when {
+                    isWebm && kbps >= 200 -> 600 + kbps
+                    isWebm && kbps >= 120 -> 500 + kbps
+                    isWebm -> 400 + kbps
+                    isMp4 && kbps >= 200 -> 350 + kbps
+                    isMp4 && kbps >= 128 -> 300 + kbps
+                    isMp4 -> 200 + kbps
+                    else -> 100 + kbps
+                }
             }
         }
         return candidates
             .distinctBy { it.url }
             .sortedByDescending { rankStream(it) }
-            .take(4)
+            .map { s ->
+                val mime = s.mimeType?.lowercase().orEmpty()
+                val defaultSr = if (mime.contains("opus") || mime.contains("webm")) 48_000
+                    else if (mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")) 44_100
+                    else s.sampleRateHz
+                s.copy(sampleRateHz = s.sampleRateHz ?: defaultSr, sourceTag = s.sourceTag ?: "Railway-Proxy")
+            }
+            .take(5)
     }
 
     private fun parsePipedStreamsJson(body: String, baseUrl: String): List<AudioStream> {

@@ -79,7 +79,7 @@ export const HomePage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { setQueue, addToQueue, currentTrack } = usePlayerStore();
   const { chartRegion, hideDjRemixes, updateUiPrefs, pushToast } = useUiStore();
-  const { recentEvents, topArtists, hydrate: hydrateStats } = useListeningStatsStore();
+  const { recentEvents, topArtists, jumpBackIn, hydrate: hydrateStats } = useListeningStatsStore();
   const motionSafe = useMotionSafe();
 
   const [charts, setCharts] = useState<HomeChartsData | null>(null);
@@ -426,6 +426,78 @@ export const HomePage: React.FC = () => {
               </>
             )}
           </section>
+
+          {/* Jump Back In — Real Play History Rail */}
+          {jumpBackIn.length > 0 && (
+            <section className="sn-oled-section" aria-label="Jump Back In">
+              <div>
+                <h2 className="sn-oled-section__title" style={{ letterSpacing: '-0.03em' }}>
+                  Jump Back In
+                </h2>
+                <p className="sn-oled-section__eyebrow">
+                  Recently Listened
+                </p>
+              </div>
+              <DepthCarousel className="sn-oled-rail" ariaLabel="Jump Back In">
+                {jumpBackIn.slice(0, 10).map((ev) => (
+                  <button
+                    key={`jbi-${ev.trackId}`}
+                    type="button"
+                    className="sn-chart-album-card sn-chart-album-card--glass"
+                    onClick={() => {
+                      const isLocal =
+                        ev.trackId.startsWith('local:') ||
+                        ev.trackId.startsWith('content://') ||
+                        ev.trackId.startsWith('file://');
+                      if (isLocal) {
+                        triggerLightHaptic();
+                        setQueue(
+                          [
+                            {
+                              id: ev.trackId,
+                              providerId: 'local',
+                              title: ev.title,
+                              artistName: ev.artistName,
+                              albumTitle: ev.albumTitle || 'Single',
+                              discNumber: 1,
+                              durationMs: ev.durationListenedMs || 0,
+                              artworkPath: ev.artworkUrl ?? null,
+                              sourceUri: ev.trackId,
+                              liked: false,
+                              playCount: 1,
+                              dateAdded: new Date(ev.playedAtMs || Date.now()).toISOString(),
+                            },
+                          ],
+                          0,
+                          true
+                        );
+                      } else {
+                        void handlePlayChartSong({
+                          id: ev.trackId,
+                          collectionId: null,
+                          title: ev.title,
+                          artist: ev.artistName,
+                          album: ev.albumTitle || ev.title,
+                          artworkUrl: ev.artworkUrl ?? null,
+                          durationMs: ev.durationListenedMs || 0,
+                          genre: null,
+                          releaseDate: '',
+                        });
+                      }
+                    }}
+                  >
+                    <div className="sn-chart-album-card__art">
+                      <Artwork src={ev.artworkUrl} alt={ev.title} size={140} />
+                    </div>
+                    <span className="sn-oled-square-caption" style={{ fontSize: 14 }}>
+                      {ev.title}
+                    </span>
+                    <span className="sn-oled-square-sub">{ev.artistName}</span>
+                  </button>
+                ))}
+              </DepthCarousel>
+            </section>
+          )}
 
           {/* Top Songs / Top Lists */}
           <section className="sn-oled-section" aria-label="Top Songs">

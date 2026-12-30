@@ -796,6 +796,49 @@ export const SearchPage: React.FC = () => {
                   </ShelfSection>
                 )}
 
+              {filter === 'tracks' && (!searchResults || searchResults.tracks.length === 0) && (
+                <section
+                  className="sn-ios-card"
+                  style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}
+                >
+                  <div style={{ fontSize: 15, fontWeight: 700, color: '#FFFFFF' }}>
+                    {androidBridge.isAndroid() && !androidBridge.hasLocalAudioPermission()
+                      ? 'Allow audio access to search phone files'
+                      : 'No matching tracks on this phone'}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.68)' }}>
+                    Scan FLAC, WAV, ALAC, OPUS, M4A, and MP3 files stored directly on your device.
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        if (androidBridge.isAndroid()) androidBridge.scanDeviceMusic();
+                        else navigate('local-files');
+                      }}
+                    >
+                      {androidBridge.isAndroid() && !androidBridge.hasLocalAudioPermission()
+                        ? 'Grant Permission & Scan'
+                        : 'Scan Phone Music'}
+                    </Button>
+                    {androidBridge.isAndroid() && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          androidBridge.haptic();
+                          androidBridge.pickSafMusicFolder();
+                        }}
+                      >
+                        Pick Folder
+                      </Button>
+                    )}
+                  </div>
+                </section>
+              )}
+
               {(filter === 'all' || filter === 'artists') &&
                 searchResults &&
                 searchResults.artists.length > 0 && (

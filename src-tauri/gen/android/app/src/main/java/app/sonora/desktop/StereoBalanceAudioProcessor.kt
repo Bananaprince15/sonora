@@ -11,8 +11,10 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * Real-time PCM stereo AudioProcessor inserted into ExoPlayer's DefaultAudioSink.
- * Applies stereo L/R balance, mono downmix, preamp/normalization gain, and smooth fade envelope.
+ * High-headroom PCM stereo AudioProcessor inserted into ExoPlayer's DefaultAudioSink.
+ * Supports BOTH 32-bit float PCM (`ENCODING_PCM_FLOAT`) and 16-bit PCM (`ENCODING_PCM_16BIT`).
+ * Applies stereo L/R balance, mono downmix, preamp, and peak-safe loudness normalization
+ * (attenuating loud tracks toward -14 LUFS without ever pushing gain above 1.0f).
  */
 @OptIn(UnstableApi::class)
 class StereoBalanceAudioProcessor : BaseAudioProcessor() {
@@ -31,16 +33,32 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
         mono: Boolean,
         preampDb: Float,
         normalizationEnabled: Boolean,
-        replayGainDb: Float
+        replayGainDb: Float,
+        trackLoudnessDb: Float? = null
     ) {
         balance = balanceValue.coerceIn(-1.0f, 1.0f)
         monoDownmix = mono
-        val totalDb = preampDb + (if (normalizationEnabled) replayGainDb else 0.0f)
-        linearGain = 10.0.pow((totalDb.toDouble().coerceIn(-18.0, 12.0)) / 20.0).toFloat()
+
+        // Peak-safe normalization toward -14 LUFS: attenuate only, never boost above 1.0x
+        val normAttenuationDb = if (normalizationEnabled) {
+            when {
+                trackLoudnessDb != null && trackLoudnessDb > -14f -> (-14f - trackLoudnessDb).coerceIn(-18f, 0f)
+                replayGainDb < 0f -> replayGainDb.coerceIn(-18f, 0f)
+                else -> 0f
+            }
+        } else {
+            0f
+        }
+        val safePreampDb = preampDb.coerceIn(-18f, 0f)
+        val totalDb = (safePreampDb + normAttenuationDb).coerceIn(-24f, 0f)
+        linearGain = 10.0.pow(totalDb.toDouble() / 20.0).toFloat().coerceIn(0f, 1.0f)
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+        val encodingOk =
+            inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT ||
+                inputAudioFormat.encoding == C.ENCODING_PCM_16BIT
+        if (!encodingOk) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         return if (inputAudioFormat.channelCount == 2 || inputAudioFormat.channelCount == 1) {
@@ -61,30 +79,36 @@ class StereoBalanceAudioProcessor : BaseAudioProcessor() {
         val leftScale = gain * (if (bal > 0f) (1.0f - bal) else 1.0f)
         val rightScale = gain * (if (bal < 0f) (1.0f + bal) else 1.0f)
 
-        if (inputAudioFormat.channelCount == 2) {
-            while (inputBuffer.remaining() >= 4) {
-                val rawL = inputBuffer.short.toFloat()
-                val rawR = inputBuffer.short.toFloat()
-                val baseL: Float
-                val baseR: Float
-                if (mono) {
-                    val mid = 0.5f * (rawL + rawR)
-                    baseL = mid
-                    baseR = mid
-                } else {
-                    baseL = rawL
-                    baseR = rawR
+        if (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) {
+            if (inputAudioFormat.channelCount == 2) {
+                while (inputBuffer.remaining() >= 8) {
+                    val rawL = inputBuffer.float
+                    val rawR = inputBuffer.float
+                    val baseL = if (mono) 0.5f * (rawL + rawR) else rawL
+                    val baseR = if (mono) baseL else rawR
+                    out.putFloat((baseL * leftScale).coerceIn(-1.0f, 1.0f))
+                    out.putFloat((baseR * rightScale).coerceIn(-1.0f, 1.0f))
                 }
-                val outL = max(-32768f, min(32767f, baseL * leftScale)).toInt().toShort()
-                val outR = max(-32768f, min(32767f, baseR * rightScale)).toInt().toShort()
-                out.putShort(outL)
-                out.putShort(outR)
+            } else {
+                while (inputBuffer.remaining() >= 4) {
+                    out.putFloat((inputBuffer.float * gain).coerceIn(-1.0f, 1.0f))
+                }
             }
         } else {
-            while (inputBuffer.remaining() >= 2) {
-                val sample = inputBuffer.short.toFloat() * gain
-                val clamped = max(-32768f, min(32767f, sample)).toInt().toShort()
-                out.putShort(clamped)
+            if (inputAudioFormat.channelCount == 2) {
+                while (inputBuffer.remaining() >= 4) {
+                    val rawL = inputBuffer.short.toFloat()
+                    val rawR = inputBuffer.short.toFloat()
+                    val baseL = if (mono) 0.5f * (rawL + rawR) else rawL
+                    val baseR = if (mono) baseL else rawR
+                    out.putShort(max(-32768f, min(32767f, baseL * leftScale)).toInt().toShort())
+                    out.putShort(max(-32768f, min(32767f, baseR * rightScale)).toInt().toShort())
+                }
+            } else {
+                while (inputBuffer.remaining() >= 2) {
+                    val sample = inputBuffer.short.toFloat() * gain
+                    out.putShort(max(-32768f, min(32767f, sample)).toInt().toShort())
+                }
             }
         }
 

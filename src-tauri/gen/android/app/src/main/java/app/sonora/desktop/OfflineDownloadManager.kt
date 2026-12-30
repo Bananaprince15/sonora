@@ -2,6 +2,8 @@ package app.sonora.desktop
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import app.sonora.desktop.db.DownloadedTrackEntity
 import app.sonora.desktop.db.OfflineDownloadEntity
 import app.sonora.desktop.db.SonoraDatabase
 import kotlinx.coroutines.Dispatchers
@@ -27,22 +29,34 @@ data class DownloadRequestTrack(
 )
 
 /**
- * Manages local offline audio & artwork caching in app-private storage indexed by Room DB.
+ * Manages local offline audio & artwork caching in `DIRECTORY_MUSIC/sonora_offline/`
+ * indexed in Room DB (`downloaded_tracks`, with non-destructive read fallback to `offline_downloads`).
  */
 object OfflineDownloadManager {
 
-    private const val AUDIO_DIR_NAME = "offline_audio"
-    private const val ART_DIR_NAME = "offline_art"
-    private const val MOBILE_USER_AGENT = "Mozilla/5.0 (Android 14; Mobile)"
+    private const val AUDIO_DIR_NAME = "sonora_offline"
+    private const val ART_DIR_NAME = "sonora_offline_art"
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+
+    private fun getOfflineAudioDir(context: Context): File {
+        val base = context.applicationContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+            ?: context.applicationContext.filesDir
+        return File(base, AUDIO_DIR_NAME).apply { mkdirs() }
+    }
+
+    private fun getOfflineArtDir(context: Context): File {
+        val base = context.applicationContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+            ?: context.applicationContext.filesDir
+        return File(base, ART_DIR_NAME).apply { mkdirs() }
     }
 
     private fun safeFileKey(trackId: String): String {
@@ -55,6 +69,7 @@ object OfflineDownloadManager {
         val lower = mimeType?.lowercase().orEmpty()
         return when {
             lower.contains("flac") -> "flac"
+            lower.contains("alac") -> "m4a"
             lower.contains("webm") || lower.contains("opus") -> "webm"
             lower.contains("ogg") || lower.contains("vorbis") -> "ogg"
             lower.contains("mp4") || lower.contains("m4a") || lower.contains("aac") -> "m4a"
@@ -65,13 +80,19 @@ object OfflineDownloadManager {
 
     suspend fun getLocalAudioUri(context: Context, trackId: String): String? = withContext(Dispatchers.IO) {
         try {
-            val dao = SonoraDatabase.getInstance(context).offlineDownloadDao()
-            val row = dao.getByTrackId(trackId) ?: return@withContext null
-            val file = File(row.localAudioPath)
+            val db = SonoraDatabase.getInstance(context)
+            db.downloadedTrackDao().getById(trackId)?.let { row ->
+                val f = File(row.localFilePath)
+                if (f.exists() && f.length() > 1024L) {
+                    return@withContext Uri.fromFile(f).toString()
+                }
+            }
+            val legacy = db.offlineDownloadDao().getByTrackId(trackId) ?: return@withContext null
+            val file = File(legacy.localAudioPath)
             if (file.exists() && file.length() > 1024L) {
                 Uri.fromFile(file).toString()
             } else {
-                dao.deleteByTrackId(trackId)
+                db.offlineDownloadDao().deleteByTrackId(trackId)
                 null
             }
         } catch (_: Throwable) {
@@ -81,18 +102,45 @@ object OfflineDownloadManager {
 
     suspend fun listDownloads(context: Context): List<OfflineDownloadEntity> = withContext(Dispatchers.IO) {
         try {
-            val dao = SonoraDatabase.getInstance(context).offlineDownloadDao()
-            val all = dao.getAll()
-            val valid = mutableListOf<OfflineDownloadEntity>()
-            for (row in all) {
-                val f = File(row.localAudioPath)
+            val db = SonoraDatabase.getInstance(context)
+            val result = mutableListOf<OfflineDownloadEntity>()
+            val seen = mutableSetOf<String>()
+
+            for (row in db.downloadedTrackDao().getAll()) {
+                val f = File(row.localFilePath)
                 if (f.exists() && f.length() > 0L) {
-                    valid.add(row)
+                    seen.add(row.canonicalId)
+                    result.add(
+                        OfflineDownloadEntity(
+                            trackId = row.canonicalId,
+                            title = row.title,
+                            artistName = row.artist,
+                            albumTitle = row.album,
+                            durationMs = row.durationMs,
+                            localAudioPath = row.localFilePath,
+                            localArtworkPath = row.artworkUrl?.takeIf { !it.startsWith("http") },
+                            remoteArtworkUrl = row.artworkUrl?.takeIf { it.startsWith("http") },
+                            mimeType = row.codec,
+                            bitrateKbps = row.bitrate,
+                            fileSizeBytes = row.fileSizeBytes,
+                            downloadedAtMs = row.downloadedAt
+                        )
+                    )
                 } else {
-                    dao.deleteByTrackId(row.trackId)
+                    db.downloadedTrackDao().deleteById(row.canonicalId)
                 }
             }
-            valid
+
+            for (row in db.offlineDownloadDao().getAll()) {
+                if (row.trackId in seen) continue
+                val f = File(row.localAudioPath)
+                if (f.exists() && f.length() > 0L) {
+                    result.add(row)
+                } else {
+                    db.offlineDownloadDao().deleteByTrackId(row.trackId)
+                }
+            }
+            result
         } catch (_: Throwable) {
             emptyList()
         }
@@ -100,12 +148,16 @@ object OfflineDownloadManager {
 
     suspend fun removeDownload(context: Context, trackId: String): Boolean = withContext(Dispatchers.IO) {
         try {
-            val dao = SonoraDatabase.getInstance(context).offlineDownloadDao()
-            val existing = dao.getByTrackId(trackId)
-            if (existing != null) {
+            val db = SonoraDatabase.getInstance(context)
+            db.downloadedTrackDao().getById(trackId)?.let { row ->
+                runCatching { File(row.localFilePath).delete() }
+                row.artworkUrl?.takeIf { !it.startsWith("http") }?.let { p -> runCatching { File(p).delete() } }
+                db.downloadedTrackDao().deleteById(trackId)
+            }
+            db.offlineDownloadDao().getByTrackId(trackId)?.let { existing ->
                 runCatching { File(existing.localAudioPath).delete() }
                 existing.localArtworkPath?.let { p -> runCatching { File(p).delete() } }
-                dao.deleteByTrackId(trackId)
+                db.offlineDownloadDao().deleteByTrackId(trackId)
             }
             true
         } catch (_: Throwable) {
@@ -115,7 +167,9 @@ object OfflineDownloadManager {
 
     suspend fun getTotalStorageBytes(context: Context): Long = withContext(Dispatchers.IO) {
         try {
-            SonoraDatabase.getInstance(context).offlineDownloadDao().getTotalStorageBytes()
+            val db = SonoraDatabase.getInstance(context)
+            val v4Bytes = db.downloadedTrackDao().getTotalStorageBytes()
+            if (v4Bytes > 0L) v4Bytes else db.offlineDownloadDao().getTotalStorageBytes()
         } catch (_: Throwable) {
             0L
         }
@@ -133,14 +187,15 @@ object OfflineDownloadManager {
             return@withContext Result.failure(IllegalArgumentException(msg))
         }
 
-        val audioDir = File(context.applicationContext.filesDir, AUDIO_DIR_NAME).apply { mkdirs() }
-        val artDir = File(context.applicationContext.filesDir, ART_DIR_NAME).apply { mkdirs() }
+        val audioDir = getOfflineAudioDir(context)
+        val artDir = getOfflineArtDir(context)
 
         onProgress(trackId, 0, 0L, 0L, "resolving", null)
 
         var resolvedUrl = reqTrack.sourceUri.trim()
         var mimeType = reqTrack.mimeType
         var bitrateKbps = reqTrack.bitrateKbps
+        var sampleRateHz: Int? = null
 
         val needsResolution = resolvedUrl.isEmpty() ||
             resolvedUrl.startsWith("itunes:") ||
@@ -168,6 +223,7 @@ object OfflineDownloadManager {
             resolvedUrl = resolved.url
             mimeType = resolved.mimeType ?: mimeType
             bitrateKbps = resolved.bitrateKbps ?: bitrateKbps
+            sampleRateHz = resolved.sampleRateHz
         }
 
         val safeKey = safeFileKey(trackId)
@@ -179,7 +235,7 @@ object OfflineDownloadManager {
             val request = Request.Builder()
                 .url(resolvedUrl)
                 .get()
-                .header("User-Agent", MOBILE_USER_AGENT)
+                .header("User-Agent", OnDeviceYouTubeExtractor.DESKTOP_USER_AGENT)
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
@@ -228,12 +284,32 @@ object OfflineDownloadManager {
                     tempFile.delete()
                 }
 
-                // Cache artwork alongside the audio file when available
                 var localArtPath: String? = null
                 val artUrl = reqTrack.artworkUrl?.trim()
                 if (!artUrl.isNullOrEmpty() && (artUrl.startsWith("http://") || artUrl.startsWith("https://"))) {
                     localArtPath = downloadArtworkFile(artUrl, File(artDir, "$safeKey.jpg"))
                 }
+
+                val now = System.currentTimeMillis()
+                val fileSize = targetFile.length()
+                val db = SonoraDatabase.getInstance(context)
+
+                db.downloadedTrackDao().upsert(
+                    DownloadedTrackEntity(
+                        canonicalId = trackId,
+                        title = reqTrack.title,
+                        artist = reqTrack.artistName,
+                        album = reqTrack.albumTitle,
+                        artworkUrl = localArtPath ?: artUrl,
+                        durationMs = reqTrack.durationMs,
+                        localFilePath = targetFile.absolutePath,
+                        codec = contentType ?: ext,
+                        bitrate = bitrateKbps,
+                        sampleRate = sampleRateHz,
+                        fileSizeBytes = fileSize,
+                        downloadedAt = now
+                    )
+                )
 
                 val entity = OfflineDownloadEntity(
                     trackId = trackId,
@@ -246,12 +322,20 @@ object OfflineDownloadManager {
                     remoteArtworkUrl = artUrl,
                     mimeType = contentType,
                     bitrateKbps = bitrateKbps,
-                    fileSizeBytes = targetFile.length(),
-                    downloadedAtMs = System.currentTimeMillis()
+                    fileSizeBytes = fileSize,
+                    downloadedAtMs = now
                 )
 
-                SonoraDatabase.getInstance(context).offlineDownloadDao().upsert(entity)
-                onProgress(trackId, 100, entity.fileSizeBytes, entity.fileSizeBytes, "completed", null)
+                db.offlineDownloadDao().upsert(entity)
+                PlaybackLogBuffer.log(
+                    source = "OfflineDownload",
+                    videoId = trackId,
+                    mime = contentType,
+                    bitrateKbps = bitrateKbps,
+                    sampleRateHz = sampleRateHz,
+                    message = "Saved offline (${fileSize / 1024} KB): ${reqTrack.title}"
+                )
+                onProgress(trackId, 100, fileSize, fileSize, "completed", null)
                 Result.success(entity)
             }
         } catch (err: Throwable) {
@@ -267,7 +351,7 @@ object OfflineDownloadManager {
             val req = Request.Builder()
                 .url(urlStr)
                 .get()
-                .header("User-Agent", MOBILE_USER_AGENT)
+                .header("User-Agent", OnDeviceYouTubeExtractor.DESKTOP_USER_AGENT)
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null

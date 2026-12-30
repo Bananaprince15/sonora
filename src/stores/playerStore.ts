@@ -123,6 +123,12 @@ export interface PlayerState {
   bufferedPositionMs: number;
   durationMs: number;
   audioQualityLabel: string | null;
+  isLossless: boolean;
+  isHiRes: boolean;
+  limiterActive: boolean;
+  skipSilenceEnabled: boolean;
+  usbBitPerfectActive: boolean;
+  activeSourceTag: string | null;
   volume: number;
   muted: boolean;
   shuffle: boolean;
@@ -185,6 +191,7 @@ export interface PlayerState {
   setCrossfadeMs: (ms: number) => void;
   setGaplessEnabled: (enabled: boolean) => void;
   setNormalizationEnabled: (enabled: boolean) => void;
+  setSkipSilenceEnabled: (enabled: boolean) => void;
   setMonoAudio: (enabled: boolean) => void;
   setBalance: (balance: number) => void;
   setOutputDevices: (devices: AudioDeviceInfo[]) => void;
@@ -204,6 +211,12 @@ export interface PlayerState {
         | 'bufferedPositionMs'
         | 'durationMs'
         | 'audioQualityLabel'
+        | 'isLossless'
+        | 'isHiRes'
+        | 'limiterActive'
+        | 'skipSilenceEnabled'
+        | 'usbBitPerfectActive'
+        | 'activeSourceTag'
         | 'nativePalette'
         | 'bassEnergy'
         | 'volume'
@@ -212,7 +225,12 @@ export interface PlayerState {
         | 'shuffle'
         | 'repeatMode'
       >
-    > & { trackId?: string | null; queueIndex?: number; sleepTimerEndOfTrack?: boolean }
+    > & {
+      trackId?: string | null;
+      queueIndex?: number;
+      sleepTimerEndOfTrack?: boolean;
+      sleepTimerEndAtMs?: number | null;
+    }
   ) => void;
 }
 
@@ -242,8 +260,67 @@ function buildDspPayload(s: PlayerState): DspSettingsIpc {
   };
 }
 
+const EQ_DSP_STORAGE_KEY = 'sonora.eq_dsp.v1';
+
+function loadSavedEqDsp(): {
+  eqEnabled?: boolean;
+  eqPresetName?: string;
+  eqBandsDb?: number[];
+  eqPreampDb?: number;
+  bassBoostDb?: number;
+  trebleBoostDb?: number;
+  normalizationEnabled?: boolean;
+  skipSilenceEnabled?: boolean;
+} {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(EQ_DSP_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      eqEnabled: typeof parsed.eqEnabled === 'boolean' ? parsed.eqEnabled : undefined,
+      eqPresetName: typeof parsed.eqPresetName === 'string' ? parsed.eqPresetName : undefined,
+      eqBandsDb:
+        Array.isArray(parsed.eqBandsDb) && parsed.eqBandsDb.length === 10
+          ? parsed.eqBandsDb.map((v) => Number(v) || 0)
+          : undefined,
+      eqPreampDb: typeof parsed.eqPreampDb === 'number' ? parsed.eqPreampDb : undefined,
+      bassBoostDb: typeof parsed.bassBoostDb === 'number' ? parsed.bassBoostDb : undefined,
+      trebleBoostDb: typeof parsed.trebleBoostDb === 'number' ? parsed.trebleBoostDb : undefined,
+      normalizationEnabled:
+        typeof parsed.normalizationEnabled === 'boolean' ? parsed.normalizationEnabled : undefined,
+      skipSilenceEnabled:
+        typeof parsed.skipSilenceEnabled === 'boolean' ? parsed.skipSilenceEnabled : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+const initialEqDsp = loadSavedEqDsp();
+
 function pushDspToBackend(get: () => PlayerState): void {
-  const payload = buildDspPayload(get());
+  const s = get();
+  const payload = buildDspPayload(s);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        EQ_DSP_STORAGE_KEY,
+        JSON.stringify({
+          eqEnabled: s.eqEnabled,
+          eqPresetName: s.eqPresetName,
+          eqBandsDb: s.eqBandsDb,
+          eqPreampDb: s.eqPreampDb,
+          bassBoostDb: s.bassBoostDb,
+          trebleBoostDb: s.trebleBoostDb,
+          normalizationEnabled: s.normalizationEnabled,
+          skipSilenceEnabled: s.skipSilenceEnabled,
+        })
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }
   if (androidBridge.isAndroid()) {
     androidBridge.setDsp(payload);
     return;
@@ -338,17 +415,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   bufferedPositionMs: 0,
   durationMs: 0,
   audioQualityLabel: null,
+  isLossless: false,
+  isHiRes: false,
+  limiterActive: false,
+  skipSilenceEnabled: initialEqDsp.skipSilenceEnabled ?? false,
+  usbBitPerfectActive: false,
+  activeSourceTag: null,
   volume: 0.85,
   muted: false,
   shuffle: false,
   repeatMode: 'off',
   playbackSpeed: 1.0,
-  eqEnabled: false,
-  eqPresetName: 'Flat',
-  eqBandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  eqPreampDb: 0,
-  bassBoostDb: 0,
-  trebleBoostDb: 0,
+  eqEnabled: initialEqDsp.eqEnabled ?? false,
+  eqPresetName: initialEqDsp.eqPresetName ?? 'Flat',
+  eqBandsDb: initialEqDsp.eqBandsDb ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  eqPreampDb: initialEqDsp.eqPreampDb ?? 0,
+  bassBoostDb: initialEqDsp.bassBoostDb ?? 0,
+  trebleBoostDb: initialEqDsp.trebleBoostDb ?? 0,
   crossfadeMs: 0,
   gaplessEnabled: true,
   normalizationEnabled: true,
@@ -891,6 +974,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     pushDspToBackend(get);
   },
 
+  setSkipSilenceEnabled: (enabled) => {
+    set({ skipSilenceEnabled: enabled });
+    if (androidBridge.isAndroid()) {
+      androidBridge.setSkipSilenceEnabled(enabled);
+    }
+    pushDspToBackend(get);
+  },
+
   setMonoAudio: (enabled) => {
     set({ monoAudio: enabled });
     pushDspToBackend(get);
@@ -927,11 +1018,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setSleepTimerMinutes: (minutes) => {
     const enabled = Boolean(minutes && minutes > 0);
+    const durMs = enabled ? (minutes as number) * 60_000 : 0;
     if (androidBridge.isAndroid()) {
       androidBridge.setSleepTimerEndOfTrack(false);
+      androidBridge.setSleepTimerDurationMs(durMs);
     }
     set({
-      sleepTimerEndAt: enabled ? Date.now() + (minutes as number) * 60_000 : null,
+      sleepTimerEndAt: enabled ? Date.now() + durMs : null,
       sleepTimerMode: enabled ? 'duration' : 'off',
     });
   },
@@ -939,6 +1032,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setSleepTimerEndOfTrack: (enabled) => {
     if (androidBridge.isAndroid()) {
       androidBridge.setSleepTimerEndOfTrack(enabled);
+      if (enabled) androidBridge.setSleepTimerDurationMs(0);
     }
     set({
       sleepTimerEndAt: null,
@@ -1028,20 +1122,35 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           nextCurrent = s.queue[idx] ?? nextCurrent;
         }
       }
+      const nextSleepEndAt =
+        patch.sleepTimerEndAtMs !== undefined
+          ? patch.sleepTimerEndAtMs && patch.sleepTimerEndAtMs > 0
+            ? patch.sleepTimerEndAtMs
+            : null
+          : s.sleepTimerEndAt;
       const nextSleepMode =
-        typeof patch.sleepTimerEndOfTrack === 'boolean'
-          ? patch.sleepTimerEndOfTrack
-            ? 'end_of_track'
-            : s.sleepTimerMode === 'end_of_track'
+        typeof patch.sleepTimerEndOfTrack === 'boolean' && patch.sleepTimerEndOfTrack
+          ? 'end_of_track'
+          : nextSleepEndAt
+            ? 'duration'
+            : typeof patch.sleepTimerEndOfTrack === 'boolean' && s.sleepTimerMode === 'end_of_track'
               ? 'off'
-              : s.sleepTimerMode
-          : s.sleepTimerMode;
-      const { trackId: _tid, queueIndex: _qIdx, sleepTimerEndOfTrack: _steot, ...rest } = patch;
+              : patch.sleepTimerEndAtMs === null && s.sleepTimerMode === 'duration'
+                ? 'off'
+                : s.sleepTimerMode;
+      const {
+        trackId: _tid,
+        queueIndex: _qIdx,
+        sleepTimerEndOfTrack: _steot,
+        sleepTimerEndAtMs: _stea,
+        ...rest
+      } = patch;
       return {
         ...s,
         ...rest,
         queueIndex: nextQueueIdx,
         currentTrack: nextCurrent,
+        sleepTimerEndAt: nextSleepEndAt,
         sleepTimerMode: nextSleepMode,
       };
     }),
