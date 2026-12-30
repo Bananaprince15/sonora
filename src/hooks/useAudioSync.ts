@@ -128,8 +128,16 @@ export function useAudioSync(): void {
       // Ignore Media3 idle snapshots while the official YouTube IFrame Player owns active playback
       if (isYouTubeTrack(usePlayerStore.getState().currentTrack)) return;
 
+      const effectiveStatus =
+        detail.status ??
+        (typeof detail.isPlaying === 'boolean'
+          ? detail.isPlaying
+            ? 'playing'
+            : 'paused'
+          : undefined);
+
       usePlayerStore.getState().syncFromBackend({
-        status: detail.status,
+        status: effectiveStatus,
         positionMs: detail.positionMs,
         bufferedPositionMs: detail.bufferedPositionMs ?? 0,
         durationMs: detail.durationMs || usePlayerStore.getState().durationMs,

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Disc3, ListMusic, Music2, User } from 'lucide-react';
 import { AnimatedPlayIcon } from '@/components/media/MotionControls';
-import { resolveArtworkSrc } from '@/utils/artwork';
+import { ArtworkUrlResolver, resolveArtworkSrc } from '@/utils/artwork';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
 
 export type ArtworkFallbackKind = 'track' | 'album' | 'artist' | 'playlist';
@@ -32,9 +32,9 @@ export const Artwork: React.FC<ArtworkProps> = ({
   className = '',
   style,
 }) => {
-  const [failed, setFailed] = useState(false);
+  const [candidateIdx, setCandidateIdx] = useState(0);
   useEffect(() => {
-    setFailed(false);
+    setCandidateIdx(0);
   }, [src]);
 
   const sizeHint =
@@ -48,7 +48,9 @@ export const Artwork: React.FC<ArtworkProps> = ({
         ? 'full'
         : 'card';
 
-  const resolved = resolveArtworkSrc(src, sizeHint);
+  const candidates = ArtworkUrlResolver.getFallbackCandidates(src, sizeHint);
+  const resolved = candidateIdx < candidates.length ? candidates[candidateIdx] ?? null : null;
+  const shouldCropLetterbox = ArtworkUrlResolver.isLetterboxedYouTubeUrl(resolved);
   const iconSize = typeof size === 'number' ? Math.max(16, Math.round(size * 0.4)) : 32;
 
   const renderFallback = () => {
@@ -80,13 +82,19 @@ export const Artwork: React.FC<ArtworkProps> = ({
         ...style,
       }}
     >
-      {resolved && !failed ? (
+      {resolved ? (
         <img
           src={resolved}
           alt={alt}
           loading={eager || sizeHint === 'thumb' ? 'eager' : 'lazy'}
           decoding="async"
-          onError={() => setFailed(true)}
+          data-letterbox-crop={shouldCropLetterbox ? 'true' : undefined}
+          style={
+            shouldCropLetterbox
+              ? { transform: 'scale(1.34)', objectFit: 'cover' }
+              : undefined
+          }
+          onError={() => setCandidateIdx((idx) => idx + 1)}
         />
       ) : (
         renderFallback()

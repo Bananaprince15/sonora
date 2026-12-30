@@ -1702,6 +1702,115 @@
   animation-delay: 0.4s;
 }
 
+/* --- 60fps Word-by-Word Light-Up Lyrics (Non-Gradient CSS) ----------------- */
+
+.sn-lyric-words {
+  display: inline;
+}
+
+.sn-lyric-words--compact {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.sn-lyric-line__words-compact {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-lyric-word {
+  display: inline-block;
+  will-change: transform, text-shadow;
+  transition: transform 90ms ease-out, text-shadow 140ms ease-out;
+}
+
+.sn-lyrics-sync-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms ease;
+}
+
+.sn-lyrics-sync-toggle:active {
+  transform: scale(0.95);
+}
+
+.sn-lyrics-sync-toggle--active {
+  background-color: rgba(10, 132, 255, 0.24);
+  border-color: rgba(10, 132, 255, 0.52);
+  color: #ffffff;
+}
+
+.sn-lyrics-sync-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background-color: rgba(20, 20, 24, 0.72);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.sn-lyrics-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.sn-lyrics-sync-btn:active {
+  transform: scale(0.94);
+}
+
+.sn-lyrics-sync-btn--reset {
+  background-color: transparent;
+  border-color: transparent;
+  min-width: 58px;
+  color: #64d2ff;
+}
+
+.sn-hero-specular-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
 /* --- Feathered Marquee Overflow Text --------------------------------------- */
 
 @keyframes sn-marquee-glide {

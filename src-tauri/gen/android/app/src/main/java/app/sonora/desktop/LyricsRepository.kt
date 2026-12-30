@@ -25,6 +25,7 @@ data class SyncedLyricLine(
 data class LyricsState(
     val trackKey: String = "",
     val lines: List<SyncedLyricLine> = emptyList(),
+    val rawSyncedLrc: String? = null,
     val plainLyrics: String? = null,
     val translatedLrc: String? = null,
     val activeLineIndex: Int = -1,
@@ -46,7 +47,8 @@ class LyricsRepository(
 
     companion object {
         private val LRC_TIME_REGEX = Regex("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?]")
-        private const val MOBILE_USER_AGENT = "SONORA/0.5.0 (Android; Hi-Fi Audio)"
+        private val ENHANCED_WORD_TIME_REGEX = Regex("<\\d{1,3}:\\d{2}(?:\\.\\d{1,3})?>")
+        private const val MOBILE_USER_AGENT = "SONORA/0.5.7 (Android; Hi-Fi Audio)"
 
         private val httpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -158,10 +160,12 @@ class LyricsRepository(
         trackName: String,
         artistName: String,
         durationMs: Long,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        albumName: String = ""
     ): LyricsState = withContext(Dispatchers.IO) {
         val cleanTitle = cleanQueryTerm(trackName)
         val cleanArtist = cleanQueryTerm(artistName)
+        val cleanAlbum = cleanAlbumTerm(albumName)
         val key = "${cleanTitle.lowercase()}::${cleanArtist.lowercase()}"
 
         if (cleanTitle.isBlank()) {
@@ -184,6 +188,7 @@ class LyricsRepository(
                 val fromDb = LyricsState(
                     trackKey = key,
                     lines = parsed,
+                    rawSyncedLrc = cached.syncedLrc,
                     plainLyrics = cached.plainLyrics,
                     translatedLrc = cached.translatedLrc ?: buildTranslatedLrc(parsed),
                     activeLineIndex = if (parsed.isNotEmpty()) 0 else -1,
@@ -197,10 +202,12 @@ class LyricsRepository(
             }
         }
 
-        // 2) Fetch from LRCLIB via OkHttp (/api/get -> /api/search)
+        // 2) Fetch from LRCLIB via OkHttp (/api/get with album -> /api/search preferring synced ±12s)
         val durationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
-        val exactJson = fetchExactLrclib(cleanTitle, cleanArtist, durationSec)
-        val payload = exactJson ?: fetchSearchLrclib(cleanTitle, cleanArtist, durationSec)
+        val exactJson = fetchExactLrclib(cleanTitle, cleanArtist, cleanAlbum, durationSec)
+        val payload = exactJson?.takeIf { it.optString("syncedLyrics", "").isNotBlank() && it.optString("syncedLyrics") != "null" }
+            ?: fetchSearchLrclib(cleanTitle, cleanArtist, durationSec)
+            ?: exactJson
 
         if (payload == null) {
             val notFound = LyricsState(trackKey = key)
@@ -220,7 +227,7 @@ class LyricsRepository(
         }
         val translatedLrc = buildTranslatedLrc(parsed)
 
-        // 3) Persist to Room DB for offline availability
+        // 3) Persist to Room DB for offline availability (preserving raw Enhanced LRC tags)
         if (dao != null && (syncedRaw != null || plainRaw != null || instrumental)) {
             runCatching {
                 dao.upsert(
@@ -242,6 +249,7 @@ class LyricsRepository(
         val next = LyricsState(
             trackKey = key,
             lines = parsed,
+            rawSyncedLrc = syncedRaw,
             plainLyrics = plainRaw,
             translatedLrc = translatedLrc,
             activeLineIndex = if (parsed.isNotEmpty()) 0 else -1,
@@ -278,7 +286,11 @@ class LyricsRepository(
         for (rawLine in lrcContent.lineSequence()) {
             val matches = LRC_TIME_REGEX.findAll(rawLine).toList()
             if (matches.isEmpty()) continue
-            val lyricText = rawLine.replace(LRC_TIME_REGEX, "").trim()
+            val lyricText = rawLine
+                .replace(LRC_TIME_REGEX, "")
+                .replace(ENHANCED_WORD_TIME_REGEX, "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
             if (lyricText.isEmpty()) continue
             for (m in matches) {
                 val mins = m.groupValues[1].toLongOrNull() ?: 0L
@@ -299,16 +311,35 @@ class LyricsRepository(
 
     private fun cleanQueryTerm(raw: String): String {
         return raw
-            .replace(Regex("\\s*[\\[(](?:feat\\.?|ft\\.?|official|30s preview|remix|audio|video)[^\\])]*[\\])]", RegexOption.IGNORE_CASE), "")
+            .replace(
+                Regex(
+                    "\\s*[\\[(](?:feat\\.?|ft\\.?|featuring|explicit|clean|remaster(?:ed)?|deluxe|bonus|official|30s preview|remix|audio|video|hd|4k)[^\\])]*[\\])]",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
+            .replace(Regex("\\s+(?:feat\\.?|ft\\.?|featuring)\\s+.+$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*-\\s*(?:radio edit|remaster(?:ed)?(?:\\s*\\d{4})?|explicit|clean|single version|album version)$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s+"), " ")
             .trim()
     }
 
-    private fun fetchExactLrclib(title: String, artist: String, durationSec: Int): JSONObject? {
+    private fun cleanAlbumTerm(raw: String): String {
+        val cleaned = cleanQueryTerm(raw)
+        if (cleaned.isBlank()) return ""
+        val lower = cleaned.lowercase()
+        return if (lower == "single" || lower == "unknown album" || lower.startsWith("audius") || lower.startsWith("youtube")) "" else cleaned
+    }
+
+    private fun fetchExactLrclib(title: String, artist: String, album: String, durationSec: Int): JSONObject? {
         val qs = buildString {
             append("track_name=").append(URLEncoder.encode(title, "UTF-8"))
             if (artist.isNotBlank()) {
                 append("&artist_name=").append(URLEncoder.encode(artist, "UTF-8"))
+            }
+            if (album.isNotBlank()) {
+                append("&album_name=").append(URLEncoder.encode(album, "UTF-8"))
             }
             if (durationSec >= 35) {
                 append("&duration=").append(durationSec)
@@ -331,12 +362,14 @@ class LyricsRepository(
             var bestScore = Int.MIN_VALUE
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                var score = 0
-                if (obj.optString("syncedLyrics", "").isNotBlank()) score += 50
+                val hasSynced = obj.optString("syncedLyrics", "").let { it.isNotBlank() && it != "null" }
+                val hasPlain = obj.optString("plainLyrics", "").let { it.isNotBlank() && it != "null" }
+                if (!hasSynced && !hasPlain) continue
+                var score = if (hasSynced) 80 else 15
                 val d = obj.optInt("duration", 0)
                 if (durationSec > 0 && d > 0) {
                     val diff = abs(d - durationSec)
-                    score -= diff
+                    score += if (diff <= 12) (40 - diff * 2) else -(diff * 2)
                 }
                 if (score > bestScore) {
                     bestScore = score

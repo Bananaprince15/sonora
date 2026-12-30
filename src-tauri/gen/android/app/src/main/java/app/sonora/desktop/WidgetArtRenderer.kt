@@ -30,12 +30,12 @@ import kotlin.math.min
 
 /**
  * Off-main-thread bitmap renderer & memory-safe LRU cache for:
- * 1) 4x2 Liquid Glass AppWidget backgrounds and 160x160 rounded album artwork
- * 2) 512x512 center-cropped artwork Bitmaps for Media3 MediaSession (Lock Screen, Notification, Bluetooth AVRCP)
+ * 1) 4x2 Liquid Glass AppWidget backgrounds and 240x240 rounded album artwork
+ * 2) 720x720 center-cropped artwork Bitmaps for Media3 MediaSession (Lock Screen, Notification, Bluetooth AVRCP)
  */
 object WidgetArtRenderer {
 
-    private const val MAX_CACHE_BYTES = 6 * 1024 * 1024 // 6 MB cap
+    private const val MAX_CACHE_BYTES = 10 * 1024 * 1024 // 10 MB cap
 
     private val bitmapCache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -48,9 +48,9 @@ object WidgetArtRenderer {
             if (!cached.isRecycled) return cached
         }
 
-        val raw = decodeRawBitmap(context, artworkUri) ?: return null
+        val (raw, cropLetterbox) = decodeBestRawBitmap(context, artworkUri, sizePx) ?: return null
         return try {
-            val cropped = centerCropSquare(raw, sizePx)
+            val cropped = centerCropSquare(raw, sizePx, cropLetterbox)
             if (cropped !== raw) raw.recycle()
             bitmapCache.put(key, cropped)
             cropped
@@ -58,6 +58,46 @@ object WidgetArtRenderer {
             if (!raw.isRecycled) raw.recycle()
             null
         }
+    }
+
+    private fun decodeBestRawBitmap(context: Context, uriStr: String, sizePx: Int): Pair<Bitmap, Boolean>? {
+        val trimmed = uriStr.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            val primarySlot = if (sizePx >= 600) ArtworkSlot.LOCK_SCREEN else ArtworkSlot.WIDGET
+            val candidates = linkedSetOf<String>()
+            ArtworkUrlResolver.resolve(trimmed, primarySlot)?.let { candidates.add(it) }
+            if (trimmed.contains("mzstatic.com", ignoreCase = true)) {
+                ArtworkUrlResolver.resolve(trimmed, ArtworkSlot.HERO_FALLBACK)?.let { candidates.add(it) }
+            }
+            if (ArtworkUrlResolver.isYouTubeThumbnail(trimmed)) {
+                candidates.addAll(ArtworkUrlResolver.getYouTubeCandidates(trimmed))
+            }
+            candidates.add(trimmed)
+
+            for (cand in candidates) {
+                val bmp = decodeRawBitmap(context, cand)
+                if (bmp != null) {
+                    val crop = ArtworkUrlResolver.isLetterboxedYouTubeFallback(cand)
+                    return bmp to crop
+                }
+            }
+            return null
+        }
+
+        // Prefer 1200x1200 embedded/MediaStore cover art for local audio content:// URIs
+        if (trimmed.startsWith("content://") &&
+            (trimmed.contains("/audio/", ignoreCase = true) || trimmed.contains("externalstorage", ignoreCase = true))
+        ) {
+            val hiRes = SonoraLocalMusicScanner.extractHighResLocalArtworkBitmap(
+                context,
+                Uri.parse(trimmed),
+                maxSide = 1200
+            )
+            if (hiRes != null) return hiRes to false
+        }
+
+        val fallback = decodeRawBitmap(context, trimmed) ?: return null
+        return fallback to false
     }
 
     private fun decodeRawBitmap(context: Context, uriStr: String): Bitmap? {
@@ -99,10 +139,15 @@ object WidgetArtRenderer {
         }
     }
 
-    private fun centerCropSquare(source: Bitmap, targetPx: Int): Bitmap {
-        val side = min(source.width, source.height).coerceAtLeast(1)
+    private fun centerCropSquare(source: Bitmap, targetPx: Int, cropLetterbox: Boolean = false): Bitmap {
+        val ratio = source.width.toFloat() / source.height.coerceAtLeast(1).toFloat()
+        val trimBars = cropLetterbox && kotlin.math.abs(ratio - 1.333f) < 0.08f
+        val barPx = if (trimBars) (source.height * 0.125f).toInt() else 0
+        val usableTop = barPx.coerceAtMost(source.height / 4)
+        val usableH = (source.height - usableTop * 2).coerceAtLeast(1)
+        val side = min(source.width, usableH).coerceAtLeast(1)
         val left = ((source.width - side) / 2).coerceAtLeast(0)
-        val top = ((source.height - side) / 2).coerceAtLeast(0)
+        val top = (usableTop + (usableH - side) / 2).coerceAtLeast(0)
         val srcRect = Rect(left, top, left + side, top + side)
         val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
@@ -111,7 +156,7 @@ object WidgetArtRenderer {
         return out
     }
 
-    fun renderRoundedArtwork(source: Bitmap, sizePx: Int = 160, cornerRadiusPx: Float = 26f): Bitmap {
+    fun renderRoundedArtwork(source: Bitmap, sizePx: Int = 240, cornerRadiusPx: Float = 36f): Bitmap {
         val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val rect = RectF(1f, 1f, sizePx - 1f, sizePx - 1f)
@@ -210,8 +255,8 @@ object WidgetArtRenderer {
 }
 
 /**
- * Media3 BitmapLoader producing 512x512 center-cropped bitmaps for Lock Screen,
- * Notification Shade, and Bluetooth AVRCP / Android Auto.
+ * Media3 BitmapLoader producing 720x720 center-cropped bitmaps for Lock Screen,
+ * Notification Shade, and Bluetooth AVRCP / Android Auto (within safe binder limits).
  */
 @OptIn(UnstableApi::class)
 class SonoraBitmapLoader(private val context: Context) : BitmapLoader {
@@ -231,11 +276,16 @@ class SonoraBitmapLoader(private val context: Context) : BitmapLoader {
                     return@launch
                 }
                 val side = min(raw.width, raw.height).coerceAtLeast(1)
-                val out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+                val out = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888)
                 val c = Canvas(out)
                 val left = ((raw.width - side) / 2).coerceAtLeast(0)
                 val top = ((raw.height - side) / 2).coerceAtLeast(0)
-                c.drawBitmap(raw, Rect(left, top, left + side, top + side), Rect(0, 0, 512, 512), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                c.drawBitmap(
+                    raw,
+                    Rect(left, top, left + side, top + side),
+                    Rect(0, 0, 720, 720),
+                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                )
                 raw.recycle()
                 future.set(out)
             } catch (err: Throwable) {
@@ -249,7 +299,7 @@ class SonoraBitmapLoader(private val context: Context) : BitmapLoader {
         val future = SettableFuture.create<Bitmap>()
         loaderScope.launch {
             try {
-                val bmp = WidgetArtRenderer.loadCenterCroppedBitmap(context, uri.toString(), 512)
+                val bmp = WidgetArtRenderer.loadCenterCroppedBitmap(context, uri.toString(), 720)
                 if (bmp != null) {
                     future.set(bmp)
                 } else {

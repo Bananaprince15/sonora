@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, Disc3, Download, Heart, Loader2, Pin, Play, Settings, X } from 'lucide-react';
+import { ProgressiveHeroArtwork } from '@/components/media/ProgressiveHeroArtwork';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
@@ -267,22 +268,27 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                     transition: pullZoom === 0 ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
                   }}
                 >
-                  {meta?.artworkUrl ? (
-                    <img src={meta.artworkUrl} alt={meta.title} />
-                  ) : (
-                    <div
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        backgroundColor: '#141418',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Disc3 size={54} color="rgba(255,255,255,0.32)" />
-                    </div>
-                  )}
+                  <ProgressiveHeroArtwork
+                    src={meta?.artworkUrl}
+                    canonicalId={meta?.collectionId}
+                    title={meta?.title}
+                    artist={meta?.artist}
+                    alt={meta?.title ?? album.title}
+                    fallback={
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          backgroundColor: '#141418',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Disc3 size={54} color="rgba(255,255,255,0.32)" />
+                      </div>
+                    }
+                  />
                 </div>
                 <div
                   aria-hidden="true"

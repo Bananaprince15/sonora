@@ -231,8 +231,8 @@ object SonoraLocalMusicScanner {
         if (albumThumbCache.size >= 450) return null
 
         try {
-            val bmp = context.contentResolver.loadThumbnail(audioUri, Size(240, 240), null)
-            val encoded = bitmapToDataUrl(bmp)
+            val bmp = context.contentResolver.loadThumbnail(audioUri, Size(300, 300), null)
+            val encoded = bitmapToDataUrl(bmp, quality = 80)
             albumThumbCache[key] = encoded
             return encoded
         } catch (_: Throwable) {
@@ -241,19 +241,88 @@ object SonoraLocalMusicScanner {
         }
     }
 
-    private fun encodeScaledJpegDataUrl(rawBytes: ByteArray): String? {
-        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return null
-        val maxSide = 240
-        val ratio = minOf(maxSide.toFloat() / decoded.width.coerceAtLeast(1), maxSide.toFloat() / decoded.height.coerceAtLeast(1), 1.0f)
-        val targetW = (decoded.width * ratio).toInt().coerceAtLeast(1)
-        val targetH = (decoded.height * ratio).toInt().coerceAtLeast(1)
-        val scaled = if (ratio < 1.0f) Bitmap.createScaledBitmap(decoded, targetW, targetH, true) else decoded
-        return bitmapToDataUrl(scaled)
+    /**
+     * Extracts full high-resolution cover artwork for Now Playing / Lock Screen / Album Detail.
+     * Prefers embedded picture bytes from `MediaMetadataRetriever` before falling back to
+     * `ContentResolver.loadThumbnail` at `maxSide x maxSide` (Android 10+).
+     */
+    fun extractHighResLocalArtworkBitmap(
+        context: Context,
+        audioUri: Uri,
+        maxSide: Int = 1200
+    ): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, audioUri)
+            retriever.embeddedPicture?.let { bytes ->
+                decodeScaledBitmap(bytes, maxSide)?.let { return it }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+
+        return try {
+            context.contentResolver.loadThumbnail(audioUri, Size(maxSide, maxSide), null)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
-    private fun bitmapToDataUrl(bitmap: Bitmap): String {
+    fun extractHighResLocalArtworkDataUrl(
+        context: Context,
+        audioUri: Uri,
+        maxSide: Int = 1200
+    ): String? {
+        val bmp = extractHighResLocalArtworkBitmap(context, audioUri, maxSide) ?: return null
+        return try {
+            bitmapToDataUrl(bmp, quality = 88)
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    private fun decodeScaledBitmap(rawBytes: ByteArray, maxSide: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > maxSide * 2 || bounds.outHeight / sampleSize > maxSide * 2) {
+            sampleSize *= 2
+        }
+        val decoded = BitmapFactory.decodeByteArray(
+            rawBytes,
+            0,
+            rawBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        ) ?: return null
+        val ratio = minOf(
+            maxSide.toFloat() / decoded.width.coerceAtLeast(1),
+            maxSide.toFloat() / decoded.height.coerceAtLeast(1),
+            1.0f
+        )
+        if (ratio >= 1.0f) return decoded
+        val targetW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+        val targetH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+        if (scaled !== decoded) decoded.recycle()
+        return scaled
+    }
+
+    private fun encodeScaledJpegDataUrl(rawBytes: ByteArray): String? {
+        val scaled = decodeScaledBitmap(rawBytes, maxSide = 300) ?: return null
+        return try {
+            bitmapToDataUrl(scaled, quality = 80)
+        } finally {
+            if (!scaled.isRecycled) scaled.recycle()
+        }
+    }
+
+    private fun bitmapToDataUrl(bitmap: Bitmap, quality: Int = 80): String {
         val baos = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 76, baos)
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
         val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
         return "data:image/jpeg;base64,$b64"
     }

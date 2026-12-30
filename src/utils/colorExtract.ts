@@ -207,7 +207,7 @@ export function extractArtworkPalette(
   artworkPath: string | null | undefined,
   fallbackSeed: string
 ): Promise<AmbientPalette> {
-  const resolved = resolveArtworkSrc(artworkPath);
+  const resolved = resolveArtworkSrc(artworkPath, 'thumb');
   const cacheKey = resolved ?? `seed:${fallbackSeed}`;
   const cached = PALETTE_CACHE.get(cacheKey);
   if (cached) return Promise.resolve(cached);

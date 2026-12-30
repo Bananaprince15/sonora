@@ -99,10 +99,10 @@ object OpenSubsonicClient {
         return "${cfg.serverUrl}/rest/stream?id=$encId&format=raw&${buildAuthQuery(cfg.username, cfg.password)}"
     }
 
-    fun buildCoverArtUrl(cfg: OpenSubsonicConfig, coverArtId: String?): String? {
+    fun buildCoverArtUrl(cfg: OpenSubsonicConfig, coverArtId: String?, size: Int = 1200): String? {
         if (coverArtId.isNullOrBlank()) return null
         val encId = URLEncoder.encode(coverArtId, "UTF-8")
-        return "${cfg.serverUrl}/rest/getCoverArt?id=$encId&size=600&${buildAuthQuery(cfg.username, cfg.password)}"
+        return "${cfg.serverUrl}/rest/getCoverArt?id=$encId&size=$size&${buildAuthQuery(cfg.username, cfg.password)}"
     }
 
     private fun normalize(s: String): String {
@@ -268,7 +268,7 @@ object OpenSubsonicClient {
                                 put("artist", a.optString("artist", "Unknown Artist"))
                                 put("songCount", a.optInt("songCount", 0))
                                 put("year", a.optInt("year", 0).takeIf { it > 0 } ?: JSONObject.NULL)
-                                put("artworkUrl", buildCoverArtUrl(cfg, a.optString("coverArt", id)) ?: JSONObject.NULL)
+                                put("artworkUrl", buildCoverArtUrl(cfg, a.optString("coverArt", id), size = 400) ?: JSONObject.NULL)
                             })
                         }
                     }
@@ -291,7 +291,7 @@ object OpenSubsonicClient {
                                 put("id", id)
                                 put("name", p.optString("name", "Playlist"))
                                 put("songCount", p.optInt("songCount", 0))
-                                put("artworkUrl", buildCoverArtUrl(cfg, p.optString("coverArt", id)) ?: JSONObject.NULL)
+                                put("artworkUrl", buildCoverArtUrl(cfg, p.optString("coverArt", id), size = 400) ?: JSONObject.NULL)
                             })
                         }
                     }

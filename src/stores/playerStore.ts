@@ -120,6 +120,7 @@ export interface PlayerState {
   currentTrack: Track | null;
   status: PlaybackStatus;
   positionMs: number;
+  positionSyncPerfMs: number;
   bufferedPositionMs: number;
   durationMs: number;
   audioQualityLabel: string | null;
@@ -236,6 +237,12 @@ export interface PlayerState {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
+}
+
+function nowPerfMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
 }
 
 function isNetworkStreamUri(uri?: string | null): boolean {
@@ -412,6 +419,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentTrack: null,
   status: 'stopped',
   positionMs: 0,
+  positionSyncPerfMs: 0,
   bufferedPositionMs: 0,
   durationMs: 0,
   audioQualityLabel: null,
@@ -521,6 +529,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTrack: track,
       durationMs: track.durationMs,
       positionMs: 0,
+      positionSyncPerfMs: nowPerfMs(),
       playbackError: null,
       activeTrackInstanceId: s.activeTrackInstanceId + 1,
       status: autoPlay ? 'playing' : 'paused',
@@ -531,7 +540,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setQueue: (tracks, startIndex = 0, autoPlay = true) => {
     if (tracks.length === 0) {
-      set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0, playbackError: null });
+      set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0, positionSyncPerfMs: nowPerfMs(), playbackError: null });
       youtubePlayer.stop();
       if (androidBridge.isAndroid()) androidBridge.stop();
       else androidBridge.stopDesktopStream();
@@ -546,6 +555,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTrack: chosen,
       durationMs: chosen?.durationMs ?? 0,
       positionMs: 0,
+      positionSyncPerfMs: nowPerfMs(),
       playbackError: null,
       activeTrackInstanceId: chosen ? s.activeTrackInstanceId + 1 : s.activeTrackInstanceId,
       status: chosen ? (autoPlay ? 'playing' : 'paused') : 'stopped',
@@ -645,7 +655,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   clearQueue: () => {
-    set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0 });
+    set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0, positionSyncPerfMs: nowPerfMs() });
     youtubePlayer.stop();
     if (androidBridge.isAndroid()) androidBridge.stop();
     else androidBridge.stopDesktopStream();
@@ -657,7 +667,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const ytActive = isYouTubeTrack(s.currentTrack);
 
     if (s.status === 'playing') {
-      set({ status: 'paused' });
+      set({ status: 'paused', positionSyncPerfMs: nowPerfMs() });
       if (ytActive) {
         youtubePlayer.pause();
       } else if (androidBridge.isAndroid()) {
@@ -668,7 +678,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         void tauriClient.audioPause();
       }
     } else {
-      set({ status: 'playing' });
+      set({ status: 'playing', positionSyncPerfMs: nowPerfMs() });
       if (ytActive) {
         youtubePlayer.play();
       } else if (androidBridge.isAndroid()) {
@@ -683,10 +693,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  setStatus: (status) => set({ status }),
+  setStatus: (status) => set({ status, positionSyncPerfMs: nowPerfMs() }),
 
   stop: () => {
-    set({ status: 'stopped', positionMs: 0 });
+    set({ status: 'stopped', positionMs: 0, positionSyncPerfMs: nowPerfMs() });
     youtubePlayer.stop();
     if (androidBridge.isAndroid()) {
       androidBridge.stop();
@@ -877,7 +887,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const s = get();
     const maxDur = s.durationMs > 0 ? s.durationMs : Math.max(0, positionMs);
     const clamped = clamp(Math.round(positionMs), 0, maxDur);
-    set({ positionMs: clamped });
+    set({ positionMs: clamped, positionSyncPerfMs: nowPerfMs() });
     if (isYouTubeTrack(s.currentTrack)) {
       youtubePlayer.seekTo(clamped);
     } else if (androidBridge.isAndroid()) {
@@ -944,7 +954,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setPlaybackSpeed: (speed) => {
     const clamped = clamp(Number(speed.toFixed(2)), 0.5, 2.0);
-    set({ playbackSpeed: clamped });
+    set({ playbackSpeed: clamped, positionSyncPerfMs: nowPerfMs() });
     youtubePlayer.updateParams(get().volume, get().muted, clamped);
     if (androidBridge.isAndroid()) {
       androidBridge.setSpeed(clamped);
@@ -1145,9 +1155,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         sleepTimerEndAtMs: _stea,
         ...rest
       } = patch;
+      const clockChanged =
+        patch.positionMs !== undefined ||
+        patch.status !== undefined ||
+        patch.playbackSpeed !== undefined ||
+        patch.durationMs !== undefined;
       return {
         ...s,
         ...rest,
+        positionSyncPerfMs: clockChanged ? nowPerfMs() : s.positionSyncPerfMs,
         queueIndex: nextQueueIdx,
         currentTrack: nextCurrent,
         sleepTimerEndAt: nextSleepEndAt,

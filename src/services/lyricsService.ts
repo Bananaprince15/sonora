@@ -1,9 +1,16 @@
 import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import type { Track } from '@/types/domain';
-import type { LyricLineIpc, LyricsRecordIpc } from '@/types/ipc';
+import type { LyricLineIpc, LyricsRecordIpc, LyricWordCue } from '@/types/ipc';
 
 const CUSTOM_LYRICS_STORAGE_PREFIX = 'sonora.lyrics.v1.';
+
+export interface ComputedLyricLine {
+  timeMs: number;
+  endMs: number;
+  text: string;
+  words: LyricWordCue[];
+}
 
 interface LrclibJsonItem {
   trackName?: string;
@@ -55,7 +62,88 @@ export function cleanLyricsAlbum(raw: string): string {
   return cleaned;
 }
 
-/** Parses standard `[mm:ss.xx]` or `[mm:ss.xxx]` LRC lines into sorted millisecond cues. */
+function parseTimestampFracMs(frac: string): number {
+  if (frac.length === 1) return Number(frac) * 100;
+  if (frac.length === 2) return Number(frac) * 10;
+  return Number(frac.slice(0, 3));
+}
+
+function parseEnhancedWordCues(content: string, lineStartMs: number): {
+  cleanText: string;
+  words?: LyricWordCue[];
+} {
+  const wordTagRegex = /<(\d{1,3}):(\d{1,2})(?:\.(\d{1,3}))?>/g;
+  if (!wordTagRegex.test(content)) {
+    return { cleanText: content.trim() };
+  }
+  wordTagRegex.lastIndex = 0;
+
+  const markers: { timeMs: number; start: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = wordTagRegex.exec(content)) !== null) {
+    const mins = Number(m[1] ?? 0);
+    const secs = Number(m[2] ?? 0);
+    const ms = parseTimestampFracMs(m[3] ?? '0');
+    markers.push({
+      timeMs: mins * 60_000 + secs * 1000 + ms,
+      start: m.index,
+      end: m.index + m[0].length,
+    });
+  }
+
+  const rawWords: { text: string; startMs: number }[] = [];
+  // Text appearing before the very first inline <mm:ss.xx> tag belongs to lineStartMs
+  const leading = content.slice(0, markers[0]?.start ?? 0).trim();
+  if (leading) {
+    for (const token of leading.split(/\s+/).filter(Boolean)) {
+      rawWords.push({ text: token, startMs: lineStartMs });
+    }
+  }
+
+  for (let i = 0; i < markers.length; i++) {
+    const cur = markers[i];
+    if (!cur) continue;
+    const nextStart = markers[i + 1]?.start ?? content.length;
+    const segment = content.slice(cur.end, nextStart).trim();
+    if (!segment) continue;
+    const tokens = segment.split(/\s+/).filter(Boolean);
+    if (tokens.length === 1) {
+      rawWords.push({ text: tokens[0]!, startMs: cur.timeMs });
+    } else {
+      const nextMarkerMs = markers[i + 1]?.timeMs ?? cur.timeMs + Math.max(400, segment.length * 80);
+      const totalChars = Math.max(1, tokens.reduce((sum, tok) => sum + tok.length, 0));
+      let cursorMs = cur.timeMs;
+      const span = Math.max(tokens.length * 90, nextMarkerMs - cur.timeMs);
+      for (const tok of tokens) {
+        rawWords.push({ text: tok, startMs: Math.round(cursorMs) });
+        cursorMs += (tok.length / totalChars) * span;
+      }
+    }
+  }
+
+  const cleanText = content.replace(wordTagRegex, '').replace(/\s+/g, ' ').trim();
+  if (rawWords.length === 0) {
+    return { cleanText };
+  }
+
+  const words: LyricWordCue[] = rawWords.map((w, idx) => {
+    const nextStart = rawWords[idx + 1]?.startMs;
+    const fallbackEnd = w.startMs + Math.min(900, Math.max(180, w.text.length * 95));
+    const endMs = nextStart !== undefined && nextStart > w.startMs ? nextStart : fallbackEnd;
+    return {
+      text: w.text,
+      startMs: w.startMs,
+      endMs: Math.max(w.startMs + 60, endMs),
+    };
+  });
+
+  return { cleanText, words };
+}
+
+/**
+ * Parses standard `[mm:ss.xx]`/`[mm:ss.xxx]` AND Enhanced LRC `<mm:ss.xx>` word-synced lines
+ * into sorted millisecond cues. Only attaches `words` when inline word tags are present.
+ */
 export function parseLrcClient(lrc: string): LyricLineIpc[] {
   const lines: LyricLineIpc[] = [];
   const tagRegex = /\[(\d{1,3}):(\d{1,2})(?:\.(\d{1,3}))?\]/g;
@@ -69,24 +157,93 @@ export function parseLrcClient(lrc: string): LyricLineIpc[] {
     while ((match = tagRegex.exec(trimmed)) !== null) {
       const mins = Number(match[1] ?? 0);
       const secs = Number(match[2] ?? 0);
-      const frac = match[3] ?? '0';
-      const ms =
-        frac.length === 1
-          ? Number(frac) * 100
-          : frac.length === 2
-            ? Number(frac) * 10
-            : Number(frac.slice(0, 3));
+      const ms = parseTimestampFracMs(match[3] ?? '0');
       timestamps.push(mins * 60_000 + secs * 1000 + ms);
     }
     if (timestamps.length === 0) continue;
-    const text = trimmed.replace(tagRegex, '').trim();
+    const rawContent = trimmed.replace(tagRegex, '').trim();
     for (const timeMs of timestamps) {
-      lines.push({ timeMs, text });
+      const { cleanText, words } = parseEnhancedWordCues(rawContent, timeMs);
+      if (words && words.length > 0 && timestamps.length === 1) {
+        lines.push({ timeMs, text: cleanText, words });
+      } else {
+        lines.push({ timeMs, text: cleanText });
+      }
     }
   }
 
   lines.sort((a, b) => a.timeMs - b.timeMs);
   return lines;
+}
+
+/**
+ * Computes per-word millisecond timings for Apple Music-style left-to-right glow illumination.
+ * Uses exact Enhanced LRC `<mm:ss.xx>` word cues when present, otherwise character-weighted timing:
+ * `lineEndMs = min(nextLineStartMs - 80, lineStartMs + clamp(charCount * 95, 1800, 6500))`.
+ */
+export function computeLineWordTimings(
+  lines: LyricLineIpc[],
+  durationMs: number
+): ComputedLyricLine[] {
+  return lines.map((line, idx) => {
+    const lineStartMs = Math.max(0, line.timeMs);
+    const nextLine = lines[idx + 1];
+    const cleanText = line.text.trim();
+    const charCount = cleanText.length;
+    const naturalEndMs = lineStartMs + Math.min(6500, Math.max(1800, charCount * 95));
+    const boundedByNext =
+      nextLine !== undefined ? Math.max(lineStartMs + 220, nextLine.timeMs - 80) : undefined;
+    const boundedByDuration =
+      durationMs > lineStartMs ? Math.max(lineStartMs + 220, durationMs) : undefined;
+
+    let lineEndMs = naturalEndMs;
+    if (boundedByNext !== undefined) lineEndMs = Math.min(lineEndMs, boundedByNext);
+    if (boundedByDuration !== undefined) lineEndMs = Math.min(lineEndMs, boundedByDuration);
+    lineEndMs = Math.max(lineStartMs + 200, Math.round(lineEndMs));
+
+    if (line.words && line.words.length > 0) {
+      const normalizedWords = line.words.map((w, wIdx) => {
+        const nextWord = line.words?.[wIdx + 1];
+        const startMs = Math.max(lineStartMs, w.startMs);
+        const endMs = nextWord
+          ? Math.max(startMs + 60, Math.min(lineEndMs, nextWord.startMs))
+          : Math.max(startMs + 60, Math.max(w.endMs, Math.min(lineEndMs, w.endMs)));
+        return { text: w.text, startMs, endMs };
+      });
+      const lastWordEnd = normalizedWords[normalizedWords.length - 1]?.endMs ?? lineEndMs;
+      return {
+        timeMs: lineStartMs,
+        endMs: Math.max(lineEndMs, lastWordEnd),
+        text: line.text,
+        words: normalizedWords,
+      };
+    }
+
+    const tokens = cleanText.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) {
+      return {
+        timeMs: lineStartMs,
+        endMs: lineEndMs,
+        text: line.text,
+        words: [{ text: '♪', startMs: lineStartMs, endMs: lineEndMs }],
+      };
+    }
+
+    const weights = tokens.map((t) => Math.max(1, t.length + 0.35));
+    const totalWeight = weights.reduce((acc, v) => acc + v, 0);
+    const spanMs = Math.max(200, lineEndMs - lineStartMs);
+    let cursor = lineStartMs;
+    const words: LyricWordCue[] = tokens.map((tok, tIdx) => {
+      const isLast = tIdx === tokens.length - 1;
+      const wStart = Math.round(cursor);
+      const portion = (weights[tIdx]! / totalWeight) * spanMs;
+      cursor += portion;
+      const wEnd = isLast ? lineEndMs : Math.max(wStart + 50, Math.round(cursor));
+      return { text: tok, startMs: wStart, endMs: Math.min(lineEndMs, Math.max(wStart + 40, wEnd)) };
+    });
+
+    return { timeMs: lineStartMs, endMs: lineEndMs, text: line.text, words };
+  });
 }
 
 function hasUsableLyrics(item: LrclibJsonItem): boolean {
@@ -105,8 +262,9 @@ export function scoreLrclibCandidate(
 ): number {
   if (!hasUsableLyrics(cand)) return -10_000;
   let score = 0;
-  if (cand.syncedLyrics?.trim()) score += 45;
-  else if (cand.plainLyrics?.trim()) score += 20;
+  const hasSynced = Boolean(cand.syncedLyrics?.trim());
+  if (hasSynced) score += 70;
+  else if (cand.plainLyrics?.trim()) score += 18;
 
   const tTarget = titleClean.toLowerCase();
   const aTarget = artistClean.toLowerCase();
@@ -114,15 +272,22 @@ export function scoreLrclibCandidate(
   const candA = (cand.artistName ?? '').toLowerCase();
 
   if (tTarget) {
-    if (candT === tTarget) score += 40;
-    else if (candT.includes(tTarget) || tTarget.includes(candT)) score += 22;
+    if (candT === tTarget) score += 45;
+    else if (candT.includes(tTarget) || tTarget.includes(candT)) score += 24;
   }
   if (aTarget) {
-    if (candA === aTarget) score += 35;
-    else if (candA.includes(aTarget) || aTarget.includes(candA)) score += 20;
+    if (candA === aTarget) score += 40;
+    else if (candA.includes(aTarget) || aTarget.includes(candA)) score += 22;
   }
   if (fullDurationSecs >= 45 && typeof cand.duration === 'number') {
-    score -= Math.min(45, Math.abs(Math.round(cand.duration) - fullDurationSecs));
+    const diff = Math.abs(Math.round(cand.duration) - fullDurationSecs);
+    if (hasSynced && diff <= 12) {
+      score += 36 - diff * 2;
+    } else if (diff <= 12) {
+      score += 18 - diff;
+    } else {
+      score -= Math.min(60, diff * 1.5);
+    }
   }
   return score;
 }
@@ -183,6 +348,7 @@ export async function resolveLyricsForTrack(
             isInstrumental?: boolean;
             plainLyrics?: string | null;
             translatedLrc?: string | null;
+            rawSyncedLrc?: string | null;
             source?: string;
             fromCache?: boolean;
             lines?: Array<{ timeMs: number; text: string }>;
@@ -195,11 +361,19 @@ export async function resolveLyricsForTrack(
           resolve({ record: null, syncedLines: [] });
           return;
         }
-        const syncedLines: LyricLineIpc[] = Array.isArray(detail.lines)
-          ? detail.lines.map((l) => ({ timeMs: Number(l.timeMs ?? 0), text: String(l.text ?? '') }))
-          : [];
+        const rawSynced = typeof detail.rawSyncedLrc === 'string' && detail.rawSyncedLrc.trim()
+          ? detail.rawSyncedLrc.trim()
+          : null;
+        const parsedFromRaw = rawSynced ? parseLrcClient(rawSynced) : [];
+        const syncedLines: LyricLineIpc[] =
+          parsedFromRaw.length > 0
+            ? parsedFromRaw
+            : Array.isArray(detail.lines)
+              ? detail.lines.map((l) => ({ timeMs: Number(l.timeMs ?? 0), text: String(l.text ?? '') }))
+              : [];
         const reconstructedLrc =
-          syncedLines.length > 0
+          rawSynced ??
+          (syncedLines.length > 0
             ? syncedLines
                 .map((l) => {
                   const m = Math.floor(l.timeMs / 60000);
@@ -208,7 +382,7 @@ export async function resolveLyricsForTrack(
                   return `[${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}]${l.text}`;
                 })
                 .join('\n')
-            : null;
+            : null);
         resolve({
           record: {
             trackId: track.id,
@@ -232,10 +406,11 @@ export async function resolveLyricsForTrack(
 
       window.addEventListener('sonora:android-lyrics', onEvent);
       try {
-        const dispatched = androidBridge.loadNativeLyrics(
+        const dispatched = androidBridge.loadNativeLyricsWithAlbum(
           requestId,
           track.title,
           track.artistName,
+          cleanLyricsAlbum(track.albumTitle),
           track.fullDurationMs && track.fullDurationMs > track.durationMs ? track.fullDurationMs : track.durationMs,
           forceRefresh
         );

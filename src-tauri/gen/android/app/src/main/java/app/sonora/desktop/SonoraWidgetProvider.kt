@@ -43,8 +43,8 @@ class SonoraWidgetProvider : AppWidgetProvider() {
                     dominantHex = state.dominantHex,
                     vibrantHex = state.vibrantHex
                 )
-                val artBmp = WidgetArtRenderer.loadCenterCroppedBitmap(appCtx, state.artworkUrl, 160)?.let { raw ->
-                    WidgetArtRenderer.renderRoundedArtwork(raw, sizePx = 160, cornerRadiusPx = 26f)
+                val artBmp = WidgetArtRenderer.loadCenterCroppedBitmap(appCtx, state.artworkUrl, 240)?.let { raw ->
+                    WidgetArtRenderer.renderRoundedArtwork(raw, sizePx = 240, cornerRadiusPx = 36f)
                 }
 
                 val views = RemoteViews(appCtx.packageName, R.layout.widget_sonora_4x2).apply {

@@ -26,12 +26,19 @@ import {
 } from 'lucide-react';
 import { ExpandingScrubber } from '@/components/media/ExpandingScrubber';
 import { FluidMeshBackground } from '@/components/media/FluidMeshBackground';
-import { LyricsView } from '@/components/media/LyricsView';
+import {
+  IlluminatedLyricLine,
+  type IlluminatedLyricLineHandle,
+} from '@/components/media/IlluminatedLyricLine';
+import { formatSyncOffsetSec, LyricsSyncBar, LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
+import { ProgressiveHeroArtwork } from '@/components/media/ProgressiveHeroArtwork';
 import { Badge, Button, MarqueeText, Switch } from '@/components/ui';
 import { useGyroTilt } from '@/hooks/useGyroTilt';
+import { useLivePlaybackClock } from '@/hooks/useLivePlaybackClock';
 import { androidBridge } from '@/services/androidBridge';
+import { computeLineWordTimings } from '@/services/lyricsService';
 import { LYRICS_LANGUAGES } from '@/services/lyricsTranslationService';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useLyricsStore } from '@/stores/lyricsStore';
@@ -39,7 +46,6 @@ import { useNewYearStore } from '@/stores/newYearStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
-import { resolveArtworkSrc } from '@/utils/artwork';
 import { type AmbientPalette, DEFAULT_SONORA_PALETTE } from '@/utils/colorExtract';
 import { SONORA_SPRING, SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motion';
 
@@ -136,11 +142,14 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
   const [langPickerOpen, setLangPickerOpen] = useState(false);
+  const [syncBarOpen, setSyncBarOpen] = useState(false);
   const [errorExpanded, setErrorExpanded] = useState(false);
   const [swipeDir, setSwipeDir] = useState<number>(1);
   const [quickSeekFlash, setQuickSeekFlash] = useState<{ dir: 'back' | 'fwd'; seq: number } | null>(null);
   const lastHeroTapRef = React.useRef<{ time: number; side: 'back' | 'fwd' } | null>(null);
   const quickSeekTimerRef = React.useRef<number | null>(null);
+  const inlineLyricRef = React.useRef<IlluminatedLyricLineHandle | null>(null);
+  const lastInlineIdxRef = React.useRef<number>(-99);
 
   const lyricsTranslation = lyricsTranslateEnabled || romaniseLyrics;
   const lyricsPronunciation = lyricsPronunciationEnabled;
@@ -151,7 +160,13 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     5
   );
 
-  const { syncedLines, record: lyricsRecord } = useLyricsStore();
+  const {
+    syncedLines,
+    record: lyricsRecord,
+    syncOffsetMs,
+    adjustSyncOffsetMs,
+    resetSyncOffsetMs,
+  } = useLyricsStore();
 
   const sheetY = useMotionValue(0);
   const sheetRadius = useTransform(sheetY, [0, 220], [0, 28]);
@@ -166,6 +181,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
       setSoundSheetOpen(false);
       setOptionsMenuOpen(false);
       setLangPickerOpen(false);
+      setSyncBarOpen(false);
       setStageMode('artwork');
     }
   }, [open, sheetY]);
@@ -178,19 +194,58 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     };
   }, []);
 
-  const activeLineIdx = useMemo(() => {
+  const computedInlineLines = useMemo(
+    () => computeLineWordTimings(syncedLines, durationMs || currentTrack?.durationMs || 0),
+    [syncedLines, durationMs, currentTrack?.durationMs]
+  );
+
+  const resolveInlineIdx = (ms: number): number => {
     if (syncedLines.length === 0) return -1;
     let active = 0;
     for (let i = 0; i < syncedLines.length; i++) {
-      if ((syncedLines[i]?.timeMs ?? 0) <= positionMs) active = i;
+      if ((syncedLines[i]?.timeMs ?? 0) <= ms) active = i;
       else break;
     }
     return active;
-  }, [syncedLines, positionMs]);
+  };
+
+  const [inlineActiveIdx, setInlineActiveIdx] = useState<number>(() =>
+    resolveInlineIdx(Math.max(0, positionMs + syncOffsetMs))
+  );
+
+  const { getLivePositionMs: getInlineLiveMs } = useLivePlaybackClock({
+    active: open && stageMode === 'artwork' && !queueOpen && syncedLines.length > 0,
+    syncOffsetMs,
+    onFrame: (livePosMs) => {
+      const nextIdx = resolveInlineIdx(livePosMs);
+      if (nextIdx !== lastInlineIdxRef.current) {
+        lastInlineIdxRef.current = nextIdx;
+        setInlineActiveIdx(nextIdx);
+      }
+      inlineLyricRef.current?.updateProgress(livePosMs);
+    },
+  });
+
+  useEffect(() => {
+    const idx = resolveInlineIdx(getInlineLiveMs());
+    lastInlineIdxRef.current = idx;
+    setInlineActiveIdx(idx);
+    inlineLyricRef.current?.updateProgress(getInlineLiveMs());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncedLines, syncOffsetMs]);
+
+  useEffect(() => {
+    inlineLyricRef.current?.updateProgress(getInlineLiveMs());
+  }, [inlineActiveIdx, computedInlineLines, getInlineLiveMs]);
+
+  const activeComputedInlineLine =
+    computedInlineLines.length > 0 && inlineActiveIdx >= 0
+      ? computedInlineLines[inlineActiveIdx] ?? null
+      : null;
 
   const activeLyricText = useMemo(() => {
-    if (syncedLines.length > 0 && activeLineIdx >= 0) {
-      return syncedLines[activeLineIdx]?.text ?? '';
+    if (activeComputedInlineLine) {
+      return activeComputedInlineLine.text;
     }
     if (lyricsRecord?.plainLyrics) {
       const firstLine = lyricsRecord.plainLyrics
@@ -200,7 +255,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
       return firstLine ?? '';
     }
     return '';
-  }, [syncedLines, activeLineIdx, lyricsRecord]);
+  }, [activeComputedInlineLine, lyricsRecord]);
 
   const [nowTickMs, setNowTickMs] = useState(() => Date.now());
 
@@ -311,7 +366,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     return `${mins}:${String(secs).padStart(2, '0')}`;
   }, [sleepTimerMode, sleepTimerEndAt, nowTickMs]);
 
-  const fullArtUrl = resolveArtworkSrc(currentTrack?.artworkPath, 'full');
   const meshPalette = useMemo(
     () => (coloursFromCover ? palette : DEFAULT_SONORA_PALETTE),
     [coloursFromCover, palette]
@@ -679,17 +733,45 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     </button>
                   </div>
                 </div>
-                {lyricsRecord && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 4 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingLeft: 4, flexWrap: 'wrap' }}>
+                  {lyricsRecord ? (
                     <span className="sn-np-spec-badge">
                       {lyricsRecord.isSynced ? 'Synced' : 'Plain'} · {lyricsRecord.source.toUpperCase()}
                     </span>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    className={`sn-lyrics-sync-toggle ${syncBarOpen || syncOffsetMs !== 0 ? 'sn-lyrics-sync-toggle--active' : ''}`.trim()}
+                    aria-pressed={syncBarOpen}
+                    aria-label="Toggle lyrics sync offset adjuster"
+                    onClick={() => {
+                      androidBridge.haptic();
+                      setSyncBarOpen((v) => !v);
+                    }}
+                  >
+                    <span>Sync</span>
+                    {syncOffsetMs !== 0 && (
+                      <span className="sn-tabular">{formatSyncOffsetSec(syncOffsetMs)}</span>
+                    )}
+                  </button>
+                </div>
+                {syncBarOpen && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', paddingRight: 2 }}>
+                    <LyricsSyncBar
+                      syncOffsetMs={syncOffsetMs}
+                      onAdjust={adjustSyncOffsetMs}
+                      onReset={resetSyncOffsetMs}
+                    />
                   </div>
                 )}
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                   <LyricsView
                     cinematic
                     hideToolbar
+                    visible={open && stageMode === 'lyrics'}
+                    accentGlowRgba={meshPalette.glowRgba}
                     externalTranslation={lyricsTranslation}
                     externalPronunciation={lyricsPronunciation}
                     externalTargetLang={targetLang}
@@ -763,20 +845,23 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         transition={SHEET_SPRING}
                         style={{ width: '100%', height: '100%' }}
                       >
-                        {fullArtUrl ? (
-                          <img
-                            src={fullArtUrl}
-                            alt={currentTrack.albumTitle}
-                            className="sn-np-hero-frame__img"
-                            decoding="async"
-                          />
-                        ) : (
-                          <div className="sn-np-hero-frame__fallback">
-                            <Disc3 size={78} />
-                          </div>
-                        )}
+                        <ProgressiveHeroArtwork
+                          src={currentTrack.artworkPath}
+                          sourceUri={currentTrack.sourceUri}
+                          canonicalId={currentTrack.id}
+                          title={currentTrack.title}
+                          artist={currentTrack.artistName}
+                          alt={currentTrack.albumTitle}
+                          className="sn-np-hero-frame__img"
+                          fallback={
+                            <div className="sn-np-hero-frame__fallback">
+                              <Disc3 size={78} />
+                            </div>
+                          }
+                        />
                       </motion.div>
                     </AnimatePresence>
+                    <div aria-hidden="true" className="sn-hero-specular-edge" />
                     <div
                       aria-hidden="true"
                       style={{
@@ -859,7 +944,30 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       setStageMode('lyrics');
                     }}
                   >
-                    {activeLyricText || (isPlaying ? 'Tap for synced lyrics' : currentTrack.albumTitle)}
+                    {activeComputedInlineLine ? (
+                      <AnimatePresence mode="wait" initial={false}>
+                        <motion.span
+                          key={`${activeComputedInlineLine.timeMs}-${inlineActiveIdx}`}
+                          initial={motionSafe ? { opacity: 0, y: 6 } : { opacity: 1 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={motionSafe ? { opacity: 0, y: -5 } : { opacity: 0 }}
+                          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                          style={{ display: 'block', minWidth: 0, overflow: 'hidden' }}
+                        >
+                          <IlluminatedLyricLine
+                            ref={inlineLyricRef}
+                            line={activeComputedInlineLine}
+                            active
+                            compact
+                            accentGlowRgba={meshPalette.glowRgba}
+                            initialPositionMs={Math.max(0, positionMs + syncOffsetMs)}
+                            motionSafe={motionSafe}
+                          />
+                        </motion.span>
+                      </AnimatePresence>
+                    ) : (
+                      activeLyricText || (isPlaying ? 'Tap for synced lyrics' : currentTrack.albumTitle)
+                    )}
                   </button>
                 </motion.div>
 

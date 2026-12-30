@@ -748,10 +748,22 @@ class SonoraAndroidBridge(
         durationMs: Long,
         forceRefresh: Boolean
     ) {
+        loadNativeLyricsWithAlbum(requestId, title, artist, "", durationMs, forceRefresh)
+    }
+
+    @JavascriptInterface
+    fun loadNativeLyricsWithAlbum(
+        requestId: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        forceRefresh: Boolean
+    ) {
         bridgeScope.launch {
             try {
                 val repo = LyricsRepository(activity.applicationContext)
-                val state = repo.loadLyrics(title, artist, durationMs, forceRefresh)
+                val state = repo.loadLyrics(title, artist, durationMs, forceRefresh, album)
                 val linesArr = JSONArray()
                 for (l in state.lines) {
                     linesArr.put(JSONObject().apply {
@@ -765,6 +777,7 @@ class SonoraAndroidBridge(
                     put("found", state.lines.isNotEmpty() || !state.plainLyrics.isNullOrBlank() || state.isInstrumental)
                     put("isSynced", state.lines.isNotEmpty())
                     put("isInstrumental", state.isInstrumental)
+                    put("rawSyncedLrc", state.rawSyncedLrc ?: JSONObject.NULL)
                     put("plainLyrics", state.plainLyrics ?: JSONObject.NULL)
                     put("translatedLrc", state.translatedLrc ?: JSONObject.NULL)
                     put("source", state.source)
@@ -778,6 +791,7 @@ class SonoraAndroidBridge(
                     put("found", false)
                     put("isSynced", false)
                     put("isInstrumental", false)
+                    put("rawSyncedLrc", JSONObject.NULL)
                     put("plainLyrics", JSONObject.NULL)
                     put("translatedLrc", JSONObject.NULL)
                     put("source", "error")
@@ -786,6 +800,67 @@ class SonoraAndroidBridge(
                 }.toString()
                 emitEventToWebView("sonora:android-lyrics", json)
             }
+        }
+    }
+
+    @JavascriptInterface
+    fun getLyricsOffsetMs(canonicalId: String): Long {
+        if (canonicalId.isBlank()) return 0L
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                SonoraDatabase.getInstance(activity.applicationContext)
+                    .lyricsOffsetDao()
+                    .getOffsetMs(canonicalId.trim()) ?: 0L
+            }
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    @JavascriptInterface
+    fun setLyricsOffsetMs(canonicalId: String, offsetMs: Long) {
+        val cleanId = canonicalId.trim()
+        if (cleanId.isEmpty()) return
+        val clamped = offsetMs.coerceIn(-5000L, 5000L)
+        bridgeScope.launch {
+            try {
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).lyricsOffsetDao()
+                if (clamped == 0L) {
+                    dao.deleteById(cleanId)
+                } else {
+                    dao.upsert(
+                        app.sonora.desktop.db.LyricsOffsetEntity(
+                            canonicalId = cleanId,
+                            offsetMs = clamped,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getHighResLocalArtwork(requestId: String, contentUri: String) {
+        bridgeScope.launch {
+            val dataUrl = try {
+                if (contentUri.isNotBlank()) {
+                    SonoraLocalMusicScanner.extractHighResLocalArtworkDataUrl(
+                        activity.applicationContext,
+                        Uri.parse(contentUri.trim()),
+                        maxSide = 1200
+                    )
+                } else null
+            } catch (_: Throwable) {
+                null
+            }
+            val payload = JSONObject().apply {
+                put("requestId", requestId)
+                put("contentUri", contentUri)
+                put("dataUrl", dataUrl ?: JSONObject.NULL)
+            }.toString()
+            emitEventToWebView("sonora:android-local-artwork", payload)
         }
     }
 

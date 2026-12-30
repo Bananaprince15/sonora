@@ -438,6 +438,15 @@ class SonoraPlaybackService : MediaSessionService() {
                 broadcastSnapshot(persist = true)
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (instance !== activePlayer) return
+                broadcastSnapshot(persist = false)
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (instance !== activePlayer) return
                 handler.removeCallbacks(startupStallWatchdog)
@@ -1659,19 +1668,26 @@ class SonoraPlaybackService : MediaSessionService() {
         }
 
         val art = track.artworkPath?.trim()
-        if (!art.isNullOrEmpty()) {
+        val isLocalContentAudio = track.sourceUri.startsWith("content://")
+        if (!art.isNullOrEmpty() && !(isLocalContentAudio && art.startsWith("data:image/"))) {
             try {
                 if (art.startsWith("data:image/") && art.contains(";base64,")) {
                     val b64 = art.substringAfter(";base64,")
                     val bytes = Base64.decode(b64, Base64.DEFAULT)
                     metaBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                } else if (art.startsWith("http://") || art.startsWith("https://") || art.startsWith("content://") || art.startsWith("file://")) {
+                } else if (art.startsWith("http://") || art.startsWith("https://")) {
+                    val upgraded = ArtworkUrlResolver.resolve(art, ArtworkSlot.LOCK_SCREEN) ?: art
+                    metaBuilder.setArtworkUri(Uri.parse(upgraded))
+                } else if (art.startsWith("content://") || art.startsWith("file://")) {
                     metaBuilder.setArtworkUri(Uri.parse(art))
                 } else {
                     metaBuilder.setArtworkUri(Uri.fromFile(java.io.File(art)))
                 }
             } catch (_: Throwable) {
             }
+        } else if (isLocalContentAudio) {
+            // Let SonoraBitmapLoader extract full 1200x1200 embedded/MediaStore cover art for Lock Screen
+            metaBuilder.setArtworkUri(Uri.parse(track.sourceUri))
         }
 
         val effectiveSource = if (track.sourceUri.isBlank() || track.sourceUri.startsWith("itunes:")) {
@@ -1790,6 +1806,8 @@ class SonoraPlaybackService : MediaSessionService() {
 
         return JSONObject().apply {
             put("status", statusStr)
+            put("isPlaying", activePlayer.isPlaying)
+            put("syncEpochMs", System.currentTimeMillis())
             put("trackId", activeTrack?.id ?: JSONObject.NULL)
             put("queueIndex", if (activePlayer.mediaItemCount > 0) idx else -1)
             put("positionMs", activePlayer.currentPosition.coerceAtLeast(0L))

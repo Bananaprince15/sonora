@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { FileUp, Languages, MicVocal, PenLine, RefreshCw } from 'lucide-react';
+import {
+  IlluminatedLyricLine,
+  type IlluminatedLyricLineHandle,
+} from '@/components/media/IlluminatedLyricLine';
 import { Button, Skeleton } from '@/components/ui';
+import { useLivePlaybackClock } from '@/hooks/useLivePlaybackClock';
 import { androidBridge } from '@/services/androidBridge';
+import { computeLineWordTimings } from '@/services/lyricsService';
 import {
   isDuplicateLyricSubline,
   LYRICS_LANGUAGES,
@@ -16,10 +22,65 @@ import { formatDuration } from '@/utils/format';
 import { transliterateLyricLine } from '@/utils/lyricsTransliterate';
 import { SONORA_SPRING, useMotionSafe } from '@/utils/motion';
 
+export function formatSyncOffsetSec(offsetMs: number): string {
+  const sec = offsetMs / 1000;
+  return `${sec >= 0 ? '+' : ''}${sec.toFixed(1)}s`;
+}
+
+export const LyricsSyncBar: React.FC<{
+  syncOffsetMs: number;
+  onAdjust: (deltaMs: number) => void;
+  onReset: () => void;
+}> = ({ syncOffsetMs, onAdjust, onReset }) => (
+  <div
+    className="sn-lyrics-sync-bar"
+    data-lyrics-sync-bar="true"
+    role="group"
+    aria-label="Lyrics sync offset adjuster"
+  >
+    <button
+      type="button"
+      className="sn-lyrics-sync-btn sn-tabular"
+      aria-label="Shift lyrics earlier by 0.2 seconds"
+      onClick={() => {
+        androidBridge.haptic();
+        onAdjust(-200);
+      }}
+    >
+      -0.2s
+    </button>
+    <button
+      type="button"
+      className="sn-lyrics-sync-btn sn-lyrics-sync-btn--reset sn-tabular"
+      aria-label="Reset lyrics sync offset"
+      title="Tap to reset sync offset"
+      onClick={() => {
+        androidBridge.haptic();
+        onReset();
+      }}
+    >
+      {formatSyncOffsetSec(syncOffsetMs)}
+    </button>
+    <button
+      type="button"
+      className="sn-lyrics-sync-btn sn-tabular"
+      aria-label="Shift lyrics later by 0.2 seconds"
+      onClick={() => {
+        androidBridge.haptic();
+        onAdjust(200);
+      }}
+    >
+      +0.2s
+    </button>
+  </div>
+);
+
 interface LyricsViewProps {
   compact?: boolean;
   cinematic?: boolean;
   hideToolbar?: boolean;
+  visible?: boolean;
+  accentGlowRgba?: string;
   externalTranslation?: boolean;
   externalPronunciation?: boolean;
   externalTargetLang?: string;
@@ -44,17 +105,18 @@ const InterludeDots: React.FC<{ label?: string }> = ({ label = 'Instrumental int
 
 /**
  * Shared auto-loading synced & plain lyrics experience:
- * - Automatically loads LRCLIB (cleaned title/artist + full duration + search fallback) on track start.
+ * - Automatically loads LRCLIB (cleaned title/artist/album + full duration + search fallback) on track start.
  * - Cached locally in Android Room DB / SQLite / localStorage for offline playback.
+ * - Zero-lag 60fps local clock interpolation drives Apple Music-style word-by-word light-up glow.
  * - Supports line-by-line 8-language translation & pronunciation via Room-cached native GTX translator.
- * - Cinematic mode adds Apple Music-style depth-of-field blur/dim, elastic upper-third scroll,
- *   manual-scroll focus clearing, tap-to-seek haptics, and subtle `• • •` interlude dots.
- * - When unavailable, displays "No lyrics found" and lets the user paste text/LRC or import a `.lrc` file.
+ * - Per-track frosted-glass `Sync` offset adjuster (-5.0s..+5.0s) persisted in Room `lyrics_offsets`.
  */
 export const LyricsView: React.FC<LyricsViewProps> = ({
   compact = false,
   cinematic = false,
   hideToolbar = false,
+  visible = true,
+  accentGlowRgba = 'rgba(255, 255, 255, 0.34)',
   externalTranslation,
   externalPronunciation,
   externalTargetLang,
@@ -62,6 +124,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
 }) => {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const positionMs = usePlayerStore((s) => s.positionMs);
+  const durationMs = usePlayerStore((s) => s.durationMs);
   const seek = usePlayerStore((s) => s.seek);
   const animationsEnabled = useUiStore((s) => s.animationsEnabled);
   const romaniseLyrics = useUiStore((s) => s.romaniseLyrics);
@@ -72,12 +135,23 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
 
-  const { trackId, status, record, syncedLines, loadForTrack, saveCustomLyrics } = useLyricsStore();
+  const {
+    trackId,
+    status,
+    record,
+    syncedLines,
+    syncOffsetMs,
+    loadForTrack,
+    saveCustomLyrics,
+    adjustSyncOffsetMs,
+    resetSyncOffsetMs,
+  } = useLyricsStore();
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [saving, setSaving] = useState(false);
   const [langPickerOpen, setLangPickerOpen] = useState(false);
+  const [syncBarOpen, setSyncBarOpen] = useState(false);
   const [isUserScrolling, setIsUserScrolling] = useState(false);
   const [translationState, setTranslationState] = useState<{
     status: 'idle' | 'loading' | 'loaded' | 'error';
@@ -90,12 +164,19 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const activeWordLineRef = useRef<IlluminatedLyricLineHandle | null>(null);
   const userScrolledAtRef = useRef<number>(0);
   const userScrollTimerRef = useRef<number | null>(null);
+  const lastLiveIdxRef = useRef<number>(-99);
 
   const showTranslation = externalTranslation ?? (lyricsTranslateEnabled || romaniseLyrics);
   const showPronunciation = externalPronunciation ?? lyricsPronunciationEnabled;
   const targetLang = externalTargetLang ?? (lyricsTargetLang || 'en');
+
+  const computedLines = useMemo(
+    () => computeLineWordTimings(syncedLines, durationMs || currentTrack?.durationMs || 0),
+    [syncedLines, durationMs, currentTrack?.durationMs]
+  );
 
   const sourceLines = useMemo(() => {
     if (syncedLines.length > 0) return syncedLines.map((l) => l.text);
@@ -155,31 +236,64 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
     setEditorOpen(false);
     setDraftText('');
     setLangPickerOpen(false);
+    setSyncBarOpen(false);
     setTranslationRetrySeq(0);
     if (currentTrack && trackId !== currentTrack.id) {
       void loadForTrack(currentTrack);
     }
   }, [currentTrack, trackId, loadForTrack]);
 
-  const activeLineIdx = useMemo(() => {
+  const resolveActiveIdxForMs = (ms: number): number => {
     if (syncedLines.length === 0) return -1;
     const firstMs = syncedLines[0]?.timeMs ?? 0;
-    if (cinematic && firstMs >= INTRO_INTERLUDE_MIN_MS && positionMs < firstMs) {
+    if (cinematic && firstMs >= INTRO_INTERLUDE_MIN_MS && ms < firstMs) {
       return -1;
     }
     let active = 0;
     for (let i = 0; i < syncedLines.length; i++) {
-      if ((syncedLines[i]?.timeMs ?? 0) <= positionMs) active = i;
+      if ((syncedLines[i]?.timeMs ?? 0) <= ms) active = i;
       else break;
     }
     return active;
-  }, [syncedLines, positionMs, cinematic]);
+  };
+
+  const [liveActiveIdx, setLiveActiveIdx] = useState<number>(() =>
+    resolveActiveIdxForMs(Math.max(0, positionMs + syncOffsetMs))
+  );
+
+  const effectivePositionMs = Math.max(0, positionMs + syncOffsetMs);
+  const { getLivePositionMs } = useLivePlaybackClock({
+    active: visible && syncedLines.length > 0,
+    syncOffsetMs,
+    onFrame: (livePosMs) => {
+      const nextIdx = resolveActiveIdxForMs(livePosMs);
+      if (nextIdx !== lastLiveIdxRef.current) {
+        lastLiveIdxRef.current = nextIdx;
+        setLiveActiveIdx(nextIdx);
+      }
+      activeWordLineRef.current?.updateProgress(livePosMs);
+    },
+  });
+
+  useEffect(() => {
+    const idx = resolveActiveIdxForMs(getLivePositionMs());
+    lastLiveIdxRef.current = idx;
+    setLiveActiveIdx(idx);
+    activeWordLineRef.current?.updateProgress(getLivePositionMs());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncedLines, syncOffsetMs, cinematic]);
+
+  const activeLineIdx = liveActiveIdx;
+
+  useEffect(() => {
+    activeWordLineRef.current?.updateProgress(getLivePositionMs());
+  }, [activeLineIdx, computedLines, getLivePositionMs]);
 
   const showIntroDots = useMemo(() => {
     if (!cinematic || syncedLines.length === 0) return false;
     const firstMs = syncedLines[0]?.timeMs ?? 0;
-    return firstMs >= INTRO_INTERLUDE_MIN_MS && positionMs < firstMs;
-  }, [cinematic, syncedLines, positionMs]);
+    return firstMs >= INTRO_INTERLUDE_MIN_MS && effectivePositionMs < firstMs;
+  }, [cinematic, syncedLines, effectivePositionMs]);
 
   const currentTranslationResult =
     translationState.key === translationKey && translationState.status === 'loaded'
@@ -396,6 +510,21 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                 })}
               </div>
             )}
+            <button
+              type="button"
+              className={`sn-lyrics-sync-toggle ${syncBarOpen || syncOffsetMs !== 0 ? 'sn-lyrics-sync-toggle--active' : ''}`.trim()}
+              aria-pressed={syncBarOpen}
+              aria-label="Toggle lyrics sync offset adjuster"
+              onClick={() => {
+                androidBridge.haptic();
+                setSyncBarOpen((v) => !v);
+              }}
+            >
+              <span>Sync</span>
+              {syncOffsetMs !== 0 && (
+                <span className="sn-tabular">{formatSyncOffsetSec(syncOffsetMs)}</span>
+              )}
+            </button>
             <Button
               variant="ghost"
               size="sm"
@@ -425,6 +554,15 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
               Import .lrc
             </Button>
           </div>
+          {syncBarOpen && (
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+              <LyricsSyncBar
+                syncOffsetMs={syncOffsetMs}
+                onAdjust={adjustSyncOffsetMs}
+                onReset={resetSyncOffsetMs}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -506,6 +644,12 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
             const isActive = idx === activeLineIdx;
             const isPast = activeLineIdx >= 0 && idx < activeLineIdx;
             const dist = activeLineIdx < 0 ? idx + 1 : Math.abs(idx - activeLineIdx);
+            const computed = computedLines[idx] ?? {
+              timeMs: line.timeMs,
+              endMs: line.timeMs + 2200,
+              text: line.text,
+              words: [{ text: line.text || '♪', startMs: line.timeMs, endMs: line.timeMs + 2200 }],
+            };
 
             const rawTranslated = showTranslation ? currentTranslationResult?.translations[idx] : null;
             const translatedLine =
@@ -527,19 +671,19 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
               nextLine !== undefined &&
               idx === activeLineIdx &&
               nextLine.timeMs - line.timeMs >= MID_INTERLUDE_MIN_GAP_MS &&
-              positionMs >= line.timeMs + 1000 &&
-              positionMs < nextLine.timeMs - 300;
+              effectivePositionMs >= line.timeMs + 1000 &&
+              effectivePositionMs < nextLine.timeMs - 300;
 
             let cinematicStyle: React.CSSProperties | undefined;
             if (cinematic) {
-              const baseOpacity = isActive ? 1 : dist === 1 ? 0.42 : dist === 2 ? 0.28 : 0.18;
+              const baseOpacity = isActive ? 1 : dist === 1 ? 0.38 : dist === 2 ? 0.26 : 0.18;
               const blurPx = isActive || isUserScrolling || !motionSafe
                 ? 0
                 : dist === 1
                   ? 1
                   : dist === 2
                     ? 1.8
-                    : 2.5;
+                    : 2.2;
               const scale = isActive || !motionSafe ? 1 : dist === 1 ? 0.985 : dist === 2 ? 0.975 : 0.968;
               cinematicStyle = {
                 opacity: isUserScrolling && !isActive ? Math.max(0.62, baseOpacity) : baseOpacity,
@@ -547,7 +691,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                 transform: `scale(${scale})`,
                 transformOrigin: 'left center',
                 color: isActive ? '#FFFFFF' : 'rgba(255, 255, 255, 0.92)',
-                textShadow: isActive ? '0 0 24px rgba(255, 255, 255, 0.28)' : 'none',
+                textShadow: isActive ? '0 0 24px rgba(255, 255, 255, 0.22)' : 'none',
               };
             }
 
@@ -579,12 +723,19 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                       window.clearTimeout(userScrollTimerRef.current);
                       userScrollTimerRef.current = null;
                     }
-                    seek(line.timeMs);
+                    seek(Math.max(0, line.timeMs - syncOffsetMs));
                     onSeekLine?.();
                   }}
                 >
                   <span style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start', textAlign: 'left', flex: 1 }}>
-                    <span className="sn-lyric-line__text">{line.text || '♪'}</span>
+                    <IlluminatedLyricLine
+                      ref={isActive ? activeWordLineRef : null}
+                      line={computed}
+                      active={isActive}
+                      accentGlowRgba={accentGlowRgba}
+                      initialPositionMs={effectivePositionMs}
+                      motionSafe={motionSafe}
+                    />
                     {pronunciationLine && (
                       <span
                         data-lyric-pronunciation="true"
@@ -592,7 +743,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                         style={{
                           fontSize: cinematic ? 13.5 : 12.5,
                           fontWeight: 500,
-                          color: isActive ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.48)',
+                          color: isActive ? 'rgba(255,255,255,0.74)' : 'rgba(255,255,255,0.44)',
                           letterSpacing: '0.02em',
                         }}
                       >
@@ -606,7 +757,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                         style={{
                           fontSize: cinematic ? 16 : compact ? 13.5 : 15,
                           fontWeight: 500,
-                          color: isActive ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.52)',
+                          color: isActive ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.48)',
                           letterSpacing: '0.005em',
                         }}
                       >

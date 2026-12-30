@@ -229,9 +229,16 @@ export interface LyricsRecordIpc {
   language?: string | null;
 }
 
+export interface LyricWordCue {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+
 export interface LyricLineIpc {
   timeMs: number;
   text: string;
+  words?: LyricWordCue[];
 }
 
 export interface PodcastSubscriptionIpc {

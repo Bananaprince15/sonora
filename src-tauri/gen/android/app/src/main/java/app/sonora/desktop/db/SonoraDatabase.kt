@@ -120,6 +120,13 @@ data class DownloadedTrackEntity(
     val downloadedAt: Long
 )
 
+@Entity(tableName = "lyrics_offsets")
+data class LyricsOffsetEntity(
+    @PrimaryKey val canonicalId: String,
+    val offsetMs: Long,
+    val updatedAt: Long
+)
+
 data class TopTrackStat(
     val trackId: String,
     val title: String,
@@ -360,6 +367,21 @@ interface DownloadedTrackDao {
     suspend fun getTotalStorageBytes(): Long
 }
 
+@Dao
+interface LyricsOffsetDao {
+    @Query("SELECT offsetMs FROM lyrics_offsets WHERE canonicalId = :canonicalId LIMIT 1")
+    suspend fun getOffsetMs(canonicalId: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LyricsOffsetEntity)
+
+    @Query("DELETE FROM lyrics_offsets WHERE canonicalId = :canonicalId")
+    suspend fun deleteById(canonicalId: String)
+
+    @Query("SELECT * FROM lyrics_offsets")
+    suspend fun getAll(): List<LyricsOffsetEntity>
+}
+
 @Database(
     entities = [
         CachedLyricsEntity::class,
@@ -369,9 +391,10 @@ interface DownloadedTrackDao {
         PinnedItemEntity::class,
         LyricsTranslationEntity::class,
         PlayHistoryEntity::class,
-        DownloadedTrackEntity::class
+        DownloadedTrackEntity::class,
+        LyricsOffsetEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
@@ -383,6 +406,7 @@ abstract class SonoraDatabase : RoomDatabase() {
     abstract fun likedSongDao(): LikedSongDao
     abstract fun playHistoryDao(): PlayHistoryDao
     abstract fun downloadedTrackDao(): DownloadedTrackDao
+    abstract fun lyricsOffsetDao(): LyricsOffsetDao
 
     companion object {
         @Volatile
@@ -494,6 +518,20 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS lyrics_offsets (
+                        canonicalId TEXT NOT NULL PRIMARY KEY,
+                        offsetMs INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -501,7 +539,7 @@ abstract class SonoraDatabase : RoomDatabase() {
                     SonoraDatabase::class.java,
                     "sonora_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -3,6 +3,8 @@ import type { PlaybackStatus, RepeatMode, Track } from '@/types/domain';
 
 export interface AndroidPlaybackSnapshot {
   status: PlaybackStatus;
+  isPlaying?: boolean;
+  syncEpochMs?: number;
   trackId: string | null;
   queueIndex: number;
   positionMs: number;
@@ -133,6 +135,10 @@ interface NativeAndroidInterface {
   searchRemoteApi?: (requestId: string, query: string) => void;
   resolveRemoteStream?: (requestId: string, trackId: string) => void;
   loadNativeLyrics?: (requestId: string, title: string, artist: string, durationMs: number, forceRefresh: boolean) => void;
+  loadNativeLyricsWithAlbum?: (requestId: string, title: string, artist: string, album: string, durationMs: number, forceRefresh: boolean) => void;
+  getLyricsOffsetMs?: (canonicalId: string) => number;
+  setLyricsOffsetMs?: (canonicalId: string, offsetMs: number) => void;
+  getHighResLocalArtwork?: (requestId: string, contentUri: string) => void;
   requestLyricsTranslation?: (canonicalId: string, targetLang: string, linesJson: string) => void;
   getPinnedItems?: () => string;
   pinItem?: (itemJson: string) => string;
@@ -577,6 +583,90 @@ export const androidBridge = {
       Math.round(durationMs || 0),
       forceRefresh
     ).called;
+  },
+
+  loadNativeLyricsWithAlbum(
+    requestId: string,
+    title: string,
+    artist: string,
+    album: string,
+    durationMs: number,
+    forceRefresh: boolean
+  ): boolean {
+    const res = invokeNative(
+      'loadNativeLyricsWithAlbum',
+      requestId,
+      title,
+      artist,
+      album,
+      Math.round(durationMs || 0),
+      forceRefresh
+    );
+    if (res.called) return true;
+    return invokeNative(
+      'loadNativeLyrics',
+      requestId,
+      title,
+      artist,
+      Math.round(durationMs || 0),
+      forceRefresh
+    ).called;
+  },
+
+  getLyricsOffsetMs(canonicalId: string): number {
+    const cleanId = canonicalId.trim();
+    if (!cleanId) return 0;
+    try {
+      const res = invokeNative('getLyricsOffsetMs', cleanId);
+      if (res.called && typeof res.value === 'number' && Number.isFinite(res.value)) {
+        return Math.max(-5000, Math.min(5000, Math.round(res.value)));
+      }
+    } catch {
+      // fall through to localStorage
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem('sonora.lyrics_offsets.v1');
+        if (raw) {
+          const map = JSON.parse(raw) as Record<string, number>;
+          const val = Number(map[cleanId] ?? 0);
+          if (Number.isFinite(val)) return Math.max(-5000, Math.min(5000, Math.round(val)));
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return 0;
+  },
+
+  setLyricsOffsetMs(canonicalId: string, offsetMs: number): void {
+    const cleanId = canonicalId.trim();
+    if (!cleanId) return;
+    const clamped = Math.max(-5000, Math.min(5000, Math.round(offsetMs)));
+    try {
+      invokeNative('setLyricsOffsetMs', cleanId, clamped);
+    } catch {
+      // ignore if older bridge
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem('sonora.lyrics_offsets.v1');
+        const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+        if (clamped === 0) delete map[cleanId];
+        else map[cleanId] = clamped;
+        window.localStorage.setItem('sonora.lyrics_offsets.v1', JSON.stringify(map));
+      } catch {
+        // ignore
+      }
+    }
+  },
+
+  getHighResLocalArtwork(requestId: string, contentUri: string): boolean {
+    try {
+      return invokeNative('getHighResLocalArtwork', requestId, contentUri).called;
+    } catch {
+      return false;
+    }
   },
 
   requestLyricsTranslation(canonicalId: string, targetLang: string, lines: string[]): boolean {
