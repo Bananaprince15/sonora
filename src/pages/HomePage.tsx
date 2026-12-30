@@ -12,7 +12,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
-  Sparkles,
+  Clock,
   Zap,
 } from 'lucide-react';
 import { SonoraLogo } from '@/components/brand/SonoraLogo';
@@ -637,7 +637,7 @@ export const HomePage: React.FC = () => {
               useNewYearStore.getState().openReplayDeck();
             }}
           >
-            <Sparkles size={16} color="#F5D08A" />
+            <Clock size={16} color="#F5D08A" />
           </button>
           <button
             type="button"

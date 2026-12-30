@@ -306,6 +306,11 @@ export const MobileLayout: React.FC = () => {
 
         {/* Edge-to-Edge Apple Liquid Glass Bottom Dock + Docked Mini-Player */}
         <div className="sn-lg-dock-host sn-lg-dock-host--edge">
+          <div
+            className="sn-lg-dock-fade"
+            aria-hidden="true"
+            style={{ background: 'linear-gradient(to top, #000 15%, transparent)' }}
+          />
           <AnimatePresence>
             {currentTrack && !nowPlayingOpen && (
               <motion.div
@@ -315,7 +320,6 @@ export const MobileLayout: React.FC = () => {
                 className="sn-lg-mini"
                 style={
                   {
-                    backgroundColor: palette.surfaceTint || undefined,
                     '--mini-accent': palette.vibrantHex || '#FFFFFF',
                     '--mini-accent-glow': palette.glowRgba || 'rgba(255,255,255,0.45)',
                   } as React.CSSProperties

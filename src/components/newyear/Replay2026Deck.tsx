@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, Download, Play, Sparkles, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Play, Clock, X } from 'lucide-react';
 import { FluidMeshBackground } from '@/components/media/FluidMeshBackground';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { RollingNumber } from '@/components/ui/RollingNumber';
@@ -302,7 +302,7 @@ export const Replay2026Deck: React.FC = () => {
                 {slideIdx === 0 && (
                   <>
                     <div className="sn-ny-card__eyebrow">
-                      <Sparkles size={14} style={{ color: '#F5D08A' }} />
+                      <Clock size={14} style={{ color: '#F5D08A' }} />
                       <span>2026 → 2027</span>
                     </div>
                     <h2 className="sn-replay-slide__headline">Your 2026 in Sound</h2>
@@ -395,7 +395,7 @@ export const Replay2026Deck: React.FC = () => {
                 {slideIdx === 3 && (
                   <>
                     <div className="sn-ny-card__eyebrow">
-                      <Sparkles size={14} style={{ color: '#F5D08A' }} />
+                      <Clock size={14} style={{ color: '#F5D08A' }} />
                       <span>2026 → 2027 SUMMARY</span>
                     </div>
                     <h2 className="sn-replay-slide__headline">Share your year</h2>

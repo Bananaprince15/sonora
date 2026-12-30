@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Play, Sparkles, Timer, X } from 'lucide-react';
+import { Play, Clock, Timer, X } from 'lucide-react';
 import { RollingNumber } from '@/components/ui/RollingNumber';
 import { useGyroTilt } from '@/hooks/useGyroTilt';
 import { androidBridge } from '@/services/androidBridge';
@@ -67,7 +67,7 @@ export const NewYearCountdownCard: React.FC = () => {
     return () => window.clearInterval(id);
   }, [active]);
 
-  // 22 subtle warm gold/silver bokeh embers pausing on hidden/offscreen/lite/reduced-motion
+  // 12 subtle warm gold/silver bokeh embers pausing on hidden/offscreen/lite/reduced-motion
   useEffect(() => {
     if (!active || liteMode || !motionSafe) return;
     if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return;
@@ -87,7 +87,7 @@ export const NewYearCountdownCard: React.FC = () => {
     };
     resize();
 
-    const particles: EmberParticle[] = Array.from({ length: 22 }, (_, i) => ({
+    const particles: EmberParticle[] = Array.from({ length: 12 }, (_, i) => ({
       x: Math.random() * (card.clientWidth || 340),
       y: Math.random() * (card.clientHeight || 160),
       r: 1.4 + (i % 4) * 0.9,
@@ -184,10 +184,6 @@ export const NewYearCountdownCard: React.FC = () => {
       initial={motionSafe ? { opacity: 0, y: 12, scale: 0.985 } : undefined}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={SONORA_SPRING_SNAPPY}
-      style={{
-        backgroundImage:
-          'linear-gradient(135deg, rgba(245, 208, 138, 0.14) 0%, rgba(18, 18, 22, 0.92) 48%, rgba(232, 236, 242, 0.06) 100%)',
-      }}
     >
       <canvas
         ref={canvasRef}
@@ -199,14 +195,14 @@ export const NewYearCountdownCard: React.FC = () => {
         aria-hidden="true"
         className="sn-ny-card__sheen"
         style={{
-          opacity: gyro.active ? 0.16 : 0.08,
+          opacity: gyro.active ? 0.1 : 0.04,
           backgroundImage: `radial-gradient(circle at ${gyro.sheenX}% ${gyro.sheenY}%, rgba(245,208,138,0.55) 0%, rgba(245,208,138,0) 64%)`,
         }}
       />
 
       <div className="sn-ny-card__header">
         <div className="sn-ny-card__eyebrow">
-          <Sparkles size={13} style={{ color: '#F5D08A' }} />
+          <Clock size={13} style={{ color: '#F5D08A' }} />
           <span>{reached ? 'NEW YEAR 2027' : 'COUNTDOWN TO 2027'}</span>
         </div>
         <button

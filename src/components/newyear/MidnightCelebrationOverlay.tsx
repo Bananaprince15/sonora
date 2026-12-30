@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Sparkles } from 'lucide-react';
+import { Clock } from 'lucide-react';
 import { androidBridge } from '@/services/androidBridge';
 import { useNewYearStore } from '@/stores/newYearStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -172,7 +172,7 @@ export const MidnightCelebrationOverlay: React.FC = () => {
             transition={SONORA_SPRING_SNAPPY}
           >
             <div className="sn-ny-card__eyebrow" style={{ justifyContent: 'center' }}>
-              <Sparkles size={14} style={{ color: '#F5D08A' }} />
+              <Clock size={14} style={{ color: '#F5D08A' }} />
               <span>SONORA · MIDNIGHT</span>
             </div>
             <div className="sn-ny-celebration__year sn-tabular">2027</div>

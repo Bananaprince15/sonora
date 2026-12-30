@@ -20,7 +20,6 @@ import {
   Search,
   Shuffle,
   Smartphone,
-  Sparkles,
   Trash2,
   Upload,
   User,
@@ -276,7 +275,7 @@ export const LibraryPage: React.FC = () => {
       : []),
     {
       label: 'Wrapped',
-      icon: <Sparkles size={21} />,
+      icon: <Clock size={21} />,
       onClick: () => navigate('discover', { entityId: 'ranks' }),
     },
     {

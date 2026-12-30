@@ -640,11 +640,6 @@ export const SearchPage: React.FC = () => {
                       >
                         <Artwork src={topCatalog.artworkUrl} alt={topCatalog.title} size={76} />
                         <div className="sn-top-match-card__meta">
-                          <span className="sn-eyebrow-mono">
-                            {isDownloaded(topCatalog.id)
-                              ? 'OFFLINE READY · OFFICIAL RELEASE'
-                              : `OFFICIAL RELEASE · ${topCatalog.releaseYear ?? 'CATALOG'}`}
-                          </span>
                           <div className="sn-top-match-card__title">{topCatalog.title}</div>
                           <div className="sn-top-match-card__sub">
                             {topCatalog.artist} · {topCatalog.album}

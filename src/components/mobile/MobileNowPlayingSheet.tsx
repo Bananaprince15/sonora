@@ -18,7 +18,7 @@ import {
   Share2,
   Shuffle,
   Sliders,
-  Sparkles,
+  Clock,
   X,
 } from 'lucide-react';
 import { ExpandingScrubber } from '@/components/media/ExpandingScrubber';
@@ -902,13 +902,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         data-hires-badge="true"
                         style={{
                           fontSize: 10,
-                          fontWeight: 700,
+                          fontWeight: 500,
                           letterSpacing: '0.04em',
-                          color: '#F5D08A',
-                          backgroundColor: 'rgba(245, 208, 138, 0.14)',
-                          border: '1px solid rgba(245, 208, 138, 0.34)',
-                          borderRadius: 8,
-                          padding: '2px 7px',
+                          color: 'rgba(255,255,255,0.62)',
                         }}
                       >
                         HI-RES
@@ -918,13 +914,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         data-lossless-badge="true"
                         style={{
                           fontSize: 10,
-                          fontWeight: 700,
+                          fontWeight: 500,
                           letterSpacing: '0.04em',
-                          color: '#64D2FF',
-                          backgroundColor: 'rgba(10, 132, 255, 0.16)',
-                          border: '1px solid rgba(10, 132, 255, 0.34)',
-                          borderRadius: 8,
-                          padding: '2px 7px',
+                          color: 'rgba(255,255,255,0.62)',
                         }}
                       >
                         LOSSLESS
@@ -935,13 +927,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         data-usb-dac-badge="true"
                         style={{
                           fontSize: 10,
-                          fontWeight: 700,
+                          fontWeight: 500,
                           letterSpacing: '0.03em',
-                          color: '#F5D08A',
-                          backgroundColor: 'rgba(245, 208, 138, 0.12)',
-                          border: '1px solid rgba(245, 208, 138, 0.28)',
-                          borderRadius: 8,
-                          padding: '2px 7px',
+                          color: 'rgba(255,255,255,0.62)',
                         }}
                       >
                         USB DAC
@@ -955,7 +943,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         setSoundSheetOpen(true);
                       }}
                     >
-                      <Sparkles size={11} />
                       <span>EQ</span>
                     </button>
                     <button
@@ -968,11 +955,10 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       }}
                       style={
                         sleepTimerMode !== 'off'
-                          ? { color: '#64D2FF', borderColor: 'rgba(10, 132, 255, 0.38)' }
+                          ? { color: '#FFFFFF' }
                           : undefined
                       }
                     >
-                      <Moon size={11} />
                       <span>{sleepTimerMode !== 'off' ? sleepStatusLabel : 'Timer'}</span>
                     </button>
                   </div>
@@ -1254,7 +1240,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         useNewYearStore.getState().openDropSheet(currentTrack);
                       }}
                     >
-                      <Sparkles size={20} style={{ color: '#F5D08A' }} />
+                      <Clock size={20} style={{ color: '#F5D08A' }} />
                       <span>Sync for Midnight 2027 Drop</span>
                     </button>
 

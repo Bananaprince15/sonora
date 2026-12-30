@@ -210,6 +210,7 @@ describe('SONORA v0.5.2 Polish Pass (Settings, About, Home Charts)', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<GeneralSettingsPage />);
+    fireEvent.click(screen.getByText('Advanced'));
     fireEvent.click(screen.getByText('Remote Server (Sonora-api)'));
     const input = screen.getByLabelText('Server URL');
     fireEvent.change(input, { target: { value: '`https://music.example.com/streams/123`' } });

@@ -8,7 +8,7 @@ import {
   ListEnd,
   ListPlus,
   Pin,
-  Sparkles,
+  Clock,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -28,7 +28,7 @@ function renderBannerIcon(tone: ToastTone, iconKind?: ToastIconKind): React.Reac
     case 'pin':
       return <Pin size={15} style={{ color: '#0A84FF' }} />;
     case 'midnight':
-      return <Sparkles size={15} style={{ color: '#F5D08A' }} />;
+      return <Clock size={15} style={{ color: '#F5D08A' }} />;
     default:
       break;
   }

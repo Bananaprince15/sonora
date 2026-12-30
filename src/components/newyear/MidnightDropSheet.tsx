@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Minus, Play, Plus, Sparkles, Timer, X } from 'lucide-react';
+import { Minus, Play, Plus, Clock, Timer, X } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { androidBridge } from '@/services/androidBridge';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
@@ -134,7 +134,7 @@ export const MidnightDropSheet: React.FC = () => {
 
             <div className="sn-ny-sheet__header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Sparkles size={18} style={{ color: '#F5D08A' }} />
+                <Clock size={18} style={{ color: '#F5D08A' }} />
                 <h2 style={{ fontSize: 18, fontWeight: 700, color: '#FFFFFF', letterSpacing: '-0.02em' }}>
                   Midnight Drop Sync
                 </h2>
@@ -267,7 +267,7 @@ export const MidnightDropSheet: React.FC = () => {
                   startTest10sCountdown(selectedTrack ?? currentTrack, dropPointMs);
                 }}
               >
-                <Sparkles size={15} />
+                <Clock size={15} />
                 <span>Test 10s Countdown Now</span>
               </button>
             </div>

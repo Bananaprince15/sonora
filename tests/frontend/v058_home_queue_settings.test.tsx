@@ -373,6 +373,7 @@ describe('SONORA v0.5.8 Home, Queue & Settings Refinement Pass', () => {
     expect(useUiStore.getState().lyricsTargetLang).toBe('si');
 
     // Collapsible rows present
+    fireEvent.click(screen.getByText('Advanced'));
     expect(screen.getByText('Remote Server (Sonora-api)')).toBeInTheDocument();
     expect(screen.getByText('Personal Hi-Fi Cloud (OpenSubsonic)')).toBeInTheDocument();
     expect(screen.getByText('Import Link')).toBeInTheDocument();

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Sparkles, X } from 'lucide-react';
+import { Clock, X } from 'lucide-react';
 import { MidnightCelebrationOverlay } from '@/components/newyear/MidnightCelebrationOverlay';
 import { MidnightDropSheet } from '@/components/newyear/MidnightDropSheet';
 import { Replay2026Deck } from '@/components/newyear/Replay2026Deck';
@@ -115,7 +115,7 @@ export const NewYear2027Controller: React.FC = () => {
             exit={motionSafe ? { opacity: 0, y: -14, scale: 0.92 } : { opacity: 0 }}
             transition={SONORA_SPRING_SNAPPY}
           >
-            <Sparkles size={16} style={{ color: '#F5D08A' }} />
+            <Clock size={16} style={{ color: '#F5D08A' }} />
             <span className="sn-ny-countdown-hud__lbl">MIDNIGHT DROP</span>
             <span className="sn-ny-countdown-hud__num">
               <RollingNumber value={testCountdownSec} />

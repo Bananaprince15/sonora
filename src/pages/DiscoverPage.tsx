@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Disc3, Flame, Play, Sparkles, TrendingUp, Trophy, User } from 'lucide-react';
+import { Disc3, Flame, Play, Clock, TrendingUp, Trophy, User } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { SegmentedControl, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
@@ -154,7 +154,7 @@ export const DiscoverPage: React.FC = () => {
                 useNewYearStore.getState().openReplayDeck();
               }}
             >
-              <Sparkles size={14} />
+              <Clock size={14} />
               <span>2026 Replay</span>
             </button>
           </div>
@@ -388,7 +388,7 @@ export const DiscoverPage: React.FC = () => {
             </div>
             <div className="sn-ios-row">
               <span className="sn-ios-badge" style={{ backgroundColor: '#0A84FF' }}>
-                <Sparkles size={16} />
+                <Clock size={16} />
               </span>
               <div className="sn-ios-row__body">
                 <span className="sn-ios-row__title">Total Listening Plays</span>

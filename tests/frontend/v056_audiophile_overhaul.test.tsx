@@ -119,6 +119,7 @@ describe('SONORA v0.5.6 Audiophile Overhaul', () => {
     expect(screen.getByRole('button', { name: 'Import JSON' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear Audio Cache' })).toBeInTheDocument();
 
+    fireEvent.click(screen.getByText('Advanced'));
     fireEvent.click(screen.getByText('Diagnostics & Playback Inspector'));
     expect(screen.getByText('Engine: Native-OnDevice-v2')).toBeInTheDocument();
     expect(screen.getByText('No playback events recorded yet.')).toBeInTheDocument();

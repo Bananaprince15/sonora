@@ -6,7 +6,7 @@ import {
   Layers,
   Quote,
   Sliders,
-  Sparkles,
+  Clock,
 } from 'lucide-react';
 import creatorAvatarUrl from '@/assets/creator_avatar.jpg';
 import { CollapsibleSection, TactileSettingRow, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
@@ -19,7 +19,7 @@ const FEATURE_ROWS: { icon: React.ReactNode; label: string; value: string }[] = 
   { icon: <Sliders size={15} />, label: 'Audio Processing', value: '5-Band EQ · Bass Boost · Crossfade' },
   { icon: <Quote size={15} />, label: 'Lyrics', value: 'Synced & Offline Cached (LRCLIB)' },
   { icon: <Layers size={15} />, label: 'Architecture', value: 'Decoupled Multi-Server API' },
-  { icon: <Sparkles size={15} />, label: 'Interface', value: 'Obsidian Dark · Frosted Glass' },
+  { icon: <Clock size={15} />, label: 'Interface', value: 'Obsidian Dark · Frosted Glass' },
 ];
 
 export const AboutSonoraCard: React.FC<{ defaultExpanded?: boolean }> = ({
