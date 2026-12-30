@@ -12,8 +12,10 @@ import {
 import { SonoraLogo } from '@/components/brand/SonoraLogo';
 import { AlbumDetailSheet } from '@/components/home/AlbumDetailSheet';
 import { Artwork } from '@/components/media/MediaPrimitives';
+import { NewYearCountdownCard } from '@/components/newyear/NewYearCountdownCard';
 import { SegmentedControl, TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
+import { DepthCarousel } from '@/components/ui/DepthCarousel';
 import { androidBridge } from '@/services/androidBridge';
 import {
   CHART_REGIONS,
@@ -36,8 +38,6 @@ import type { Track } from '@/types/domain';
 import { getTimeGreeting } from '@/utils/format';
 import {
   SONORA_SPRING_SNAPPY,
-  STAGGER_CONTAINER,
-  STAGGER_ITEM,
   useMotionSafe,
 } from '@/utils/motion';
 
@@ -262,6 +262,9 @@ export const HomePage: React.FC = () => {
         onChange={(nextRegion) => updateUiPrefs({ chartRegion: nextRegion })}
       />
 
+      {/* New Year 2027 Countdown Bento Card (auto-active Dec 30, 2026 - Jan 3, 2027) */}
+      <NewYearCountdownCard />
+
       {streamError && (
         <div
           role="alert"
@@ -394,19 +397,15 @@ export const HomePage: React.FC = () => {
                   </motion.button>
                 )}
 
-                <motion.div
-                  className="sn-oled-rail"
-                  variants={motionSafe ? STAGGER_CONTAINER : undefined}
-                  initial={motionSafe ? 'hidden' : undefined}
-                  animate={motionSafe ? 'show' : undefined}
-                >
+                <DepthCarousel className="sn-oled-rail" ariaLabel="Top Albums">
                   {topAlbums.slice(1).map((album, idx) => (
                     <motion.button
                       key={album.id}
                       type="button"
-                      variants={motionSafe ? STAGGER_ITEM : undefined}
+                      initial={motionSafe ? { opacity: 0, y: 10 } : undefined}
+                      animate={{ opacity: 1, y: 0 }}
                       whileTap={motionSafe ? { scale: 0.96 } : undefined}
-                      transition={SONORA_SPRING_SNAPPY}
+                      transition={{ ...SONORA_SPRING_SNAPPY, delay: Math.min(0.24, idx * 0.03) }}
                       className="sn-chart-album-card sn-chart-album-card--glass"
                       onClick={() => {
                         triggerLightHaptic();
@@ -423,7 +422,7 @@ export const HomePage: React.FC = () => {
                       <span className="sn-oled-square-sub">{album.artist}</span>
                     </motion.button>
                   ))}
-                </motion.div>
+                </DepthCarousel>
               </>
             )}
           </section>
@@ -490,6 +489,8 @@ export const HomePage: React.FC = () => {
                               addToQueue(chartSongToPreviewDomain(song));
                               pushToast({
                                 tone: 'info',
+                                iconKind: 'queue',
+                                artworkUrl: song.artworkUrl,
                                 title: 'Added to queue',
                                 description: song.title,
                               });
@@ -517,7 +518,7 @@ export const HomePage: React.FC = () => {
                   {topArtistNames.join(' · ')}
                 </p>
               </div>
-              <div className="sn-oled-rail">
+              <DepthCarousel className="sn-oled-rail" ariaLabel="Because You Played">
                 {bypAlbums.map((album) => (
                   <button
                     key={`byp-${album.id}`}
@@ -537,7 +538,7 @@ export const HomePage: React.FC = () => {
                     <span className="sn-oled-square-sub">{album.artist}</span>
                   </button>
                 ))}
-              </div>
+              </DepthCarousel>
             </section>
           )}
 
@@ -552,7 +553,7 @@ export const HomePage: React.FC = () => {
                   Trending Across {regionLabel}
                 </p>
               </div>
-              <div className="sn-oled-rail">
+              <DepthCarousel className="sn-oled-rail" ariaLabel="Popular Releases">
                 {popularReleases.map((album) => (
                   <button
                     key={`pop-${album.id}`}
@@ -572,7 +573,7 @@ export const HomePage: React.FC = () => {
                     <span className="sn-oled-square-sub">{album.artist}</span>
                   </button>
                 ))}
-              </div>
+              </DepthCarousel>
             </section>
           )}
         </motion.div>

@@ -18,6 +18,8 @@ import {
   Shield,
   Sliders,
   Smartphone,
+  Sparkles,
+  Timer,
   Trash2,
   User,
   UserPlus,
@@ -58,6 +60,7 @@ import {
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { isNewYearThemeActive, useNewYearStore } from '@/stores/newYearStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { type ChartRegion, useUiStore } from '@/stores/uiStore';
@@ -117,6 +120,7 @@ export const GeneralSettingsPage: React.FC = () => {
     wifiQuality,
     chartRegion,
     hideDjRemixes,
+    newYear2027Enabled,
     updateUiPrefs,
     pushToast,
   } = useUiStore();
@@ -879,8 +883,57 @@ export const GeneralSettingsPage: React.FC = () => {
           </section>
         </motion.div>
 
-        {/* 5. ABOUT */}
+        {/* 5. NEW YEAR 2027 EDITION */}
         <motion.div className="sn-ios-group" {...sectionAnim(4)}>
+          <span className="sn-ios-group__label">NEW YEAR 2027 EDITION</span>
+          <section className="sn-ios-card">
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-blue" style={{ backgroundColor: 'rgba(245, 208, 138, 0.16)', color: '#F5D08A' }}>
+                <Sparkles size={16} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Enable New Year 2027 Theme</span>
+                <span className="sn-ios-row__desc">
+                  Auto-active Dec 30, 2026 – Jan 3, 2027. Shows the Obsidian &amp; Champagne Gold countdown card on Home.
+                </span>
+              </div>
+              <Switch
+                label=""
+                checked={isNewYearThemeActive(newYear2027Enabled)}
+                onChange={(v) => {
+                  updateUiPrefs({ newYear2027Enabled: v });
+                  if (v) useNewYearStore.getState().restoreCard();
+                }}
+              />
+            </div>
+
+            <div className="sn-ios-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <TactileButton
+                variant="glass"
+                leftIcon={<Timer size={14} style={{ color: '#F5D08A' }} />}
+                onClick={() => {
+                  triggerLightHaptic();
+                  useNewYearStore.getState().openDropSheet(usePlayerStore.getState().currentTrack);
+                }}
+              >
+                Preview Midnight 2027 Drop
+              </TactileButton>
+              <TactileButton
+                variant="glass"
+                leftIcon={<Sparkles size={14} style={{ color: '#F5D08A' }} />}
+                onClick={() => {
+                  triggerLightHaptic();
+                  useNewYearStore.getState().openReplayDeck();
+                }}
+              >
+                Open 2026 Replay
+              </TactileButton>
+            </div>
+          </section>
+        </motion.div>
+
+        {/* 6. ABOUT */}
+        <motion.div className="sn-ios-group" {...sectionAnim(5)}>
           <span className="sn-ios-group__label">ABOUT</span>
           <AboutSonoraCard />
           <section className="sn-ios-card" style={{ marginTop: 4 }}>

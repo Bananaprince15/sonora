@@ -8,6 +8,7 @@ import {
 } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
 import { youtubePlayer } from '@/services/youtubePlayer';
+import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useListeningStatsStore } from '@/stores/listeningStatsStore';
 import { useLyricsStore } from '@/stores/lyricsStore';
@@ -33,11 +34,12 @@ export function useAudioSync(): void {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
 
-  // Hydrate Room DB / local offline downloads, listening stats & Liked Songs once on startup
+  // Hydrate Room DB / local offline downloads, listening stats, Liked Songs & pinned items once on startup
   useEffect(() => {
     useOfflineCacheStore.getState().hydrate();
     useListeningStatsStore.getState().hydrate();
     useLibraryStore.getState().hydrateLikedSongs();
+    useLibraryOrgStore.getState().hydratePinned?.();
   }, []);
 
   // Automatically load synced or plain lyrics whenever a song starts
@@ -133,6 +135,7 @@ export function useAudioSync(): void {
         durationMs: detail.durationMs || usePlayerStore.getState().durationMs,
         audioQualityLabel: detail.audioQualityLabel ?? null,
         nativePalette: detail.palette ?? null,
+        bassEnergy: typeof detail.bassEnergy === 'number' ? detail.bassEnergy : null,
         sleepTimerEndOfTrack: detail.sleepTimerEndOfTrack,
         volume: detail.volume,
         muted: detail.muted,
@@ -261,15 +264,29 @@ export function useAudioSync(): void {
       }
     };
 
+    const onAndroidPinnedItems = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          ok?: boolean;
+          items?: import('@/services/androidBridge').AndroidPinnedItemPayload[];
+        }>
+      ).detail;
+      if (detail?.ok && Array.isArray(detail.items)) {
+        useLibraryOrgStore.getState().applyNativePinnedItems?.(detail.items);
+      }
+    };
+
     window.addEventListener('sonora:android-playback', onAndroidPlayback);
     window.addEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
     window.addEventListener('sonora:android-scan-result', onAndroidScan);
     window.addEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
+    window.addEventListener('sonora:android-pinned-items', onAndroidPinnedItems);
     return () => {
       window.removeEventListener('sonora:android-playback', onAndroidPlayback);
       window.removeEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
       window.removeEventListener('sonora:android-scan-result', onAndroidScan);
       window.removeEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
+      window.removeEventListener('sonora:android-pinned-items', onAndroidPinnedItems);
     };
   }, []);
 

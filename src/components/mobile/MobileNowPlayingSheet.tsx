@@ -7,7 +7,6 @@ import {
   Download,
   FastForward,
   GripVertical,
-  Heart,
   Languages,
   ListMusic,
   Moon,
@@ -29,11 +28,14 @@ import { ExpandingScrubber } from '@/components/media/ExpandingScrubber';
 import { FluidMeshBackground } from '@/components/media/FluidMeshBackground';
 import { LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
-import { AnimatedPlayIcon } from '@/components/media/MotionControls';
+import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { Badge, Button, MarqueeText, Switch } from '@/components/ui';
+import { useGyroTilt } from '@/hooks/useGyroTilt';
 import { androidBridge } from '@/services/androidBridge';
+import { LYRICS_LANGUAGES } from '@/services/lyricsTranslationService';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useLyricsStore } from '@/stores/lyricsStore';
+import { useNewYearStore } from '@/stores/newYearStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
@@ -75,6 +77,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     positionMs,
     durationMs,
     audioQualityLabel,
+    bassEnergy,
     playbackError,
     shuffle,
     repeatMode,
@@ -110,7 +113,15 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
   const { createPlaylist, addTrackToPlaylist } = useLibraryStore();
   const { downloadTrack, isDownloaded } = useOfflineCacheStore();
-  const { coloursFromCover, romaniseLyrics, updateUiPrefs, pushToast } = useUiStore();
+  const {
+    coloursFromCover,
+    romaniseLyrics,
+    lyricsTranslateEnabled,
+    lyricsPronunciationEnabled,
+    lyricsTargetLang,
+    updateUiPrefs,
+    pushToast,
+  } = useUiStore();
   const motionSafe = useMotionSafe();
 
   const [stageMode, setStageMode] = useState<StageMode>('artwork');
@@ -119,8 +130,20 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
+  const [langPickerOpen, setLangPickerOpen] = useState(false);
   const [swipeDir, setSwipeDir] = useState<number>(1);
-  const [lyricsTranslation, setLyricsTranslation] = useState<boolean>(romaniseLyrics);
+  const [quickSeekFlash, setQuickSeekFlash] = useState<{ dir: 'back' | 'fwd'; seq: number } | null>(null);
+  const lastHeroTapRef = React.useRef<{ time: number; side: 'back' | 'fwd' } | null>(null);
+  const quickSeekTimerRef = React.useRef<number | null>(null);
+
+  const lyricsTranslation = lyricsTranslateEnabled || romaniseLyrics;
+  const lyricsPronunciation = lyricsPronunciationEnabled;
+  const targetLang = lyricsTargetLang || 'en';
+
+  const gyroTilt = useGyroTilt(
+    open && stageMode === 'artwork' && !queueOpen && !soundSheetOpen && !optionsMenuOpen,
+    5
+  );
 
   const { syncedLines, record: lyricsRecord } = useLyricsStore();
 
@@ -130,19 +153,24 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const backdropOpacity = useTransform(sheetY, [0, 260], [1, 0.2]);
 
   useEffect(() => {
-    setLyricsTranslation(romaniseLyrics);
-  }, [romaniseLyrics]);
-
-  useEffect(() => {
     androidBridge.setSystemBars('#09090B', '#09090B');
     sheetY.set(0);
     if (!open) {
       setQueueOpen(false);
       setSoundSheetOpen(false);
       setOptionsMenuOpen(false);
+      setLangPickerOpen(false);
       setStageMode('artwork');
     }
   }, [open, sheetY]);
+
+  useEffect(() => {
+    return () => {
+      if (quickSeekTimerRef.current !== null) {
+        window.clearTimeout(quickSeekTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeLineIdx = useMemo(() => {
     if (syncedLines.length === 0) return -1;
@@ -264,9 +292,43 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     [coloursFromCover, palette]
   );
   const accentColor = coloursFromCover ? palette.vibrantHex : '#0A84FF';
+  const bassScale =
+    isPlaying && typeof bassEnergy === 'number'
+      ? 1 + (Math.max(0, Math.min(1, bassEnergy)) * 2 - 1) * 0.08
+      : 1;
   const artShadow = isPlaying
-    ? `0 26px 60px -12px ${meshPalette.glowRgba}, 0 14px 30px rgba(0, 0, 0, 0.58)`
+    ? `0 ${Math.round(26 * bassScale)}px ${Math.round(60 * bassScale)}px -12px ${meshPalette.glowRgba}, 0 14px 30px rgba(0, 0, 0, 0.58)`
     : '0 12px 26px -8px rgba(0, 0, 0, 0.48)';
+
+  const handleHeroEdgeTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!currentTrack || stageMode !== 'artwork') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const width = rect.width || (typeof window !== 'undefined' ? window.innerWidth : 360);
+    const relX = (e.clientX - rect.left) / Math.max(1, width);
+    const side: 'back' | 'fwd' | null = relX < 0.34 ? 'back' : relX > 0.66 ? 'fwd' : null;
+    if (!side) {
+      lastHeroTapRef.current = null;
+      return;
+    }
+    const now = Date.now();
+    const prev = lastHeroTapRef.current;
+    if (prev && prev.side === side && now - prev.time < 320) {
+      lastHeroTapRef.current = null;
+      const delta = side === 'fwd' ? 10_000 : -10_000;
+      seek(Math.max(0, Math.min(safeDuration || positionMs + 10_000, positionMs + delta)));
+      androidBridge.hapticPattern('double');
+      setQuickSeekFlash({ dir: side, seq: now });
+      if (quickSeekTimerRef.current !== null) {
+        window.clearTimeout(quickSeekTimerRef.current);
+      }
+      quickSeekTimerRef.current = window.setTimeout(() => {
+        setQuickSeekFlash(null);
+        quickSeekTimerRef.current = null;
+      }, 650);
+    } else {
+      lastHeroTapRef.current = { time: now, side };
+    }
+  };
 
   const canVerticalDrag =
     motionSafe && !queueOpen && !soundSheetOpen && !optionsMenuOpen && stageMode !== 'lyrics';
@@ -321,6 +383,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             <FluidMeshBackground
               palette={meshPalette}
               isPlaying={isPlaying}
+              bassEnergy={bassEnergy}
               intensity={stageMode === 'lyrics' ? 'lyrics' : 'player'}
             />
 
@@ -497,21 +560,75 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       className="sn-np-lyrics-mini-header__artist"
                     />
                   </div>
-                  <div className="sn-np-lyrics-mini-header__actions">
-                    <button
-                      type="button"
-                      className={`sn-np-glass-circle ${lyricsTranslation ? 'sn-np-glass-circle--liked' : ''}`.trim()}
-                      aria-label="Toggle transliteration and translation"
-                      aria-pressed={lyricsTranslation}
-                      onClick={() => {
-                        androidBridge.haptic();
-                        const next = !lyricsTranslation;
-                        setLyricsTranslation(next);
-                        updateUiPrefs({ romaniseLyrics: next });
-                      }}
-                    >
-                      <Languages size={17} />
-                    </button>
+                  <div className="sn-np-lyrics-mini-header__actions" style={{ position: 'relative' }}>
+                    <div className="sn-lyrics-tr-cluster" role="group" aria-label="Lyrics translation controls">
+                      <button
+                        type="button"
+                        className={`sn-lyrics-tr-btn ${lyricsTranslation ? 'sn-lyrics-tr-btn--active' : ''}`.trim()}
+                        aria-label="Toggle translation"
+                        aria-pressed={lyricsTranslation}
+                        onClick={() => {
+                          androidBridge.haptic();
+                          const next = !lyricsTranslation;
+                          updateUiPrefs({ lyricsTranslateEnabled: next, romaniseLyrics: next });
+                        }}
+                      >
+                        <Languages size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`sn-lyrics-tr-btn sn-lyrics-tr-btn--compact ${lyricsPronunciation ? 'sn-lyrics-tr-btn--active' : ''}`.trim()}
+                        aria-label="Toggle pronunciation"
+                        aria-pressed={lyricsPronunciation}
+                        onClick={() => {
+                          androidBridge.haptic();
+                          updateUiPrefs({ lyricsPronunciationEnabled: !lyricsPronunciation });
+                        }}
+                      >
+                        Aa
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-lyrics-tr-btn sn-lyrics-tr-btn--compact"
+                        aria-haspopup="listbox"
+                        aria-expanded={langPickerOpen}
+                        aria-label="Select translation language"
+                        onClick={() => {
+                          androidBridge.haptic();
+                          setLangPickerOpen((v) => !v);
+                        }}
+                      >
+                        <span className="sn-tabular">{targetLang.toUpperCase()}</span>
+                      </button>
+                    </div>
+                    {langPickerOpen && (
+                      <div className="sn-lyrics-lang-popover" role="listbox" aria-label="Translation languages">
+                        {LYRICS_LANGUAGES.map((lang) => {
+                          const selected = lang.code === targetLang;
+                          return (
+                            <button
+                              key={lang.code}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              className={`sn-lyrics-lang-option ${selected ? 'sn-lyrics-lang-option--active' : ''}`.trim()}
+                              onClick={() => {
+                                androidBridge.haptic();
+                                updateUiPrefs({
+                                  lyricsTargetLang: lang.code,
+                                  lyricsTranslateEnabled: true,
+                                  romaniseLyrics: true,
+                                });
+                                setLangPickerOpen(false);
+                              }}
+                            >
+                              <span>{lang.label}</span>
+                              <span className="sn-lyrics-lang-option__native">{lang.nativeLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="sn-np-glass-circle"
@@ -529,6 +646,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       aria-label="Back to Artwork"
                       onClick={() => {
                         androidBridge.haptic();
+                        setLangPickerOpen(false);
                         setStageMode('artwork');
                       }}
                     >
@@ -548,12 +666,45 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     cinematic
                     hideToolbar
                     externalTranslation={lyricsTranslation}
+                    externalPronunciation={lyricsPronunciation}
+                    externalTargetLang={targetLang}
                   />
                 </div>
               </div>
             ) : (
-              /* Signature Breathing 18px Rounded-Rect Hero Artwork Stage */
-              <div className="sn-np-hero-stage">
+              /* Signature Breathing 18px Rounded-Rect Hero Artwork Stage with Gyro 3D Tilt & Edge Double-Tap Seek */
+              <div
+                className="sn-np-hero-stage"
+                data-hero-stage="true"
+                onClick={handleHeroEdgeTap}
+                style={{ position: 'relative' }}
+              >
+                <AnimatePresence>
+                  {quickSeekFlash && (
+                    <motion.div
+                      key={quickSeekFlash.seq}
+                      data-quick-seek-badge="true"
+                      className={`sn-quick-seek-badge ${quickSeekFlash.dir === 'back' ? 'sn-quick-seek-badge--left' : 'sn-quick-seek-badge--right'}`}
+                      initial={motionSafe ? { opacity: 0, scale: 0.9 } : { opacity: 1 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={motionSafe ? { opacity: 0, scale: 0.92 } : { opacity: 0 }}
+                      transition={{ duration: 0.16 }}
+                    >
+                      {quickSeekFlash.dir === 'back' ? (
+                        <>
+                          <Rewind size={14} fill="#FFFFFF" strokeWidth={0} />
+                          <span className="sn-tabular">-10s</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="sn-tabular">+10s</span>
+                          <FastForward size={14} fill="#FFFFFF" strokeWidth={0} />
+                        </>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
                 <motion.div
                   layoutId={motionSafe ? 'sonora-active-artwork' : undefined}
                   transition={SHEET_SPRING}
@@ -565,29 +716,53 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   dragElastic={0.28}
                   onDragEnd={(_, info) => handleSwipeSkip(info.offset.x, info.velocity.x)}
                 >
-                  <AnimatePresence mode="popLayout" initial={false}>
-                    <motion.div
-                      key={currentTrack.id}
-                      initial={motionSafe ? { opacity: 0, x: swipeDir * 42, scale: 0.94 } : { opacity: 1 }}
-                      animate={{ opacity: 1, x: 0, scale: 1 }}
-                      exit={motionSafe ? { opacity: 0, x: swipeDir * -42, scale: 0.94 } : { opacity: 0 }}
-                      transition={SHEET_SPRING}
-                      style={{ width: '100%', height: '100%' }}
-                    >
-                      {fullArtUrl ? (
-                        <img
-                          src={fullArtUrl}
-                          alt={currentTrack.albumTitle}
-                          className="sn-np-hero-frame__img"
-                          decoding="async"
-                        />
-                      ) : (
-                        <div className="sn-np-hero-frame__fallback">
-                          <Disc3 size={78} />
-                        </div>
-                      )}
-                    </motion.div>
-                  </AnimatePresence>
+                  <div
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      position: 'relative',
+                      transform:
+                        motionSafe && (gyroTilt.rotateX !== 0 || gyroTilt.rotateY !== 0)
+                          ? `perspective(900px) rotateX(${gyroTilt.rotateX}deg) rotateY(${gyroTilt.rotateY}deg)`
+                          : undefined,
+                      transformStyle: 'preserve-3d',
+                      transition: gyroTilt.active ? 'transform 80ms linear' : 'transform 260ms ease-out',
+                    }}
+                  >
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      <motion.div
+                        key={currentTrack.id}
+                        initial={motionSafe ? { opacity: 0, x: swipeDir * 42, scale: 0.94 } : { opacity: 1 }}
+                        animate={{ opacity: 1, x: 0, scale: 1 }}
+                        exit={motionSafe ? { opacity: 0, x: swipeDir * -42, scale: 0.94 } : { opacity: 0 }}
+                        transition={SHEET_SPRING}
+                        style={{ width: '100%', height: '100%' }}
+                      >
+                        {fullArtUrl ? (
+                          <img
+                            src={fullArtUrl}
+                            alt={currentTrack.albumTitle}
+                            className="sn-np-hero-frame__img"
+                            decoding="async"
+                          />
+                        ) : (
+                          <div className="sn-np-hero-frame__fallback">
+                            <Disc3 size={78} />
+                          </div>
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        pointerEvents: 'none',
+                        opacity: gyroTilt.active ? 0.14 : 0.08,
+                        backgroundImage: `radial-gradient(circle at ${gyroTilt.sheenX}% ${gyroTilt.sheenY}%, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0) 62%)`,
+                      }}
+                    />
+                  </div>
                 </motion.div>
               </div>
             )}
@@ -619,22 +794,17 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     />
                   </div>
                   <div className="sn-np-title-glass__actions">
-                    <button
-                      type="button"
+                    <AnimatedLikeButton
+                      liked={currentTrack.liked}
+                      size={19}
+                      accentColor={accentColor}
+                      ariaLabel={currentTrack.liked ? 'Unlike track' : 'Like track'}
                       className={`sn-np-glass-circle ${currentTrack.liked ? 'sn-np-glass-circle--liked' : ''}`.trim()}
-                      aria-label={currentTrack.liked ? 'Unlike track' : 'Like track'}
-                      aria-pressed={currentTrack.liked}
                       onClick={() => {
                         androidBridge.haptic();
                         toggleCurrentTrackLike();
                       }}
-                    >
-                      <Heart
-                        size={19}
-                        fill={currentTrack.liked ? '#FFFFFF' : 'none'}
-                        strokeWidth={2}
-                      />
-                    </button>
+                    />
                     <button
                       type="button"
                       className="sn-np-glass-circle"
@@ -1012,6 +1182,19 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         <Download size={20} />
                       )}
                       <span>{isCurrentCached ? 'Saved for offline playback' : 'Download for offline'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="sn-drawer__item"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setOptionsMenuOpen(false);
+                        useNewYearStore.getState().openDropSheet(currentTrack);
+                      }}
+                    >
+                      <Sparkles size={20} style={{ color: '#F5D08A' }} />
+                      <span>Sync for Midnight 2027 Drop</span>
                     </button>
 
                     <button

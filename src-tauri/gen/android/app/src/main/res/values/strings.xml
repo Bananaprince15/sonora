@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">"SONORA"</string>
     <string name="main_activity_title">"SONORA"</string>
+    <string name="widget_description">SONORA Liquid Glass now-playing widget with live artwork, like toggle, and playback controls.</string>
 </resources>

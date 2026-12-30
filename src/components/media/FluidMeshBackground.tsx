@@ -6,6 +6,7 @@ import { useMotionSafe } from '@/utils/motion';
 export interface FluidMeshBackgroundProps {
   palette: AmbientPalette;
   isPlaying: boolean;
+  bassEnergy?: number | null;
   intensity?: 'player' | 'lyrics';
   className?: string;
 }
@@ -110,6 +111,7 @@ function toByte(v: number): number {
 export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
   palette,
   isPlaying,
+  bassEnergy = null,
   intensity = 'player',
   className = '',
 }) => {
@@ -128,11 +130,13 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
   const fadeStartRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
   const playingRef = useRef<boolean>(isPlaying);
+  const bassEnergyRef = useRef<number | null>(bassEnergy);
   const motionSafeRef = useRef<boolean>(motionSafe);
   const intensityRef = useRef<'player' | 'lyrics'>(intensity);
   const wakeRenderRef = useRef<(() => void) | null>(null);
 
   playingRef.current = isPlaying;
+  bassEnergyRef.current = bassEnergy;
   motionSafeRef.current = motionSafe;
   intensityRef.current = intensity;
 
@@ -271,7 +275,17 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 
-      const targetSpeed = motionSafeRef.current ? (playingRef.current ? 1.0 : 0.12) : 0;
+      let targetSpeed = 0;
+      if (motionSafeRef.current) {
+        if (!playingRef.current) {
+          targetSpeed = 0.08;
+        } else if (typeof bassEnergyRef.current === 'number') {
+          const clampedBass = Math.max(0, Math.min(1, bassEnergyRef.current));
+          targetSpeed = 1.0 + clampedBass * 0.35;
+        } else {
+          targetSpeed = 1.0 + (0.5 + 0.5 * Math.sin(now * 0.0022)) * 0.16;
+        }
+      }
       speed += (targetSpeed - speed) * Math.min(1, dt * 3.0);
       driftTime += dt * 0.22 * speed;
 

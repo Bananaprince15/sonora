@@ -2,7 +2,12 @@ package app.sonora.desktop
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebSettings
@@ -10,27 +15,111 @@ import android.webkit.WebView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 import kotlin.math.max
 
-class MainActivity : TauriActivity() {
+class MainActivity : TauriActivity(), SensorEventListener {
 
     private var androidBridge: SonoraAndroidBridge? = null
     private var activeWebView: WebView? = null
 
+    private var sensorManager: SensorManager? = null
+    private var rotationSensor: Sensor? = null
+    private var gyroRequested: Boolean = false
+    private var isActivityResumed: Boolean = false
+    private var lastGyroEmitMs: Long = 0L
+    private val rotMatrix = FloatArray(9)
+    private val orientationAngles = FloatArray(3)
+    private var pendingOpenNowPlaying: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyDarkSystemChrome()
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(SonoraWidgetProvider.EXTRA_OPEN_NOW_PLAYING, false) == true) {
+            intent.removeExtra(SonoraWidgetProvider.EXTRA_OPEN_NOW_PLAYING)
+            if (activeWebView != null) {
+                SonoraPlaybackCoordinator.emitOpenNowPlaying()
+            } else {
+                pendingOpenNowPlaying = true
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        // Re-assert dark status/navigation bars & request insets after Tauri/tao window resume
+        isActivityResumed = true
         applyDarkSystemChrome()
         activeWebView?.let { wv ->
             applyPhysicalSystemBarMargins(wv, ViewCompat.getRootWindowInsets(window.decorView))
             ViewCompat.requestApplyInsets(window.decorView)
         }
+        updateGyroRegistration()
     }
+
+    override fun onPause() {
+        isActivityResumed = false
+        sensorManager?.unregisterListener(this)
+        super.onPause()
+    }
+
+    fun setGyroEnabled(enabled: Boolean) {
+        runOnUiThread {
+            gyroRequested = enabled
+            updateGyroRegistration()
+        }
+    }
+
+    private fun updateGyroRegistration() {
+        val mgr = sensorManager ?: return
+        val sensor = rotationSensor ?: return
+        mgr.unregisterListener(this)
+        if (gyroRequested && isActivityResumed) {
+            mgr.registerListener(this, sensor, 33_333) // ~30Hz throttled
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type != Sensor.TYPE_ROTATION_VECTOR) return
+        val now = System.currentTimeMillis()
+        if (now - lastGyroEmitMs < 32L) return
+        lastGyroEmitMs = now
+
+        val wv = activeWebView ?: return
+        if (isFinishing || isDestroyed) return
+        try {
+            SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+            SensorManager.getOrientation(rotMatrix, orientationAngles)
+            val pitchDeg = Math.toDegrees(orientationAngles[1].toDouble()).coerceIn(-45.0, 45.0)
+            val rollDeg = Math.toDegrees(orientationAngles[2].toDouble()).coerceIn(-45.0, 45.0)
+            val payload = JSONObject().apply {
+                put("pitch", pitchDeg)
+                put("roll", rollDeg)
+            }.toString()
+            wv.post {
+                if (!isFinishing && !isDestroyed) {
+                    wv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('sonora:android-gyro', { detail: $payload }));",
+                        null
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private fun applyDarkSystemChrome() {
         window.decorView.setBackgroundColor(Color.parseColor("#09090B"))
@@ -109,10 +198,17 @@ class MainActivity : TauriActivity() {
         webView.post {
             applyPhysicalSystemBarMargins(webView, ViewCompat.getRootWindowInsets(window.decorView))
             ViewCompat.requestApplyInsets(window.decorView)
+            if (pendingOpenNowPlaying) {
+                pendingOpenNowPlaying = false
+                webView.postDelayed({
+                    SonoraPlaybackCoordinator.emitOpenNowPlaying()
+                }, 400L)
+            }
         }
     }
 
     override fun onDestroy() {
+        sensorManager?.unregisterListener(this)
         activeWebView = null
         androidBridge?.destroy()
         androidBridge = null

@@ -106,7 +106,13 @@ export const TrackList: React.FC<TrackListProps> = ({
         label: 'Play next',
         onSelect: () => {
           playNextInQueue(domain);
-          pushToast({ tone: 'info', title: 'Queued to play next', description: track.title });
+          pushToast({
+            tone: 'info',
+            iconKind: 'next',
+            artworkUrl: track.artworkPath,
+            title: 'Playing next',
+            description: track.title,
+          });
         },
       },
       {
@@ -114,7 +120,13 @@ export const TrackList: React.FC<TrackListProps> = ({
         label: 'Add to queue',
         onSelect: () => {
           addToQueue(domain);
-          pushToast({ tone: 'info', title: 'Added to queue', description: track.title });
+          pushToast({
+            tone: 'info',
+            iconKind: 'queue',
+            artworkUrl: track.artworkPath,
+            title: 'Added to queue',
+            description: track.title,
+          });
         },
       },
       {

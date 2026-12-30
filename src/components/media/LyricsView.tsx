@@ -3,11 +3,17 @@ import { motion } from 'framer-motion';
 import { FileUp, Languages, MicVocal, PenLine, RefreshCw } from 'lucide-react';
 import { Button, Skeleton } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
+import {
+  isDuplicateLyricSubline,
+  LYRICS_LANGUAGES,
+  requestLyricsTranslation,
+  type LyricsTranslationResult,
+} from '@/services/lyricsTranslationService';
 import { useLyricsStore } from '@/stores/lyricsStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import { formatDuration } from '@/utils/format';
-import { containsNonLatinScript, transliterateLyricLine } from '@/utils/lyricsTransliterate';
+import { transliterateLyricLine } from '@/utils/lyricsTransliterate';
 import { SONORA_SPRING, useMotionSafe } from '@/utils/motion';
 
 interface LyricsViewProps {
@@ -15,6 +21,8 @@ interface LyricsViewProps {
   cinematic?: boolean;
   hideToolbar?: boolean;
   externalTranslation?: boolean;
+  externalPronunciation?: boolean;
+  externalTargetLang?: string;
   onSeekLine?: () => void;
 }
 
@@ -38,6 +46,7 @@ const InterludeDots: React.FC<{ label?: string }> = ({ label = 'Instrumental int
  * Shared auto-loading synced & plain lyrics experience:
  * - Automatically loads LRCLIB (cleaned title/artist + full duration + search fallback) on track start.
  * - Cached locally in Android Room DB / SQLite / localStorage for offline playback.
+ * - Supports line-by-line 8-language translation & pronunciation via Room-cached native GTX translator.
  * - Cinematic mode adds Apple Music-style depth-of-field blur/dim, elastic upper-third scroll,
  *   manual-scroll focus clearing, tap-to-seek haptics, and subtle `• • •` interlude dots.
  * - When unavailable, displays "No lyrics found" and lets the user paste text/LRC or import a `.lrc` file.
@@ -47,6 +56,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   cinematic = false,
   hideToolbar = false,
   externalTranslation,
+  externalPronunciation,
+  externalTargetLang,
   onSeekLine,
 }) => {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -54,6 +65,9 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   const seek = usePlayerStore((s) => s.seek);
   const animationsEnabled = useUiStore((s) => s.animationsEnabled);
   const romaniseLyrics = useUiStore((s) => s.romaniseLyrics);
+  const lyricsTranslateEnabled = useUiStore((s) => s.lyricsTranslateEnabled);
+  const lyricsPronunciationEnabled = useUiStore((s) => s.lyricsPronunciationEnabled);
+  const lyricsTargetLang = useUiStore((s) => s.lyricsTargetLang);
   const updateUiPrefs = useUiStore((s) => s.updateUiPrefs);
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
@@ -63,8 +77,15 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   const [editorOpen, setEditorOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [saving, setSaving] = useState(false);
-  const [internalTranslation, setInternalTranslation] = useState<boolean>(romaniseLyrics);
+  const [langPickerOpen, setLangPickerOpen] = useState(false);
   const [isUserScrolling, setIsUserScrolling] = useState(false);
+  const [translationState, setTranslationState] = useState<{
+    status: 'idle' | 'loading' | 'loaded' | 'error';
+    key: string | null;
+    result: LyricsTranslationResult | null;
+    error: string | null;
+  }>({ status: 'idle', key: null, result: null, error: null });
+  const [translationRetrySeq, setTranslationRetrySeq] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -72,11 +93,54 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   const userScrolledAtRef = useRef<number>(0);
   const userScrollTimerRef = useRef<number | null>(null);
 
-  const showTranslation = externalTranslation ?? internalTranslation;
+  const showTranslation = externalTranslation ?? (lyricsTranslateEnabled || romaniseLyrics);
+  const showPronunciation = externalPronunciation ?? lyricsPronunciationEnabled;
+  const targetLang = externalTargetLang ?? (lyricsTargetLang || 'en');
+
+  const sourceLines = useMemo(() => {
+    if (syncedLines.length > 0) return syncedLines.map((l) => l.text);
+    if (record?.plainLyrics) return record.plainLyrics.split(/\r?\n/);
+    return [];
+  }, [syncedLines, record]);
+
+  const translationKey = currentTrack ? `${currentTrack.id}:${targetLang}:${sourceLines.length}` : null;
 
   useEffect(() => {
-    setInternalTranslation(romaniseLyrics);
-  }, [romaniseLyrics]);
+    if (!currentTrack || (!showTranslation && !showPronunciation) || sourceLines.length === 0) {
+      return;
+    }
+    const key = `${currentTrack.id}:${targetLang}:${sourceLines.length}`;
+    if (
+      translationRetrySeq === 0 &&
+      translationState.key === key &&
+      (translationState.status === 'loaded' || translationState.status === 'loading')
+    ) {
+      return;
+    }
+    let active = true;
+    setTranslationState({ status: 'loading', key, result: null, error: null });
+    void requestLyricsTranslation(
+      currentTrack.id,
+      targetLang,
+      sourceLines,
+      translationRetrySeq > 0
+    ).then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setTranslationState({ status: 'loaded', key, result: res, error: null });
+      } else {
+        setTranslationState({
+          status: 'error',
+          key,
+          result: null,
+          error: res.error ?? 'Translation unavailable',
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentTrack?.id, showTranslation, showPronunciation, targetLang, sourceLines, translationRetrySeq]);
 
   useEffect(() => {
     return () => {
@@ -90,6 +154,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   useEffect(() => {
     setEditorOpen(false);
     setDraftText('');
+    setLangPickerOpen(false);
+    setTranslationRetrySeq(0);
     if (currentTrack && trackId !== currentTrack.id) {
       void loadForTrack(currentTrack);
     }
@@ -115,10 +181,20 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
     return firstMs >= INTRO_INTERLUDE_MIN_MS && positionMs < firstMs;
   }, [cinematic, syncedLines, positionMs]);
 
-  const hasForeignLyrics = useMemo(() => {
-    if (syncedLines.some((l) => containsNonLatinScript(l.text))) return true;
-    return record?.plainLyrics ? containsNonLatinScript(record.plainLyrics) : false;
-  }, [syncedLines, record]);
+  const currentTranslationResult =
+    translationState.key === translationKey && translationState.status === 'loaded'
+      ? translationState.result
+      : null;
+
+  const isTranslationLoading =
+    (showTranslation || showPronunciation) &&
+    translationState.key === translationKey &&
+    translationState.status === 'loading';
+
+  const isTranslationError =
+    (showTranslation || showPronunciation) &&
+    translationState.key === translationKey &&
+    translationState.status === 'error';
 
   const markUserScrolling = () => {
     userScrolledAtRef.current = Date.now();
@@ -245,28 +321,81 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                   ? `Plain lyrics · ${record.source.toUpperCase()}`
                   : 'Lyrics'}
           </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <Button
-              variant={showTranslation ? 'primary' : 'ghost'}
-              size="sm"
-              aria-pressed={showTranslation}
-              aria-label="Toggle transliteration and translation"
-              leftIcon={<Languages size={14} />}
-              onClick={() => {
-                const next = !showTranslation;
-                setInternalTranslation(next);
-                updateUiPrefs({ romaniseLyrics: next });
-                if (next && !hasForeignLyrics) {
-                  pushToast({
-                    tone: 'info',
-                    title: 'Latin script detected',
-                    description: 'Transliterated lines appear automatically beneath foreign-language lyrics.',
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', position: 'relative' }}>
+            <div className="sn-lyrics-tr-cluster" role="group" aria-label="Lyrics translation controls">
+              <button
+                type="button"
+                className={`sn-lyrics-tr-btn ${showTranslation ? 'sn-lyrics-tr-btn--active' : ''} ${isTranslationLoading ? 'sn-lyrics-tr-btn--loading' : ''}`.trim()}
+                aria-pressed={showTranslation}
+                aria-label="Toggle transliteration and translation"
+                onClick={() => {
+                  androidBridge.haptic();
+                  const next = !showTranslation;
+                  updateUiPrefs({
+                    lyricsTranslateEnabled: next,
+                    lyricsPronunciationEnabled: next,
+                    romaniseLyrics: next,
                   });
-                }
-              }}
-            >
-              {showTranslation ? 'Translit On' : 'Translate'}
-            </Button>
+                }}
+              >
+                <Languages size={14} />
+                <span>{isTranslationLoading ? 'Translating…' : 'Translate'}</span>
+              </button>
+              <button
+                type="button"
+                className={`sn-lyrics-tr-btn sn-lyrics-tr-btn--compact ${showPronunciation ? 'sn-lyrics-tr-btn--active' : ''}`.trim()}
+                aria-pressed={showPronunciation}
+                aria-label="Toggle pronunciation"
+                onClick={() => {
+                  androidBridge.haptic();
+                  updateUiPrefs({ lyricsPronunciationEnabled: !showPronunciation });
+                }}
+              >
+                Aa
+              </button>
+              <button
+                type="button"
+                className="sn-lyrics-tr-btn sn-lyrics-tr-btn--compact"
+                aria-haspopup="listbox"
+                aria-expanded={langPickerOpen}
+                aria-label="Select translation language"
+                onClick={() => {
+                  androidBridge.haptic();
+                  setLangPickerOpen((v) => !v);
+                }}
+              >
+                <span className="sn-tabular">{targetLang.toUpperCase()}</span>
+              </button>
+            </div>
+            {langPickerOpen && (
+              <div className="sn-lyrics-lang-popover" role="listbox" aria-label="Translation languages">
+                {LYRICS_LANGUAGES.map((lang) => {
+                  const selected = lang.code === targetLang;
+                  return (
+                    <button
+                      key={lang.code}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={`sn-lyrics-lang-option ${selected ? 'sn-lyrics-lang-option--active' : ''}`.trim()}
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setTranslationRetrySeq(0);
+                        updateUiPrefs({
+                          lyricsTargetLang: lang.code,
+                          lyricsTranslateEnabled: true,
+                          romaniseLyrics: true,
+                        });
+                        setLangPickerOpen(false);
+                      }}
+                    >
+                      <span>{lang.label}</span>
+                      <span className="sn-lyrics-lang-option__native">{lang.nativeLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -296,6 +425,23 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
               Import .lrc
             </Button>
           </div>
+        </div>
+      )}
+
+      {/* Inline Translation Error / Retry */}
+      {isTranslationError && (
+        <div className="sn-lyrics-tr-error" role="status">
+          <button
+            type="button"
+            className="sn-lyrics-tr-retry-btn"
+            onClick={() => {
+              androidBridge.haptic();
+              setTranslationRetrySeq((n) => n + 1);
+            }}
+          >
+            <RefreshCw size={13} />
+            <span>Translation unavailable · Retry</span>
+          </button>
         </div>
       )}
 
@@ -360,7 +506,20 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
             const isActive = idx === activeLineIdx;
             const isPast = activeLineIdx >= 0 && idx < activeLineIdx;
             const dist = activeLineIdx < 0 ? idx + 1 : Math.abs(idx - activeLineIdx);
-            const romanLine = showTranslation ? transliterateLyricLine(line.text) : null;
+
+            const rawTranslated = showTranslation ? currentTranslationResult?.translations[idx] : null;
+            const translatedLine =
+              rawTranslated && !isDuplicateLyricSubline(line.text, rawTranslated) ? rawTranslated : null;
+
+            const nativePron = showPronunciation ? currentTranslationResult?.pronunciations[idx] : null;
+            const fallbackPron = showPronunciation ? transliterateLyricLine(line.text) : null;
+            const rawPron = (nativePron && nativePron.trim()) || fallbackPron || null;
+            const pronunciationLine =
+              rawPron &&
+              !isDuplicateLyricSubline(line.text, rawPron) &&
+              (!translatedLine || !isDuplicateLyricSubline(translatedLine, rawPron))
+                ? rawPron
+                : null;
 
             const nextLine = syncedLines[idx + 1];
             const showGapDots =
@@ -426,16 +585,32 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                 >
                   <span style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start', textAlign: 'left', flex: 1 }}>
                     <span className="sn-lyric-line__text">{line.text || '♪'}</span>
-                    {romanLine && (
+                    {pronunciationLine && (
                       <span
+                        data-lyric-pronunciation="true"
+                        className="sn-lyric-line__pronunciation"
                         style={{
-                          fontSize: cinematic ? 15 : compact ? 13 : 14.5,
+                          fontSize: cinematic ? 13.5 : 12.5,
                           fontWeight: 500,
-                          color: isActive ? 'rgba(255,255,255,0.84)' : 'rgba(255,255,255,0.62)',
-                          letterSpacing: '0.01em',
+                          color: isActive ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.48)',
+                          letterSpacing: '0.02em',
                         }}
                       >
-                        {romanLine}
+                        {pronunciationLine}
+                      </span>
+                    )}
+                    {translatedLine && (
+                      <span
+                        data-lyric-translation="true"
+                        className="sn-lyric-line__translation"
+                        style={{
+                          fontSize: cinematic ? 16 : compact ? 13.5 : 15,
+                          fontWeight: 500,
+                          color: isActive ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.52)',
+                          letterSpacing: '0.005em',
+                        }}
+                      >
+                        {translatedLine}
                       </span>
                     )}
                   </span>
@@ -456,14 +631,29 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
           className={`sn-lyrics-plain ${compact ? 'sn-lyrics-plain--compact' : ''}`.trim()}
           style={cinematic ? { color: 'rgba(255,255,255,0.9)', fontSize: 21, lineHeight: 1.42, fontWeight: 600 } : undefined}
         >
-          {showTranslation
+          {showTranslation || showPronunciation
             ? record.plainLyrics.split(/\r?\n/).map((plainLine, i) => {
-                const tr = transliterateLyricLine(plainLine);
+                const rawTr = showTranslation ? currentTranslationResult?.translations[i] : null;
+                const tr = rawTr && !isDuplicateLyricSubline(plainLine, rawTr) ? rawTr : null;
+                const rawPr = showPronunciation
+                  ? currentTranslationResult?.pronunciations[i] || transliterateLyricLine(plainLine)
+                  : null;
+                const pr =
+                  rawPr &&
+                  !isDuplicateLyricSubline(plainLine, rawPr) &&
+                  (!tr || !isDuplicateLyricSubline(tr, rawPr))
+                    ? rawPr
+                    : null;
                 return (
-                  <div key={i} style={{ marginBottom: tr ? 10 : 4 }}>
+                  <div key={i} style={{ marginBottom: tr || pr ? 12 : 4 }}>
                     <div>{plainLine || '\u00A0'}</div>
+                    {pr && (
+                      <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.58)', marginTop: 2 }}>
+                        {pr}
+                      </div>
+                    )}
                     {tr && (
-                      <div style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.64)', marginTop: 1 }}>
+                      <div style={{ fontSize: 15, color: 'rgba(255,255,255,0.72)', marginTop: 2 }}>
                         {tr}
                       </div>
                     )}

@@ -17,12 +17,35 @@ export interface AndroidPlaybackSnapshot {
   bitrateKbps?: number | null;
   sampleRateHz?: number | null;
   sleepTimerEndOfTrack?: boolean;
+  bassEnergy?: number | null;
   palette?: {
     dominantHex: string;
     darkMutedHex: string;
     vibrantHex: string;
   } | null;
   error: string | null;
+}
+
+export interface AndroidPinnedItemPayload {
+  pinId: string;
+  itemType: 'LIKED_SONGS' | 'PLAYLIST' | 'ALBUM' | 'ARTIST';
+  itemId: string;
+  title: string;
+  subtitle: string;
+  artworkUrl?: string | null;
+  collectionId?: string | null;
+  position: number;
+  pinnedAt: number;
+}
+
+export interface AndroidLyricsTranslationEvent {
+  ok: boolean;
+  canonicalId: string;
+  targetLang: string;
+  fromCache?: boolean;
+  translations: string[];
+  pronunciations: string[];
+  error?: string | null;
 }
 
 export interface AndroidDownloadProgressEvent {
@@ -64,6 +87,10 @@ interface NativeAndroidInterface {
   isAndroid: () => boolean;
   getPlatformMetaJson: () => string;
   loadQueue: (tracksJson: string, startIndex: number, autoPlay: boolean) => void;
+  addToQueue?: (trackJson: string) => void;
+  playNextInQueue?: (trackJson: string) => void;
+  removeQueueItem?: (index: number) => void;
+  moveQueueItem?: (fromIndex: number, toIndex: number) => void;
   playPause: () => void;
   setPlaying: (playing: boolean) => void;
   stop: () => void;
@@ -80,6 +107,9 @@ interface NativeAndroidInterface {
   pickSafMusicFolder: () => void;
   pickSafAudioFiles: () => void;
   performHaptic: () => void;
+  performHapticPattern?: (patternName: string) => void;
+  setGyroEnabled?: (enabled: boolean) => void;
+  saveReplayCardPng?: (requestId: string, base64Png: string, filename: string) => void;
   setSystemBarColors: (statusHex: string, navHex: string) => void;
   getRemoteServerUrl?: () => string;
   setRemoteServerUrl?: (url: string) => void;
@@ -91,6 +121,11 @@ interface NativeAndroidInterface {
   searchRemoteApi?: (requestId: string, query: string) => void;
   resolveRemoteStream?: (requestId: string, trackId: string) => void;
   loadNativeLyrics?: (requestId: string, title: string, artist: string, durationMs: number, forceRefresh: boolean) => void;
+  requestLyricsTranslation?: (canonicalId: string, targetLang: string, linesJson: string) => void;
+  getPinnedItems?: () => string;
+  pinItem?: (itemJson: string) => string;
+  unpinItem?: (pinId: string) => string;
+  reorderPinnedItems?: (pinIdsJson: string) => string;
   downloadTrackOffline?: (trackJson: string) => void;
   listOfflineDownloadsJson?: () => string;
   removeOfflineDownload?: (trackId: string) => void;
@@ -223,6 +258,23 @@ function resetAudioElement(el: HTMLAudioElement | null): void {
   }
 }
 
+function serializeQueueTrack(t: Track) {
+  return {
+    id: t.id,
+    title: t.title,
+    artistName: t.artistName,
+    albumTitle: t.albumTitle,
+    sourceUri: t.sourceUri,
+    artworkPath: t.artworkPath ?? '',
+    durationMs: Math.round(t.durationMs || 0),
+    codec: t.codec ?? null,
+    bitrateKbps: t.bitrateKbps ?? null,
+    matchedRemoteId: t.matchedRemoteId ?? t.externalId ?? null,
+    providerId: t.providerId ?? null,
+    fallbackStreams: t.fallbackStreams ?? [],
+  };
+}
+
 export const androidBridge = {
   isAndroid(): boolean {
     const bridge = getNativeBridge();
@@ -276,26 +328,63 @@ export const androidBridge = {
     }
   },
 
+  hapticPattern(patternName: 'double' | 'countdown' | 'midnight_fireworks'): void {
+    const res = invokeNative('performHapticPattern', patternName);
+    if (!res.called && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        if (patternName === 'double') navigator.vibrate([10, 45, 10]);
+        else if (patternName === 'countdown') navigator.vibrate(14);
+        else navigator.vibrate([20, 40, 30, 50, 45]);
+      } catch {
+        // ignore unsupported vibrate environments
+      }
+    }
+  },
+
+  setGyroEnabled(enabled: boolean): void {
+    try {
+      invokeNative('setGyroEnabled', enabled);
+    } catch {
+      // ignore if unsupported
+    }
+  },
+
+  saveReplayCardPng(requestId: string, base64Png: string, filename: string): boolean {
+    try {
+      return invokeNative('saveReplayCardPng', requestId, base64Png, filename).called;
+    } catch {
+      return false;
+    }
+  },
+
   setSystemBars(statusHex: string, navHex = '#060813'): void {
     invokeNative('setSystemBarColors', statusHex, navHex);
   },
 
   loadQueue(tracks: Track[], startIndex: number, autoPlay: boolean): void {
     if (!getNativeBridge()) return;
-    const payload = tracks.map((t) => ({
-      id: t.id,
-      title: t.title,
-      artistName: t.artistName,
-      albumTitle: t.albumTitle,
-      sourceUri: t.sourceUri,
-      artworkPath: t.artworkPath ?? '',
-      durationMs: Math.round(t.durationMs || 0),
-      codec: t.codec ?? null,
-      bitrateKbps: t.bitrateKbps ?? null,
-      matchedRemoteId: t.matchedRemoteId ?? t.externalId ?? null,
-      fallbackStreams: t.fallbackStreams ?? [],
-    }));
+    const payload = tracks.map(serializeQueueTrack);
     invokeNative('loadQueue', JSON.stringify(payload), startIndex, autoPlay);
+  },
+
+  addToQueue(track: Track): boolean {
+    if (!getNativeBridge()) return false;
+    return invokeNative('addToQueue', JSON.stringify(serializeQueueTrack(track))).called;
+  },
+
+  playNextInQueue(track: Track): boolean {
+    if (!getNativeBridge()) return false;
+    return invokeNative('playNextInQueue', JSON.stringify(serializeQueueTrack(track))).called;
+  },
+
+  removeQueueItem(index: number): boolean {
+    if (!getNativeBridge()) return false;
+    return invokeNative('removeQueueItem', Math.max(0, Math.round(index))).called;
+  },
+
+  moveQueueItem(fromIndex: number, toIndex: number): boolean {
+    if (!getNativeBridge()) return false;
+    return invokeNative('moveQueueItem', Math.max(0, Math.round(fromIndex)), Math.max(0, Math.round(toIndex))).called;
   },
 
   setPlaying(playing: boolean): void {
@@ -424,6 +513,105 @@ export const androidBridge = {
       Math.round(durationMs || 0),
       forceRefresh
     ).called;
+  },
+
+  requestLyricsTranslation(canonicalId: string, targetLang: string, lines: string[]): boolean {
+    try {
+      return invokeNative(
+        'requestLyricsTranslation',
+        canonicalId,
+        targetLang,
+        JSON.stringify(lines)
+      ).called;
+    } catch {
+      return false;
+    }
+  },
+
+  getPinnedItems(): { ok: boolean; count: number; items: AndroidPinnedItemPayload[] } {
+    try {
+      const res = invokeNative('getPinnedItems');
+      if (!res.called || !res.value) return { ok: false, count: 0, items: [] };
+      const parsed = JSON.parse(res.value) as {
+        ok?: boolean;
+        count?: number;
+        items?: AndroidPinnedItemPayload[];
+      };
+      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      return { ok: Boolean(parsed.ok), count: Number(parsed.count ?? items.length), items };
+    } catch {
+      return { ok: false, count: 0, items: [] };
+    }
+  },
+
+  pinItem(item: {
+    pinId?: string;
+    itemType: 'LIKED_SONGS' | 'PLAYLIST' | 'ALBUM' | 'ARTIST';
+    itemId: string;
+    title: string;
+    subtitle: string;
+    artworkUrl?: string | null;
+    collectionId?: string | null;
+  }): {
+    ok: boolean;
+    errorCode?: string;
+    error?: string;
+    count?: number;
+    items?: AndroidPinnedItemPayload[];
+  } {
+    try {
+      const res = invokeNative('pinItem', JSON.stringify(item));
+      if (!res.called || !res.value) return { ok: false, error: 'Bridge unavailable' };
+      return JSON.parse(res.value) as {
+        ok: boolean;
+        errorCode?: string;
+        error?: string;
+        count?: number;
+        items?: AndroidPinnedItemPayload[];
+      };
+    } catch {
+      return { ok: false, error: 'Failed to pin item' };
+    }
+  },
+
+  unpinItem(pinId: string): {
+    ok: boolean;
+    count?: number;
+    items?: AndroidPinnedItemPayload[];
+    error?: string;
+  } {
+    try {
+      const res = invokeNative('unpinItem', pinId);
+      if (!res.called || !res.value) return { ok: false };
+      return JSON.parse(res.value) as {
+        ok: boolean;
+        count?: number;
+        items?: AndroidPinnedItemPayload[];
+        error?: string;
+      };
+    } catch {
+      return { ok: false };
+    }
+  },
+
+  reorderPinnedItems(pinIds: string[]): {
+    ok: boolean;
+    count?: number;
+    items?: AndroidPinnedItemPayload[];
+    error?: string;
+  } {
+    try {
+      const res = invokeNative('reorderPinnedItems', JSON.stringify(pinIds));
+      if (!res.called || !res.value) return { ok: false };
+      return JSON.parse(res.value) as {
+        ok: boolean;
+        count?: number;
+        items?: AndroidPinnedItemPayload[];
+        error?: string;
+      };
+    } catch {
+      return { ok: false };
+    }
   },
 
   downloadTrackOffline(track: Track): boolean {

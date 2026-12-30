@@ -193,6 +193,30 @@ export const SearchPage: React.FC = () => {
     mode: 'play' | 'next' | 'queue' = 'play'
   ) => {
     androidBridge.haptic();
+    if (mode === 'next' || mode === 'queue') {
+      const queuedTrack = catalogPreviewTrack(item);
+      if (mode === 'next') {
+        playNextInQueue(queuedTrack);
+        pushToast({
+          tone: 'success',
+          title: 'Playing Next',
+          description: item.title,
+          artworkUrl: item.artworkUrl,
+          iconKind: 'next',
+        });
+      } else {
+        addToQueue(queuedTrack);
+        pushToast({
+          tone: 'info',
+          title: 'Added to Queue',
+          description: item.title,
+          artworkUrl: item.artworkUrl,
+          iconKind: 'queue',
+        });
+      }
+      return;
+    }
+
     setStreamError(null);
     setResolvingId(item.id);
     try {
@@ -200,12 +224,10 @@ export const SearchPage: React.FC = () => {
       if (!res.ok || !res.stream) {
         const msg = res.error ?? 'Could not match an official audio stream for this track.';
         setStreamError(`${item.title}: ${msg}`);
-        if (mode === 'play') {
-          usePlayerStore.getState().showFailedTrack(
-            officialTrackToDomain(item, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
-            msg
-          );
-        }
+        usePlayerStore.getState().showFailedTrack(
+          officialTrackToDomain(item, { url: '', mimeType: null, bitrateKbps: null, codec: null }),
+          msg
+        );
         pushToast({
           tone: res.errorCode === 'no_server_url' ? 'warning' : 'error',
           title: res.errorCode === 'no_server_url' ? 'Server URL required' : 'Stream unavailable',
@@ -215,21 +237,15 @@ export const SearchPage: React.FC = () => {
       }
 
       const domainTrack = officialTrackToDomain(item, res.stream, res.matchedTrackId, res.fallbackStreams);
-      if (mode === 'next') {
-        playNextInQueue(domainTrack);
-        pushToast({ tone: 'success', title: 'Playing next', description: item.title });
-      } else if (mode === 'queue') {
-        addToQueue(domainTrack);
-        pushToast({ tone: 'info', title: 'Added to queue', description: item.title });
-      } else {
-        setQueue([domainTrack], 0, true);
-        if (res.matchedChannel && res.matchedChannel !== 'Offline Cache') {
-          pushToast({
-            tone: 'success',
-            title: item.title,
-            description: `Matched ${res.matchedChannel}${res.stream.bitrateKbps ? ` · ${res.stream.bitrateKbps} kbps` : ''}`,
-          });
-        }
+      setQueue([domainTrack], 0, true);
+      if (res.matchedChannel && res.matchedChannel !== 'Offline Cache') {
+        pushToast({
+          tone: 'success',
+          title: item.title,
+          description: `Matched ${res.matchedChannel}${res.stream.bitrateKbps ? ` · ${res.stream.bitrateKbps} kbps` : ''}`,
+          artworkUrl: item.artworkUrl,
+          iconKind: 'success',
+        });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unexpected playback error.';

@@ -17,6 +17,7 @@ import {
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useListeningStatsStore } from '@/stores/listeningStatsStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useNewYearStore } from '@/stores/newYearStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import type { Track } from '@/types/domain';
 import { formatDuration } from '@/utils/format';
@@ -133,8 +134,8 @@ export const DiscoverPage: React.FC = () => {
               </div>
             </div>
           </div>
-          {topSongs.length > 0 && (
-            <div className="sn-oled-banner-card__actions">
+          <div className="sn-oled-banner-card__actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {topSongs.length > 0 && (
               <button
                 type="button"
                 className="sn-oled-white-pill"
@@ -142,8 +143,19 @@ export const DiscoverPage: React.FC = () => {
               >
                 Play Top Chart
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className="sn-ny-btn sn-ny-btn--gold"
+              onClick={() => {
+                androidBridge.haptic();
+                useNewYearStore.getState().openReplayDeck();
+              }}
+            >
+              <Sparkles size={14} />
+              <span>2026 Replay</span>
+            </button>
+          </div>
         </section>
       )}
 

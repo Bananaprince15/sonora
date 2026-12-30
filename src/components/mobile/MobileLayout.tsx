@@ -128,8 +128,15 @@ export const MobileLayout: React.FC = () => {
         setNowPlayingOpen(false);
       }
     };
+    const onOpenNowPlaying = () => {
+      setNowPlayingOpen(true);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('sonora:open-now-playing', onOpenNowPlaying);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('sonora:open-now-playing', onOpenNowPlaying);
+    };
   }, [nowPlayingOpen]);
 
   const handleScroll = (e: React.UIEvent<HTMLElement>) => {

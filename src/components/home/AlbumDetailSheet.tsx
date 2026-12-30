@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, Disc3, Heart, Loader2, Play, Settings, X } from 'lucide-react';
+import { AlertCircle, Disc3, Heart, Loader2, Pin, Play, Settings, X } from 'lucide-react';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
 import {
@@ -13,6 +13,7 @@ import {
   matchAndResolveOfficialTrack,
   officialTrackToDomain,
 } from '@/services/remoteApi';
+import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -34,6 +35,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
   const navigate = useNavigationStore((s) => s.navigate);
   const { setQueue, currentTrack } = usePlayerStore();
   const { likedSongs, isTrackLiked, toggleLikeTrackRecord } = useLibraryStore();
+  const { isPinned, togglePin } = useLibraryOrgStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
 
@@ -294,7 +296,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                       .filter(Boolean)
                       .join(' · ')}
                   </div>
-                  <div style={{ marginTop: 8 }}>
+                  <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <TactileButton
                       variant="primary"
                       size="sm"
@@ -308,6 +310,40 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                     >
                       Play Album
                     </TactileButton>
+                    {meta && (
+                      <TactileButton
+                        variant="glass"
+                        size="sm"
+                        leftIcon={
+                          <Pin
+                            size={14}
+                            fill={isPinned(meta.collectionId, 'album') ? 'currentColor' : 'none'}
+                          />
+                        }
+                        onClick={() => {
+                          const res = togglePin({
+                            id: meta.collectionId,
+                            kind: 'album',
+                            title: meta.title,
+                            subtitle: meta.artist,
+                            artworkPath: meta.artworkUrl,
+                            collectionId: meta.collectionId,
+                          });
+                          pushToast({
+                            tone: res.ok ? 'success' : 'warning',
+                            iconKind: 'pin',
+                            artworkUrl: meta.artworkUrl,
+                            title: res.ok
+                              ? res.pinned
+                                ? `Pinned "${meta.title}"`
+                                : `Unpinned "${meta.title}"`
+                              : (res.message ?? 'Cannot pin'),
+                          });
+                        }}
+                      >
+                        {isPinned(meta.collectionId, 'album') ? 'Pinned' : 'Pin to Library'}
+                      </TactileButton>
+                    )}
                   </div>
                 </div>
               </div>

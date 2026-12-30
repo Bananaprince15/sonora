@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
+export type ToastIconKind = 'queue' | 'next' | 'like' | 'pin' | 'midnight' | 'info' | 'success' | 'warning' | 'error';
 
 export interface ToastItem {
   id: string;
@@ -8,6 +9,8 @@ export interface ToastItem {
   description?: string;
   tone: ToastTone;
   durationMs: number;
+  artworkUrl?: string | null;
+  iconKind?: ToastIconKind;
 }
 
 export type ChartRegion = 'lk' | 'in' | 'us' | 'gb';
@@ -36,6 +39,10 @@ interface PersistedUiPrefs {
   mobileDataQuality: 'Low' | 'Normal' | 'High';
   downloadQuality: 'High' | 'Lossless';
   romaniseLyrics: boolean;
+  lyricsTranslateEnabled: boolean;
+  lyricsPronunciationEnabled: boolean;
+  lyricsTargetLang: string;
+  newYear2027Enabled: boolean | null;
   autoplaySimilar: boolean;
   skipSilence: boolean;
   autoUpdate: boolean;
@@ -55,6 +62,10 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   mobileDataQuality: 'Low',
   downloadQuality: 'High',
   romaniseLyrics: false,
+  lyricsTranslateEnabled: false,
+  lyricsPronunciationEnabled: false,
+  lyricsTargetLang: 'en',
+  newYear2027Enabled: null,
   autoplaySimilar: true,
   skipSilence: false,
   autoUpdate: true,
@@ -123,11 +134,12 @@ export const useUiStore = create<UiState>((set, get) => ({
   ...DEFAULT_PREFS,
   toasts: [],
   animationsEnabled: true,
-  pushToast: ({ title, description, tone, durationMs = 3800 }) => {
+  pushToast: ({ title, description, tone, durationMs = 2200, artworkUrl, iconKind }) => {
     const id = `sonora-toast-${++toastCounter}`;
-    set((state) => ({
-      toasts: [...state.toasts.slice(-3), { id, title, description, tone, durationMs }],
-    }));
+    set({
+      // Morph in place cleanly on rapid updates: keep the latest banner on top
+      toasts: [{ id, title, description, tone, durationMs, artworkUrl, iconKind }],
+    });
 
     if (durationMs > 0) {
       window.setTimeout(() => {
@@ -155,6 +167,11 @@ export const useUiStore = create<UiState>((set, get) => ({
         mobileDataQuality: patch.mobileDataQuality ?? state.mobileDataQuality,
         downloadQuality: patch.downloadQuality ?? state.downloadQuality,
         romaniseLyrics: patch.romaniseLyrics ?? state.romaniseLyrics,
+        lyricsTranslateEnabled: patch.lyricsTranslateEnabled ?? state.lyricsTranslateEnabled,
+        lyricsPronunciationEnabled: patch.lyricsPronunciationEnabled ?? state.lyricsPronunciationEnabled,
+        lyricsTargetLang: patch.lyricsTargetLang ?? state.lyricsTargetLang,
+        newYear2027Enabled:
+          patch.newYear2027Enabled !== undefined ? patch.newYear2027Enabled : state.newYear2027Enabled,
         autoplaySimilar: patch.autoplaySimilar ?? state.autoplaySimilar,
         skipSilence: patch.skipSilence ?? state.skipSilence,
         autoUpdate: patch.autoUpdate ?? state.autoUpdate,

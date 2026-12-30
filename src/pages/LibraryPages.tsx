@@ -24,6 +24,7 @@ import {
   Upload,
   User,
 } from 'lucide-react';
+import { AlbumDetailSheet } from '@/components/home/AlbumDetailSheet';
 import {
   Artwork,
   EntityHeader,
@@ -33,10 +34,17 @@ import {
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Input, Modal, Tabs } from '@/components/ui';
 import { ContextMenu } from '@/components/ui/ContextMenu';
+import { RollingNumber } from '@/components/ui/RollingNumber';
 import { androidBridge } from '@/services/androidBridge';
+import type { ChartAlbum } from '@/services/homeCharts';
 import { tauriClient } from '@/services/tauriClient';
 import { useLayoutStore } from '@/stores/layoutStore';
-import { MAX_PINNED_FAVORITES, useLibraryOrgStore } from '@/stores/libraryOrgStore';
+import {
+  buildPinId,
+  MAX_PINNED_FAVORITES,
+  useLibraryOrgStore,
+  type PinnedFavoriteItem,
+} from '@/stores/libraryOrgStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore, type ContextMenuEntry } from '@/stores/playerStore';
@@ -53,12 +61,17 @@ export const LibraryPage: React.FC = () => {
   const [filterQuery, setFilterQuery] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [pinMenu, setPinMenu] = useState<{ x: number; y: number; item: PinnedFavoriteItem; idx: number } | null>(null);
+  const [selectedChartAlbum, setSelectedChartAlbum] = useState<ChartAlbum | null>(null);
 
   const { tracks, likedSongs, albums, artists, playlists, refreshTracks } = useLibraryStore();
-  const { pinned, folders, togglePin, createFolder, deleteFolder } = useLibraryOrgStore();
+  const { pinned, folders, togglePin, movePin, createFolder, deleteFolder } = useLibraryOrgStore();
   const navigate = useNavigationStore((s) => s.navigate);
+  const setQueue = usePlayerStore((s) => s.setQueue);
+  const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
   const setCreatePlaylistModalOpen = useLayoutStore((s) => s.setCreatePlaylistModalOpen);
   const pushToast = useUiStore((s) => s.pushToast);
+  const longPressTimerRef = React.useRef<number | null>(null);
 
   const likedCount = likedSongs.length;
 
@@ -73,6 +86,53 @@ export const LibraryPage: React.FC = () => {
   const handleSort = (next: SortKey) => {
     setSortBy(next);
     void refreshTracks(next);
+  };
+
+  const openPinnedItem = (item: PinnedFavoriteItem) => {
+    androidBridge.haptic();
+    if (item.kind === 'liked_songs') {
+      navigate('liked-songs');
+      return;
+    }
+    if (item.kind === 'album' && item.collectionId) {
+      setSelectedChartAlbum({
+        id: item.id,
+        collectionId: item.collectionId,
+        title: item.title,
+        artist: item.subtitle,
+        artworkUrl: item.artworkPath ?? null,
+        genre: null,
+        releaseDate: '',
+        trackCount: null,
+      });
+      return;
+    }
+    const route =
+      item.kind === 'playlist'
+        ? 'playlist-detail'
+        : item.kind === 'album'
+          ? 'album-detail'
+          : 'artist-detail';
+    navigate(route, { entityId: item.id });
+  };
+
+  const playPinnedItem = (item: PinnedFavoriteItem, shuffle = false) => {
+    if (shuffle) toggleShuffle();
+    if (item.kind === 'liked_songs' && likedSongs.length > 0) {
+      const idx = shuffle ? Math.floor(Math.random() * likedSongs.length) : 0;
+      setQueue(likedSongs.map(toDomainTrack), idx, true);
+      pushToast({ tone: 'success', iconKind: 'like', title: `Playing Liked Songs`, artworkUrl: item.artworkPath });
+      return;
+    }
+    if (item.kind === 'album' && !item.collectionId) {
+      const albumTracks = tracks.filter((t) => t.albumId === item.id || t.albumTitle === item.title);
+      if (albumTracks.length > 0) {
+        const idx = shuffle ? Math.floor(Math.random() * albumTracks.length) : 0;
+        setQueue(albumTracks.map(toDomainTrack), idx, true);
+        return;
+      }
+    }
+    openPinnedItem(item);
   };
 
   const libraryRows: {
@@ -117,74 +177,154 @@ export const LibraryPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Pinned Favorites (up to 6 playlists, albums, or artists) */}
+      {/* Pinned Favorites Liquid Glass Grid (up to 6 items) */}
       {pinned.length > 0 && (
         <section className="sn-oled-section" aria-label="Pinned Favorites">
           <div className="sn-oled-section__row">
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Pin size={14} style={{ color: 'var(--accent-primary)' }} />
-              <h2 className="sn-oled-section__title">Pinned ({pinned.length}/{MAX_PINNED_FAVORITES})</h2>
+              <Pin size={14} style={{ color: '#0A84FF' }} />
+              <h2 className="sn-oled-section__title">
+                Pinned · <RollingNumber value={pinned.length} />/{MAX_PINNED_FAVORITES}
+              </h2>
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-            {pinned.map((item) => (
-              <div
-                key={`${item.kind}:${item.id}`}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: 8,
-                  borderRadius: 12,
-                  backgroundColor: 'rgba(255,255,255,0.06)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                }}
-              >
-                <button
-                  type="button"
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, border: 'none', background: 'transparent', textAlign: 'left', padding: 0, cursor: 'pointer' }}
-                  onClick={() => {
-                    const route =
-                      item.kind === 'playlist'
-                        ? 'playlist-detail'
-                        : item.kind === 'album'
-                          ? 'album-detail'
-                          : 'artist-detail';
-                    navigate(route, { entityId: item.id });
+          <div className="sn-pinned-grid" data-pinned-grid="true">
+            {pinned.map((item, idx) => {
+              const pinKey = item.pinId || buildPinId(item.kind, item.id);
+              const openMenuAt = (x: number, y: number) => {
+                androidBridge.haptic();
+                setPinMenu({ x, y, item, idx });
+              };
+              return (
+                <div
+                  key={pinKey}
+                  className="sn-pinned-card"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openMenuAt(e.clientX, e.clientY);
+                  }}
+                  onTouchStart={(e) => {
+                    const touch = e.touches[0];
+                    if (!touch) return;
+                    const cx = touch.clientX;
+                    const cy = touch.clientY;
+                    longPressTimerRef.current = window.setTimeout(() => {
+                      openMenuAt(cx, cy);
+                    }, 480);
+                  }}
+                  onTouchEnd={() => {
+                    if (longPressTimerRef.current !== null) {
+                      window.clearTimeout(longPressTimerRef.current);
+                      longPressTimerRef.current = null;
+                    }
+                  }}
+                  onTouchMove={() => {
+                    if (longPressTimerRef.current !== null) {
+                      window.clearTimeout(longPressTimerRef.current);
+                      longPressTimerRef.current = null;
+                    }
                   }}
                 >
-                  <Artwork
-                    src={item.artworkPath}
-                    alt={item.title}
-                    size={42}
-                    circle={item.kind === 'artist'}
-                    fallbackKind={item.kind}
-                  />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: '#FFFFFF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {item.title}
+                  <button
+                    type="button"
+                    className="sn-pinned-card__main"
+                    onClick={() => openPinnedItem(item)}
+                  >
+                    {item.kind === 'liked_songs' ? (
+                      <span className="sn-pinned-card__liked-tile" aria-hidden="true">
+                        <Heart size={20} fill="#FFFFFF" strokeWidth={0} />
+                      </span>
+                    ) : (
+                      <Artwork
+                        src={item.artworkPath}
+                        alt={item.title}
+                        size={44}
+                        circle={item.kind === 'artist'}
+                        fallbackKind={item.kind}
+                      />
+                    )}
+                    <div className="sn-pinned-card__meta">
+                      <span className="sn-pinned-card__title">{item.title}</span>
+                      <span className="sn-pinned-card__sub">{item.subtitle}</span>
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {item.subtitle}
-                    </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Unpin ${item.title}`}
-                  onClick={() => {
-                    togglePin(item);
-                    pushToast({ tone: 'info', title: `Unpinned "${item.title}"` });
-                  }}
-                  style={{ border: 'none', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', padding: 4 }}
-                >
-                  <Pin size={14} fill="currentColor" />
-                </button>
-              </div>
-            ))}
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-pinned-card__badge"
+                    aria-label={`Pinned options for ${item.title}`}
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      openMenuAt(rect.left, rect.bottom + 6);
+                    }}
+                  >
+                    <Pin size={12} fill="currentColor" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
+
+      {pinMenu && (
+        <ContextMenu
+          x={pinMenu.x}
+          y={pinMenu.y}
+          onClose={() => setPinMenu(null)}
+          items={[
+            {
+              id: 'play',
+              label: 'Play',
+              onSelect: () => playPinnedItem(pinMenu.item, false),
+            },
+            {
+              id: 'shuffle',
+              label: 'Shuffle',
+              onSelect: () => playPinnedItem(pinMenu.item, true),
+            },
+            ...(pinMenu.idx > 0
+              ? [
+                  {
+                    id: 'move-left',
+                    label: 'Move Left',
+                    onSelect: () => {
+                      movePin(pinMenu.item.pinId || buildPinId(pinMenu.item.kind, pinMenu.item.id), -1);
+                    },
+                  },
+                ]
+              : []),
+            ...(pinMenu.idx < pinned.length - 1
+              ? [
+                  {
+                    id: 'move-right',
+                    label: 'Move Right',
+                    onSelect: () => {
+                      movePin(pinMenu.item.pinId || buildPinId(pinMenu.item.kind, pinMenu.item.id), 1);
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: 'unpin',
+              label: 'Unpin',
+              danger: true,
+              onSelect: () => {
+                togglePin(pinMenu.item);
+                pushToast({
+                  tone: 'info',
+                  iconKind: 'pin',
+                  title: `Unpinned "${pinMenu.item.title}"`,
+                });
+              },
+            },
+          ]}
+        />
+      )}
+
+      <AlbumDetailSheet
+        album={selectedChartAlbum}
+        onClose={() => setSelectedChartAlbum(null)}
+      />
 
       {/* Playlist Folders Strip */}
       <section className="sn-oled-section" aria-label="Playlist Folders">
@@ -769,8 +909,10 @@ export const LikedSongsPage: React.FC = () => {
   const currentUser = useLibraryStore((s) => s.currentUser);
   const navigate = useNavigationStore((s) => s.navigate);
   const { setQueue, toggleShuffle, showFailedTrack } = usePlayerStore();
+  const { isPinned, togglePin } = useLibraryOrgStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const liked = likedSongs;
+  const likedPinned = isPinned('liked_songs', 'liked_songs');
   const totalMs = useMemo(() => liked.reduce((acc, t) => acc + t.durationMs, 0), [liked]);
 
   const playLikedTrack = async (track: (typeof liked)[number], index: number) => {
@@ -815,7 +957,7 @@ export const LikedSongsPage: React.FC = () => {
       <EntityHeader
         typeLabel="Playlist"
         title="Liked Songs"
-        artworkBg="var(--accent-coral)"
+        artworkBg="var(--accent-primary)"
         fallbackIcon={<Heart size={64} fill="currentColor" />}
         meta={
           <>
@@ -832,32 +974,59 @@ export const LikedSongsPage: React.FC = () => {
         }
       />
 
-      {liked.length > 0 && (
-        <div className="sn-action-bar">
-          <PlayFab
-            size="lg"
-            aria-label="Play Liked Songs"
-            onClick={() => {
-              const first = liked[0];
-              if (first) void playLikedTrack(first, 0);
-            }}
-          />
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Shuffle Liked Songs"
-            onClick={() => {
-              toggleShuffle();
-              const idx = Math.floor(Math.random() * liked.length);
-              const chosen = liked[idx];
-              if (chosen) void playLikedTrack(chosen, idx);
-            }}
-            style={{ width: 40, height: 40 }}
-          >
-            <Shuffle size={22} />
-          </Button>
-        </div>
-      )}
+      <div className="sn-action-bar">
+        {liked.length > 0 && (
+          <>
+            <PlayFab
+              size="lg"
+              aria-label="Play Liked Songs"
+              onClick={() => {
+                const first = liked[0];
+                if (first) void playLikedTrack(first, 0);
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Shuffle Liked Songs"
+              onClick={() => {
+                toggleShuffle();
+                const idx = Math.floor(Math.random() * liked.length);
+                const chosen = liked[idx];
+                if (chosen) void playLikedTrack(chosen, idx);
+              }}
+              style={{ width: 40, height: 40 }}
+            >
+              <Shuffle size={22} />
+            </Button>
+          </>
+        )}
+        <Button
+          variant={likedPinned ? 'primary' : 'secondary'}
+          size="sm"
+          leftIcon={<Pin size={14} fill={likedPinned ? 'currentColor' : 'none'} />}
+          onClick={() => {
+            const res = togglePin({
+              id: 'liked_songs',
+              kind: 'liked_songs',
+              title: 'Liked Songs',
+              subtitle: `${liked.length} songs`,
+              artworkPath: null,
+            });
+            pushToast({
+              tone: res.ok ? 'success' : 'warning',
+              iconKind: 'pin',
+              title: res.ok
+                ? res.pinned
+                  ? 'Pinned "Liked Songs"'
+                  : 'Unpinned "Liked Songs"'
+                : (res.message ?? 'Cannot pin'),
+            });
+          }}
+        >
+          {likedPinned ? 'Pinned' : 'Pin to Library'}
+        </Button>
+      </div>
 
       <TrackList
         tracks={liked}

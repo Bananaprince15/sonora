@@ -149,6 +149,8 @@ export interface PlayerState {
   nativePalette: { dominantHex: string; darkMutedHex: string; vibrantHex: string } | null;
   youtubeTheaterOpen: boolean;
   playbackError: string | null;
+  activeTrackInstanceId: number;
+  bassEnergy: number | null;
   // Actions
   setTrack: (track: Track, autoPlay?: boolean) => void;
   setQueue: (tracks: Track[], startIndex?: number, autoPlay?: boolean) => void;
@@ -203,6 +205,7 @@ export interface PlayerState {
         | 'durationMs'
         | 'audioQualityLabel'
         | 'nativePalette'
+        | 'bassEnergy'
         | 'volume'
         | 'muted'
         | 'playbackSpeed'
@@ -361,6 +364,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   nativePalette: null,
   youtubeTheaterOpen: false,
   playbackError: null,
+  activeTrackInstanceId: 0,
+  bassEnergy: null,
 
   setPlaybackError: (error) => set({ playbackError: error }),
 
@@ -420,6 +425,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       return;
     }
+    set((s) => ({ activeTrackInstanceId: s.activeTrackInstanceId + 1 }));
     dispatchTrackExclusive(cur, get().queue.length > 0 ? get().queue : [cur], Math.max(0, get().queueIndex), true, get, set);
   },
 
@@ -433,6 +439,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       durationMs: track.durationMs,
       positionMs: 0,
       playbackError: null,
+      activeTrackInstanceId: s.activeTrackInstanceId + 1,
       status: autoPlay ? 'playing' : 'paused',
       history: prev ? [prev, ...s.history.filter((t) => t.id !== prev.id)].slice(0, 100) : s.history,
     }));
@@ -450,15 +457,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const idx = clamp(startIndex, 0, tracks.length - 1);
     const chosen = tracks[idx] ?? null;
     const copy = [...tracks];
-    set({
+    set((s) => ({
       queue: copy,
       queueIndex: idx,
       currentTrack: chosen,
       durationMs: chosen?.durationMs ?? 0,
       positionMs: 0,
       playbackError: null,
+      activeTrackInstanceId: chosen ? s.activeTrackInstanceId + 1 : s.activeTrackInstanceId,
       status: chosen ? (autoPlay ? 'playing' : 'paused') : 'stopped',
-    });
+    }));
     if (chosen) {
       dispatchTrackExclusive(chosen, copy, idx, autoPlay, get, set);
       preloadUpcoming(copy, idx);
@@ -473,8 +481,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return { queue: nextQueue, queueIndex: nextIdx };
     });
     if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
-      const s = get();
-      androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+      const safeTrack = isYouTubeTrack(track) && track.previewFallbackUri
+        ? { ...track, sourceUri: track.previewFallbackUri }
+        : track;
+      androidBridge.addToQueue(safeTrack);
     }
   },
 
@@ -487,12 +497,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return { queue: next };
     });
     if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
-      const s = get();
-      androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+      const safeTrack = isYouTubeTrack(track) && track.previewFallbackUri
+        ? { ...track, sourceUri: track.previewFallbackUri }
+        : track;
+      androidBridge.playNextInQueue(safeTrack);
     }
   },
 
   removeFromQueue: (index) => {
+    const prevLen = get().queue.length;
+    if (index < 0 || index >= prevLen) return;
     set((s) => {
       if (index < 0 || index >= s.queue.length) return s;
       const next = s.queue.filter((_, i) => i !== index);
@@ -504,11 +518,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
       const s = get();
       if (s.queue.length === 0) androidBridge.stop();
-      else androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+      else androidBridge.removeQueueItem(index);
     }
   },
 
   reorderQueue: (fromIndex, toIndex) => {
+    const curLen = get().queue.length;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= curLen ||
+      toIndex >= curLen
+    ) {
+      return;
+    }
     set((s) => {
       if (
         fromIndex === toIndex ||
@@ -533,8 +557,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return { queue: next, queueIndex: nextIdx };
     });
     if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
-      const s = get();
-      androidBridge.loadQueue(s.queue, Math.max(0, s.queueIndex), s.status === 'playing');
+      androidBridge.moveQueueItem(fromIndex, toIndex);
     }
   },
 
@@ -601,7 +624,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     if (s.repeatMode === 'one' && s.currentTrack) {
-      set({ positionMs: 0, status: 'playing' });
+      set((st) => ({
+        positionMs: 0,
+        status: 'playing',
+        activeTrackInstanceId: st.activeTrackInstanceId + 1,
+      }));
       dispatchTrackExclusive(s.currentTrack, s.queue, s.queueIndex, true, get, set);
       return;
     }
@@ -628,16 +655,63 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     const next = s.queue[nextIndex];
     if (!next) return;
-    set({
+    set((st) => ({
       queueIndex: nextIndex,
       currentTrack: next,
       durationMs: next.durationMs,
       positionMs: 0,
-      status: 'playing',
+      playbackError: null,
+      activeTrackInstanceId: st.activeTrackInstanceId + 1,
+      status: next.providerId === 'remote_api' && !isNetworkStreamUri(next.sourceUri) ? 'buffering' : 'playing',
       history: s.currentTrack
         ? [s.currentTrack, ...s.history.filter((t) => t.id !== s.currentTrack?.id)].slice(0, 100)
         : s.history,
-    });
+    }));
+    if (next.providerId === 'remote_api' && !isNetworkStreamUri(next.sourceUri)) {
+      const targetInstanceId = get().activeTrackInstanceId;
+      void import('@/services/remoteApi').then(async ({ matchAndResolveOfficialTrack, officialTrackToDomain }) => {
+        const res = await matchAndResolveOfficialTrack({
+          id: next.id,
+          title: next.title,
+          artist: next.artistName,
+          album: next.albumTitle,
+          durationMs: next.durationMs,
+          artworkUrl: next.artworkPath ?? null,
+          releaseYear: next.releaseYear ?? null,
+          genre: next.genre ?? null,
+          previewUrl: next.previewFallbackUri ?? null,
+        });
+        if (get().activeTrackInstanceId !== targetInstanceId) return;
+        if (res.ok && res.stream?.url) {
+          const resolved = officialTrackToDomain(
+            {
+              id: next.id,
+              title: next.title,
+              artist: next.artistName,
+              album: next.albumTitle,
+              durationMs: next.durationMs,
+              artworkUrl: next.artworkPath ?? null,
+              releaseYear: next.releaseYear ?? null,
+              genre: next.genre ?? null,
+              previewUrl: next.previewFallbackUri ?? null,
+            },
+            res.stream,
+            res.matchedTrackId,
+            res.fallbackStreams
+          );
+          resolved.liked = next.liked;
+          set((st) => ({
+            queue: st.queue.map((item, i) => (i === nextIndex ? resolved : item)),
+            currentTrack: resolved,
+            status: 'playing',
+          }));
+          dispatchTrackExclusive(resolved, get().queue, nextIndex, true, get, set);
+        } else {
+          set({ status: 'stopped', playbackError: res.error ?? 'Stream unavailable' });
+        }
+      });
+      return;
+    }
     dispatchTrackExclusive(next, s.queue, nextIndex, true, get, set);
     preloadUpcoming(s.queue, nextIndex);
   },
@@ -659,13 +733,60 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       s.queueIndex > 0 ? s.queueIndex - 1 : s.repeatMode === 'all' ? s.queue.length - 1 : 0;
     const prev = s.queue[prevIndex];
     if (!prev) return;
-    set({
+    set((st) => ({
       queueIndex: prevIndex,
       currentTrack: prev,
       durationMs: prev.durationMs,
       positionMs: 0,
-      status: 'playing',
-    });
+      playbackError: null,
+      activeTrackInstanceId: st.activeTrackInstanceId + 1,
+      status: prev.providerId === 'remote_api' && !isNetworkStreamUri(prev.sourceUri) ? 'buffering' : 'playing',
+    }));
+    if (prev.providerId === 'remote_api' && !isNetworkStreamUri(prev.sourceUri)) {
+      const targetInstanceId = get().activeTrackInstanceId;
+      void import('@/services/remoteApi').then(async ({ matchAndResolveOfficialTrack, officialTrackToDomain }) => {
+        const res = await matchAndResolveOfficialTrack({
+          id: prev.id,
+          title: prev.title,
+          artist: prev.artistName,
+          album: prev.albumTitle,
+          durationMs: prev.durationMs,
+          artworkUrl: prev.artworkPath ?? null,
+          releaseYear: prev.releaseYear ?? null,
+          genre: prev.genre ?? null,
+          previewUrl: prev.previewFallbackUri ?? null,
+        });
+        if (get().activeTrackInstanceId !== targetInstanceId) return;
+        if (res.ok && res.stream?.url) {
+          const resolved = officialTrackToDomain(
+            {
+              id: prev.id,
+              title: prev.title,
+              artist: prev.artistName,
+              album: prev.albumTitle,
+              durationMs: prev.durationMs,
+              artworkUrl: prev.artworkPath ?? null,
+              releaseYear: prev.releaseYear ?? null,
+              genre: prev.genre ?? null,
+              previewUrl: prev.previewFallbackUri ?? null,
+            },
+            res.stream,
+            res.matchedTrackId,
+            res.fallbackStreams
+          );
+          resolved.liked = prev.liked;
+          set((st) => ({
+            queue: st.queue.map((item, i) => (i === prevIndex ? resolved : item)),
+            currentTrack: resolved,
+            status: 'playing',
+          }));
+          dispatchTrackExclusive(resolved, get().queue, prevIndex, true, get, set);
+        } else {
+          set({ status: 'stopped', playbackError: res.error ?? 'Stream unavailable' });
+        }
+      });
+      return;
+    }
     dispatchTrackExclusive(prev, s.queue, prevIndex, true, get, set);
   },
 
@@ -851,6 +972,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTrack: state.currentTrack?.id === trackId ? upgraded : state.currentTrack,
       durationMs: state.currentTrack?.id === trackId ? upgraded.durationMs : state.durationMs,
       positionMs: state.currentTrack?.id === trackId ? 0 : state.positionMs,
+      activeTrackInstanceId: state.currentTrack?.id === trackId ? state.activeTrackInstanceId + 1 : state.activeTrackInstanceId,
       status: state.currentTrack?.id === trackId ? 'playing' : state.status,
     }));
 
@@ -883,6 +1005,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTrack: downgraded,
       durationMs: 30_000,
       positionMs: 0,
+      activeTrackInstanceId: state.activeTrackInstanceId + 1,
       status: 'playing',
       queue: state.queue.map((t) => (t.id === cur.id ? downgraded : t)),
     }));

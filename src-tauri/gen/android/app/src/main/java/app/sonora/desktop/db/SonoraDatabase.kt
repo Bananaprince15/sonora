@@ -27,6 +27,29 @@ data class LikedSongEntity(
     val likedAt: Long
 )
 
+@Entity(tableName = "pinned_items")
+data class PinnedItemEntity(
+    @PrimaryKey val pinId: String,
+    val itemType: String,
+    val itemId: String,
+    val title: String,
+    val subtitle: String,
+    val artworkUrl: String?,
+    val collectionId: String?,
+    val position: Int,
+    val pinnedAt: Long
+)
+
+@Entity(tableName = "lyrics_translations")
+data class LyricsTranslationEntity(
+    @PrimaryKey val cacheKey: String,
+    val canonicalId: String,
+    val targetLang: String,
+    val translationsJson: String,
+    val pronunciationsJson: String,
+    val updatedAt: Long
+)
+
 @Entity(tableName = "cached_lyrics")
 data class CachedLyricsEntity(
     @PrimaryKey val trackKey: String,
@@ -101,6 +124,45 @@ interface LyricsDao {
 
     @Query("DELETE FROM cached_lyrics")
     suspend fun clearAll()
+}
+
+@Dao
+interface LyricsTranslationDao {
+    @Query("SELECT * FROM lyrics_translations WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getByKey(cacheKey: String): LyricsTranslationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LyricsTranslationEntity)
+
+    @Query("SELECT COALESCE(SUM(LENGTH(translationsJson) + LENGTH(pronunciationsJson)), 0) FROM lyrics_translations")
+    suspend fun totalBytes(): Long
+
+    @Query("DELETE FROM lyrics_translations")
+    suspend fun clearAll()
+}
+
+@Dao
+interface PinnedItemDao {
+    @Query("SELECT * FROM pinned_items ORDER BY position ASC, pinnedAt ASC")
+    suspend fun getAll(): List<PinnedItemEntity>
+
+    @Query("SELECT COUNT(*) FROM pinned_items")
+    suspend fun countAll(): Int
+
+    @Query("SELECT * FROM pinned_items WHERE pinId = :pinId LIMIT 1")
+    suspend fun getById(pinId: String): PinnedItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PinnedItemEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<PinnedItemEntity>)
+
+    @Query("DELETE FROM pinned_items WHERE pinId = :pinId")
+    suspend fun deleteById(pinId: String)
+
+    @Query("UPDATE pinned_items SET position = :position WHERE pinId = :pinId")
+    suspend fun updatePosition(pinId: String, position: Int)
 }
 
 @Dao
@@ -193,13 +255,17 @@ interface LikedSongDao {
         CachedLyricsEntity::class,
         ListeningEventEntity::class,
         OfflineDownloadEntity::class,
-        LikedSongEntity::class
+        LikedSongEntity::class,
+        PinnedItemEntity::class,
+        LyricsTranslationEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
     abstract fun lyricsDao(): LyricsDao
+    abstract fun lyricsTranslationDao(): LyricsTranslationDao
+    abstract fun pinnedItemDao(): PinnedItemDao
     abstract fun listeningStatsDao(): ListeningStatsDao
     abstract fun offlineDownloadDao(): OfflineDownloadDao
     abstract fun likedSongDao(): LikedSongDao
@@ -208,7 +274,7 @@ abstract class SonoraDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: SonoraDatabase? = null
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -229,6 +295,38 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pinned_items (
+                        pinId TEXT NOT NULL PRIMARY KEY,
+                        itemType TEXT NOT NULL,
+                        itemId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        subtitle TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        collectionId TEXT,
+                        position INTEGER NOT NULL,
+                        pinnedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS lyrics_translations (
+                        cacheKey TEXT NOT NULL PRIMARY KEY,
+                        canonicalId TEXT NOT NULL,
+                        targetLang TEXT NOT NULL,
+                        translationsJson TEXT NOT NULL,
+                        pronunciationsJson TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -236,8 +334,7 @@ abstract class SonoraDatabase : RoomDatabase() {
                     SonoraDatabase::class.java,
                     "sonora_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration(true)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

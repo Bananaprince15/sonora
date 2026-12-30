@@ -2,17 +2,26 @@ package app.sonora.desktop
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.MediaStore
+import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import app.sonora.desktop.db.LikedSongEntity
 import app.sonora.desktop.db.ListeningEventEntity
+import app.sonora.desktop.db.PinnedItemEntity
 import app.sonora.desktop.db.SonoraDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,8 +34,8 @@ import org.json.JSONObject
 /**
  * WebView JavaScript bridge (`window.__SONORA_ANDROID__`) connecting the shared SONORA React UI
  * to native Android Media3 dual-player playback, Equalizer/BassBoost/LoudnessEnhancer DSP,
- * Room DB offline lyrics/downloads/listening stats, iTunes catalog search, anti-remix matching,
- * MediaStore/SAF scanning, permissions, system bars, and haptics.
+ * Room DB offline lyrics/translations/pins/downloads/listening stats, iTunes catalog search,
+ * anti-remix matching, MediaStore/SAF scanning, permissions, system bars, gyro, and haptics.
  */
 class SonoraAndroidBridge(
     private val activity: MainActivity,
@@ -41,6 +50,12 @@ class SonoraAndroidBridge(
         SonoraPlaybackCoordinator.downloadProgressListener = { progressJson ->
             emitEventToWebView("sonora:android-download-progress", progressJson)
         }
+        SonoraPlaybackCoordinator.likedSongsListener = { likedJson ->
+            emitEventToWebView("sonora:android-liked-songs", likedJson)
+        }
+        SonoraPlaybackCoordinator.openNowPlayingListener = {
+            emitEventToWebView("sonora:open-now-playing", "{}")
+        }
         // Start/bind playback service eagerly so any persisted session is immediately available
         SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
             emitEventToWebView("sonora:android-playback", svc.buildSnapshotJsonString())
@@ -50,6 +65,8 @@ class SonoraAndroidBridge(
     fun destroy() {
         SonoraPlaybackCoordinator.snapshotListener = null
         SonoraPlaybackCoordinator.downloadProgressListener = null
+        SonoraPlaybackCoordinator.likedSongsListener = null
+        SonoraPlaybackCoordinator.openNowPlayingListener = null
         bridgeScope.cancel()
     }
 
@@ -83,8 +100,40 @@ class SonoraAndroidBridge(
     }
 
     // =========================================================================
-    // Playback, Queue, Sleep Timer & Hardware DSP Commands
+    // Playback, Zero-Interruption In-Place Queue, Sleep Timer & Hardware DSP
     // =========================================================================
+
+    private fun parseQueueTrack(o: JSONObject): AndroidQueueTrack {
+        val fbArr = o.optJSONArray("fallbackStreams")
+        val fbUris = mutableListOf<String>()
+        val fbMimes = mutableListOf<String?>()
+        if (fbArr != null) {
+            for (j in 0 until fbArr.length()) {
+                val fbObj = fbArr.optJSONObject(j) ?: continue
+                val fbUrl = fbObj.optString("url", "").trim()
+                if (fbUrl.isNotEmpty() && fbUrl != "null") {
+                    fbUris.add(fbUrl)
+                    fbMimes.add(fbObj.optString("mimeType").takeIf { it.isNotEmpty() && it != "null" })
+                }
+            }
+        }
+        return AndroidQueueTrack(
+            id = o.optString("id"),
+            title = o.optString("title", "Untitled"),
+            artistName = o.optString("artistName", "Unknown Artist"),
+            albumTitle = o.optString("albumTitle", "Unknown Album"),
+            sourceUri = o.optString("sourceUri"),
+            artworkPath = o.optString("artworkPath").takeIf { it.isNotEmpty() && it != "null" },
+            durationMs = o.optLong("durationMs", 0L),
+            codec = o.optString("codec").takeIf { it.isNotEmpty() && it != "null" },
+            bitrateKbps = o.optInt("bitrateKbps", 0).takeIf { it > 0 },
+            sampleRateHz = o.optInt("sampleRateHz", 0).takeIf { it > 0 },
+            matchedRemoteId = o.optString("matchedRemoteId").takeIf { it.isNotEmpty() && it != "null" },
+            fallbackStreamUris = fbUris,
+            fallbackMimeTypes = fbMimes,
+            providerId = o.optString("providerId", "remote_api").ifBlank { "remote_api" }
+        )
+    }
 
     @JavascriptInterface
     fun loadQueue(tracksJson: String, startIndex: Int, autoPlay: Boolean) {
@@ -93,36 +142,7 @@ class SonoraAndroidBridge(
             val arr = JSONArray(tracksJson)
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val fbArr = o.optJSONArray("fallbackStreams")
-                val fbUris = mutableListOf<String>()
-                val fbMimes = mutableListOf<String?>()
-                if (fbArr != null) {
-                    for (j in 0 until fbArr.length()) {
-                        val fbObj = fbArr.optJSONObject(j) ?: continue
-                        val fbUrl = fbObj.optString("url", "").trim()
-                        if (fbUrl.isNotEmpty() && fbUrl != "null") {
-                            fbUris.add(fbUrl)
-                            fbMimes.add(fbObj.optString("mimeType").takeIf { it.isNotEmpty() && it != "null" })
-                        }
-                    }
-                }
-                parsed.add(
-                    AndroidQueueTrack(
-                        id = o.optString("id"),
-                        title = o.optString("title", "Untitled"),
-                        artistName = o.optString("artistName", "Unknown Artist"),
-                        albumTitle = o.optString("albumTitle", "Unknown Album"),
-                        sourceUri = o.optString("sourceUri"),
-                        artworkPath = o.optString("artworkPath").takeIf { it.isNotEmpty() && it != "null" },
-                        durationMs = o.optLong("durationMs", 0L),
-                        codec = o.optString("codec").takeIf { it.isNotEmpty() && it != "null" },
-                        bitrateKbps = o.optInt("bitrateKbps", 0).takeIf { it > 0 },
-                        sampleRateHz = o.optInt("sampleRateHz", 0).takeIf { it > 0 },
-                        matchedRemoteId = o.optString("matchedRemoteId").takeIf { it.isNotEmpty() && it != "null" },
-                        fallbackStreamUris = fbUris,
-                        fallbackMimeTypes = fbMimes
-                    )
-                )
+                parsed.add(parseQueueTrack(o))
             }
         } catch (_: Throwable) {
         }
@@ -130,6 +150,36 @@ class SonoraAndroidBridge(
         requestNotificationPermissionIfNeeded()
         SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
             svc.loadQueueAndPlay(parsed, startIndex, autoPlay)
+        }
+    }
+
+    @JavascriptInterface
+    fun addToQueue(trackJson: String) {
+        val track = runCatching { parseQueueTrack(JSONObject(trackJson)) }.getOrNull() ?: return
+        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            svc.addTrackToQueueInPlace(track)
+        }
+    }
+
+    @JavascriptInterface
+    fun playNextInQueue(trackJson: String) {
+        val track = runCatching { parseQueueTrack(JSONObject(trackJson)) }.getOrNull() ?: return
+        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            svc.playNextInQueueInPlace(track)
+        }
+    }
+
+    @JavascriptInterface
+    fun removeQueueItem(index: Int) {
+        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            svc.removeQueueItemInPlace(index)
+        }
+    }
+
+    @JavascriptInterface
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            svc.moveQueueItemInPlace(fromIndex, toIndex)
         }
     }
 
@@ -922,6 +972,7 @@ class SonoraAndroidBridge(
                 val ctx = activity.applicationContext
                 val db = SonoraDatabase.getInstance(ctx)
                 db.lyricsDao().clearAll()
+                db.lyricsTranslationDao().clearAll()
                 db.offlineDownloadDao().clearAll()
                 java.io.File(ctx.filesDir, "offline_audio").deleteRecursively()
                 java.io.File(ctx.filesDir, "offline_art").deleteRecursively()
@@ -936,7 +987,302 @@ class SonoraAndroidBridge(
     }
 
     // =========================================================================
-    // Room DB Liked Songs (Single Source of Truth)
+    // Room DB Lyrics Translation Service (Chunked GTX + Cache)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun requestLyricsTranslation(canonicalId: String, targetLang: String, linesJson: String) {
+        bridgeScope.launch {
+            try {
+                val linesArr = JSONArray(linesJson)
+                val lines = List(linesArr.length()) { idx -> linesArr.optString(idx, "") }
+                val res = LyricsTranslator.translateLines(
+                    context = activity.applicationContext,
+                    canonicalId = canonicalId,
+                    targetLang = targetLang,
+                    lines = lines
+                )
+                val trArr = JSONArray()
+                res.translations.forEach { trArr.put(it) }
+                val prArr = JSONArray()
+                res.pronunciations.forEach { prArr.put(it) }
+                val payload = JSONObject().apply {
+                    put("ok", res.ok)
+                    put("canonicalId", res.canonicalId)
+                    put("targetLang", res.targetLang)
+                    put("fromCache", res.fromCache)
+                    put("translations", trArr)
+                    put("pronunciations", prArr)
+                    put("error", res.error ?: JSONObject.NULL)
+                }.toString()
+                emitEventToWebView("sonora-lyrics-translated", payload)
+            } catch (err: Throwable) {
+                val payload = JSONObject().apply {
+                    put("ok", false)
+                    put("canonicalId", canonicalId)
+                    put("targetLang", targetLang)
+                    put("fromCache", false)
+                    put("translations", JSONArray())
+                    put("pronunciations", JSONArray())
+                    put("error", err.localizedMessage ?: "Translation unavailable")
+                }.toString()
+                emitEventToWebView("sonora-lyrics-translated", payload)
+            }
+        }
+    }
+
+    // =========================================================================
+    // Room DB Pinned Library Items (Up to 6 Pins)
+    // =========================================================================
+
+    private fun serializePinnedItems(items: List<PinnedItemEntity>): JSONArray {
+        val arr = JSONArray()
+        for (it in items) {
+            arr.put(JSONObject().apply {
+                put("pinId", it.pinId)
+                put("itemType", it.itemType)
+                put("itemId", it.itemId)
+                put("title", it.title)
+                put("subtitle", it.subtitle)
+                put("artworkUrl", it.artworkUrl ?: JSONObject.NULL)
+                put("collectionId", it.collectionId ?: JSONObject.NULL)
+                put("position", it.position)
+                put("pinnedAt", it.pinnedAt)
+            })
+        }
+        return arr
+    }
+
+    @JavascriptInterface
+    fun getPinnedItems(): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val items = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao().getAll()
+                JSONObject().apply {
+                    put("ok", true)
+                    put("count", items.size)
+                    put("items", serializePinnedItems(items))
+                }.toString()
+            }
+        } catch (err: Throwable) {
+            android.util.Log.e("SonoraLibrary", "getPinnedItems failed", err)
+            """{"ok":false,"count":0,"items":[]}"""
+        }
+    }
+
+    @JavascriptInterface
+    fun pinItem(itemJson: String): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val o = JSONObject(itemJson)
+                val itemType = o.optString("itemType", "PLAYLIST").uppercase().ifBlank { "PLAYLIST" }
+                val itemId = o.optString("itemId", "").trim()
+                val pinId = o.optString("pinId", "$itemType:$itemId").trim()
+                if (itemId.isEmpty() || pinId.isEmpty()) {
+                    return@runBlocking """{"ok":false,"error":"Missing pin itemId"}"""
+                }
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
+                val existing = dao.getById(pinId)
+                val allBefore = dao.getAll()
+                if (existing == null && allBefore.size >= 6) {
+                    return@runBlocking JSONObject().apply {
+                        put("ok", false)
+                        put("errorCode", "max_pins")
+                        put("error", "You can pin up to 6 items. Unpin one to add another.")
+                        put("count", allBefore.size)
+                        put("items", serializePinnedItems(allBefore))
+                    }.toString()
+                }
+                val position = existing?.position ?: allBefore.size.coerceAtMost(5)
+                dao.upsert(
+                    PinnedItemEntity(
+                        pinId = pinId,
+                        itemType = itemType,
+                        itemId = itemId,
+                        title = o.optString("title", "Pinned item").ifBlank { "Pinned item" },
+                        subtitle = o.optString("subtitle", ""),
+                        artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
+                        collectionId = o.optString("collectionId").takeIf { it.isNotBlank() && it != "null" },
+                        position = position,
+                        pinnedAt = existing?.pinnedAt ?: System.currentTimeMillis()
+                    )
+                )
+                val all = dao.getAll()
+                val resp = JSONObject().apply {
+                    put("ok", true)
+                    put("pinId", pinId)
+                    put("count", all.size)
+                    put("items", serializePinnedItems(all))
+                }.toString()
+                emitEventToWebView("sonora:android-pinned-items", resp)
+                resp
+            }
+        } catch (err: Throwable) {
+            android.util.Log.e("SonoraLibrary", "pinItem failed", err)
+            JSONObject().apply {
+                put("ok", false)
+                put("error", err.localizedMessage ?: "Failed to pin item")
+            }.toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun unpinItem(pinId: String): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
+                dao.deleteById(pinId.trim())
+                val remaining = dao.getAll()
+                remaining.forEachIndexed { idx, item ->
+                    if (item.position != idx) dao.updatePosition(item.pinId, idx)
+                }
+                val all = dao.getAll()
+                val resp = JSONObject().apply {
+                    put("ok", true)
+                    put("pinId", pinId)
+                    put("count", all.size)
+                    put("items", serializePinnedItems(all))
+                }.toString()
+                emitEventToWebView("sonora:android-pinned-items", resp)
+                resp
+            }
+        } catch (err: Throwable) {
+            android.util.Log.e("SonoraLibrary", "unpinItem failed", err)
+            JSONObject().apply {
+                put("ok", false)
+                put("error", err.localizedMessage ?: "Failed to unpin item")
+            }.toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun reorderPinnedItems(pinIdsJson: String): String {
+        return try {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                val arr = JSONArray(pinIdsJson)
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "").trim()
+                    if (id.isNotEmpty()) {
+                        dao.updatePosition(id, i)
+                    }
+                }
+                val all = dao.getAll()
+                val resp = JSONObject().apply {
+                    put("ok", true)
+                    put("count", all.size)
+                    put("items", serializePinnedItems(all))
+                }.toString()
+                emitEventToWebView("sonora:android-pinned-items", resp)
+                resp
+            }
+        } catch (err: Throwable) {
+            android.util.Log.e("SonoraLibrary", "reorderPinnedItems failed", err)
+            JSONObject().apply {
+                put("ok", false)
+                put("error", err.localizedMessage ?: "Failed to reorder pins")
+            }.toString()
+        }
+    }
+
+    // =========================================================================
+    // Haptic Patterns, Gyro Control & 2026 Replay PNG Export (MediaStore)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun performHapticPattern(patternName: String) {
+        activity.runOnUiThread {
+            try {
+                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val mgr = activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    mgr?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                if (vibrator == null || !vibrator.hasVibrator()) {
+                    webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    return@runOnUiThread
+                }
+                when (patternName.lowercase()) {
+                    "double" -> vibrator.vibrate(
+                        VibrationEffect.createWaveform(longArrayOf(0, 18, 55, 22), intArrayOf(0, 160, 0, 185), -1)
+                    )
+                    "countdown" -> vibrator.vibrate(
+                        VibrationEffect.createOneShot(24, 150)
+                    )
+                    "midnight_fireworks" -> vibrator.vibrate(
+                        VibrationEffect.createWaveform(
+                            longArrayOf(0, 45, 70, 55, 80, 95, 110, 140),
+                            intArrayOf(0, 180, 0, 210, 0, 235, 0, 255),
+                            -1
+                        )
+                    )
+                    else -> webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            } catch (_: Throwable) {
+                webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun setGyroEnabled(enabled: Boolean) {
+        activity.setGyroEnabled(enabled)
+    }
+
+    @JavascriptInterface
+    fun saveReplayCardPng(requestId: String, base64Png: String, filename: String) {
+        bridgeScope.launch {
+            try {
+                val cleanB64 = base64Png.substringAfter("base64,", base64Png).trim()
+                val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                val safeName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "sonora_2026_replay.png" }
+
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Sonora")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+
+                val resolver = activity.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Could not create MediaStore entry")
+
+                resolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: throw IllegalStateException("Could not open output stream")
+
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+
+                emitEventToWebView(
+                    "sonora:android-save-image",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", true)
+                        put("uri", uri.toString())
+                        put("filename", safeName)
+                    }.toString()
+                )
+            } catch (err: Throwable) {
+                emitEventToWebView(
+                    "sonora:android-save-image",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", false)
+                        put("error", err.localizedMessage ?: "Failed to save image")
+                    }.toString()
+                )
+            }
+        }
+    }
+
+    // =========================================================================
+    // Room DB Liked Songs (Single Source of Truth + MediaSession + Widget Sync)
     // =========================================================================
 
     private fun serializeLikedSongs(items: List<LikedSongEntity>): JSONArray {
@@ -1017,6 +1363,8 @@ class SonoraAndroidBridge(
                     put("items", serializeLikedSongs(all))
                 }.toString()
                 emitEventToWebView("sonora:android-liked-songs", payload)
+                SonoraPlaybackCoordinator.service?.syncLikeStatusFromBridge(canonicalId, nextLiked)
+                SonoraWidgetProvider.pushUpdate(activity.applicationContext)
             } catch (err: Throwable) {
                 android.util.Log.e("SonoraLibrary", "toggleLikedSong failed", err)
                 val payload = JSONObject().apply {
