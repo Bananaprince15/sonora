@@ -126,7 +126,7 @@ interface QuickResumeTile {
 export const HomePage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { setQueue, addToQueue, currentTrack, status } = usePlayerStore();
-  const { chartRegion, hideDjRemixes, updateUiPrefs, pushToast } = useUiStore();
+  const { chartRegion, hideDjRemixes, offlineMode, updateUiPrefs, pushToast } = useUiStore();
   const { recentEvents, topArtists, jumpBackIn, hydrate: hydrateStats } = useListeningStatsStore();
   const likedSongs = useLibraryStore((s) => s.likedSongs);
   const pinned = useLibraryOrgStore((s) => s.pinned);
@@ -208,6 +208,10 @@ export const HomePage: React.FC = () => {
   }, [hydrateStats]);
 
   useEffect(() => {
+    if (offlineMode) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     setError(null);

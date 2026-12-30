@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -20,8 +21,11 @@ import kotlin.math.max
 
 class MainActivity : TauriActivity(), SensorEventListener {
 
+    override val handleBackNavigation: Boolean = false
+
     private var androidBridge: SonoraAndroidBridge? = null
     private var activeWebView: WebView? = null
+    private var backCallback: OnBackPressedCallback? = null
 
     private var sensorManager: SensorManager? = null
     private var rotationSensor: Sensor? = null
@@ -42,7 +46,38 @@ class MainActivity : TauriActivity(), SensorEventListener {
         applyDarkSystemChrome()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        registerBackNavigationCallback()
         handleIncomingIntent(intent)
+    }
+
+    private fun registerBackNavigationCallback() {
+        val cb = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val wv = activeWebView
+                if (wv == null || isFinishing || isDestroyed) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                    return
+                }
+                wv.evaluateJavascript(
+                    "(function(){try{return Boolean(window.__sonoraHandleBack && window.__sonoraHandleBack());}catch(e){return false;}})()"
+                ) { raw ->
+                    val handled = raw?.trim()?.equals("true", ignoreCase = true) == true
+                    if (!handled) {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                isEnabled = false
+                                onBackPressedDispatcher.onBackPressed()
+                                isEnabled = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        backCallback = cb
+        onBackPressedDispatcher.addCallback(this, cb)
     }
 
     override fun onNewIntent(intent: Intent) {

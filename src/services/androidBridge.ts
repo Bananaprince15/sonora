@@ -176,11 +176,41 @@ interface NativeAndroidInterface {
   getListeningStatsForWindowJson?: (windowDays: number) => string;
   exportLibraryBackup?: (requestId: string, frontendStateJson: string) => void;
   importLibraryBackup?: (requestId: string) => void;
+  isOnWifi?: () => boolean;
+  getAudioRouteState?: () => string;
+  setDeviceEqAutoSwitch?: (enabled: boolean) => string;
+  saveDeviceEqProfile?: (routeKey: string, profileJson: string) => string;
+  shareImageBase64?: (requestId: string, base64Png: string, title: string) => void;
+}
+
+export type AudioOutputRouteKey = 'speaker' | 'bluetooth' | 'wired' | 'usb_dac';
+
+export interface DeviceEqProfilePayload {
+  presetName?: string;
+  eqEnabled: boolean;
+  bandsDb: number[];
+  bassBoostDb: number;
+  trebleBoostDb: number;
+  preampDb?: number;
+  normalizationEnabled?: boolean;
+  balance?: number;
+  monoDownmix?: boolean;
+  crossfadeMs?: number;
+}
+
+export interface AudioRouteStatePayload {
+  route: AudioOutputRouteKey;
+  label: string;
+  autoSwitchEnabled: boolean;
+  profiles: Partial<Record<AudioOutputRouteKey, DeviceEqProfilePayload>>;
+  changed?: boolean;
+  appliedProfile?: DeviceEqProfilePayload | null;
 }
 
 declare global {
   interface Window {
     __SONORA_ANDROID__?: NativeAndroidInterface;
+    __sonoraHandleBack?: () => boolean;
   }
 }
 
@@ -1319,6 +1349,76 @@ export const androidBridge = {
     if (active) {
       active.volume = muted ? 0 : Math.max(0, Math.min(1, volume));
       active.playbackRate = speed;
+    }
+  },
+
+  isOnWifi(): boolean {
+    try {
+      const res = invokeNative('isOnWifi');
+      if (res.called) return Boolean(res.value);
+    } catch {
+      // ignore
+    }
+    return typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  },
+
+  getAudioRouteState(): AudioRouteStatePayload {
+    const fallback: AudioRouteStatePayload = {
+      route: 'speaker',
+      label: 'Phone Speaker',
+      autoSwitchEnabled: true,
+      profiles: {},
+      changed: false,
+    };
+    try {
+      const res = invokeNative('getAudioRouteState');
+      if (!res.called || !res.value) return fallback;
+      const parsed = JSON.parse(res.value) as Partial<AudioRouteStatePayload>;
+      return {
+        route: parsed.route ?? 'speaker',
+        label: parsed.label ?? 'Phone Speaker',
+        autoSwitchEnabled: parsed.autoSwitchEnabled ?? true,
+        profiles: parsed.profiles ?? {},
+        changed: Boolean(parsed.changed),
+        appliedProfile: parsed.appliedProfile ?? null,
+      };
+    } catch {
+      return fallback;
+    }
+  },
+
+  setDeviceEqAutoSwitch(enabled: boolean): AudioRouteStatePayload {
+    try {
+      const res = invokeNative('setDeviceEqAutoSwitch', enabled);
+      if (res.called && res.value) {
+        return JSON.parse(res.value) as AudioRouteStatePayload;
+      }
+    } catch {
+      // ignore
+    }
+    return { ...this.getAudioRouteState(), autoSwitchEnabled: enabled };
+  },
+
+  saveDeviceEqProfile(
+    routeKey: AudioOutputRouteKey,
+    profile: DeviceEqProfilePayload,
+  ): AudioRouteStatePayload {
+    try {
+      const res = invokeNative('saveDeviceEqProfile', routeKey, JSON.stringify(profile));
+      if (res.called && res.value) {
+        return JSON.parse(res.value) as AudioRouteStatePayload;
+      }
+    } catch {
+      // ignore
+    }
+    return this.getAudioRouteState();
+  },
+
+  shareImageBase64(requestId: string, base64Png: string, title: string): boolean {
+    try {
+      return invokeNative('shareImageBase64', requestId, base64Png, title).called;
+    } catch {
+      return false;
     }
   },
 };

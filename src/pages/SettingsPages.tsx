@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   AudioLines,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   Copy,
   Download,
   Globe,
   HardDrive,
+  Headphones,
   Infinity as InfinityIcon,
   Languages,
   Link2,
@@ -31,8 +34,10 @@ import {
   UserPlus,
   Volume2,
   Wand2,
+  WifiOff,
   X,
 } from "lucide-react";
+import { BACK_PRIORITY, useBackHandler } from "@/utils/backHandler";
 import { AboutSonoraCard } from "@/components/settings/AboutSonoraCard";
 import {
   AnimatedCheckSvg,
@@ -148,6 +153,9 @@ export const GeneralSettingsPage: React.FC = () => {
     autoplaySimilar,
     gyroTiltEnabled,
     liteMode,
+    offlineMode,
+    autoDownloadLikedWifi,
+    deviceEqAutoSwitch,
     updateUiPrefs,
     pushToast,
   } = useUiStore();
@@ -324,6 +332,9 @@ export const GeneralSettingsPage: React.FC = () => {
   const [remotePanelOpen, setRemotePanelOpen] = useState(false);
   const [langPanelOpen, setLangPanelOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  useBackHandler(BACK_PRIORITY.MODAL, inspectorOpen, () => setInspectorOpen(false));
+  useBackHandler(BACK_PRIORITY.SUBSCREEN, advancedOpen, () => setAdvancedOpen(false));
   const [inspectorLogs, setInspectorLogs] = useState<
     ReturnType<typeof androidBridge.getPlaybackLogs>
   >([]);
@@ -1137,6 +1148,26 @@ export const GeneralSettingsPage: React.FC = () => {
                 />
               </div>
             )}
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-blue sn-settings-badge--sm">
+                <Headphones size={15} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Auto-Switch EQ by Device</span>
+                <span className="sn-ios-row__desc">
+                  Applies saved 10-band profiles per Speaker, Bluetooth, Wired, or USB-C DAC.
+                </span>
+              </div>
+              <Switch
+                label=""
+                checked={deviceEqAutoSwitch}
+                onChange={(v) => {
+                  triggerLightHaptic();
+                  updateUiPrefs({ deviceEqAutoSwitch: v });
+                  androidBridge.setDeviceEqAutoSwitch(v);
+                }}
+              />
+            </div>
           </section>
         </motion.div>
 
@@ -1203,6 +1234,59 @@ export const GeneralSettingsPage: React.FC = () => {
                   Lyrics · {formatBytesMb(lyricsCacheBytes)}
                 </span>
               </div>
+            </div>
+
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-neutral sn-settings-badge--sm">
+                <WifiOff size={15} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Offline Mode</span>
+                <span className="sn-ios-row__desc">
+                  Plays downloaded and cached tracks only without background network fetches.
+                </span>
+              </div>
+              <Switch
+                label=""
+                checked={offlineMode}
+                onChange={(v) => {
+                  triggerLightHaptic();
+                  updateUiPrefs({ offlineMode: v });
+                  pushToast({
+                    tone: "info",
+                    title: v ? "Offline Mode enabled" : "Offline Mode disabled",
+                    description: v
+                      ? "Showing cached & downloaded music first"
+                      : "Streaming and live charts restored",
+                  });
+                }}
+              />
+            </div>
+
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-blue sn-settings-badge--sm">
+                <Download size={15} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Auto-Download Liked Songs (Wi-Fi)</span>
+                <span className="sn-ios-row__desc">
+                  Automatically caches newly liked tracks offline when connected to Wi-Fi.
+                </span>
+              </div>
+              <Switch
+                label=""
+                checked={autoDownloadLikedWifi}
+                onChange={(v) => {
+                  triggerLightHaptic();
+                  updateUiPrefs({ autoDownloadLikedWifi: v });
+                  pushToast({
+                    tone: "info",
+                    title: v
+                      ? "Auto-download on Wi-Fi enabled"
+                      : "Auto-download on Wi-Fi disabled",
+                  });
+                }}
+              />
             </div>
 
             <div className="sn-ios-row sn-ios-row--col">
@@ -1593,10 +1677,10 @@ export const GeneralSettingsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Advanced: all technical controls live behind one row */}
+            {/* Advanced: opens dedicated slide-over sub-screen for technical controls */}
             <TactileSettingRow
-              onClick={() => setAdvancedOpen((v) => !v)}
-              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen(true)}
+              aria-haspopup="dialog"
             >
               <span className="sn-settings-badge-neutral sn-settings-badge--sm">
                 <Terminal size={15} />
@@ -1607,13 +1691,45 @@ export const GeneralSettingsPage: React.FC = () => {
                   Server, OpenSubsonic, import &amp; diagnostics
                 </span>
               </div>
-              <ChevronRight
-                size={17}
-                className={`sn-ios-row__chevron sn-chevron-rot ${advancedOpen ? "sn-chevron-rot--open" : ""}`.trim()}
-              />
+              <ChevronRight size={17} className="sn-ios-row__chevron" />
             </TactileSettingRow>
-            {advancedOpen && (
-              <>
+            {typeof document !== "undefined" &&
+              createPortal(
+                <AnimatePresence>
+                  {advancedOpen && (
+                    <motion.div
+                      key="settings-advanced-subscreen"
+                      role="region"
+                      aria-label="Advanced settings"
+                      data-settings-subscreen="advanced"
+                      className="sn-settings-subscreen"
+                      initial={motionSafe ? { x: "100%" } : undefined}
+                      animate={{ x: 0 }}
+                      exit={motionSafe ? { x: "100%" } : undefined}
+                      transition={SONORA_SPRING_SHEET}
+                    >
+                  <div className="sn-settings-subscreen__topbar">
+                    <button
+                      type="button"
+                      className="sn-settings-subscreen__back"
+                      aria-label="Back to Settings"
+                      onClick={() => {
+                        triggerLightHaptic();
+                        setAdvancedOpen(false);
+                      }}
+                    >
+                      <ChevronLeft size={19} />
+                      <span>Settings</span>
+                    </button>
+                    <h2 className="sn-settings-subscreen__title">Advanced</h2>
+                    <span style={{ width: 72 }} aria-hidden="true" />
+                  </div>
+                  <div className="sn-settings-subscreen__body">
+                    <div className="sn-ios-group">
+                      <span className="sn-ios-group__label sn-ios-group__label--eyebrow">
+                        SERVERS &amp; DIAGNOSTICS
+                      </span>
+                      <div className="sn-ios-card">
                 {/* Collapsible Remote Server (Sonora-api) */}
                 <TactileSettingRow
                   onClick={() => setRemotePanelOpen((v) => !v)}
@@ -2057,8 +2173,14 @@ export const GeneralSettingsPage: React.FC = () => {
                   </div>
                   <ChevronRight size={17} className="sn-ios-row__chevron" />
                 </TactileSettingRow>
-              </>
-            )}
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>,
+                document.body,
+              )}
           </section>
         </motion.div>
 
@@ -2100,8 +2222,10 @@ export const GeneralSettingsPage: React.FC = () => {
       </div>
 
       {/* Dedicated Diagnostics & Playback Inspector Modal Sub-Sheet */}
-      <AnimatePresence>
-        {inspectorOpen && (
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {inspectorOpen && (
           <motion.div
             key="diag-sheet-backdrop"
             className="sn-home-ctx-backdrop"
@@ -2307,7 +2431,9 @@ export const GeneralSettingsPage: React.FC = () => {
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+          </AnimatePresence>,
+          document.body,
+        )}
     </div>
   );
 };

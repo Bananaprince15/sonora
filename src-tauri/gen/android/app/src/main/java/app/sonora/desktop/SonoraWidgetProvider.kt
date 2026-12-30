@@ -33,6 +33,7 @@ class SonoraWidgetProvider : AppWidgetProvider() {
 
         fun pushUpdate(context: Context) {
             val appCtx = context.applicationContext
+            SonoraCompactWidgetProvider.pushUpdate(appCtx)
             val mgr = AppWidgetManager.getInstance(appCtx) ?: return
             val ids = mgr.getAppWidgetIds(ComponentName(appCtx, SonoraWidgetProvider::class.java))
             if (ids.isEmpty()) return

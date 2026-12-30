@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -20,6 +22,7 @@ import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import app.sonora.desktop.db.LikedSongEntity
 import app.sonora.desktop.db.ListeningEventEntity
 import app.sonora.desktop.db.PinnedItemEntity
@@ -31,6 +34,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * WebView JavaScript bridge (`window.__SONORA_ANDROID__`) connecting the shared SONORA React UI
@@ -43,6 +47,9 @@ class SonoraAndroidBridge(
     private val webView: WebView
 ) {
     private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val audioRouteMonitor = SonoraAudioRouteMonitor(activity) { payload ->
+        emitEventToWebView("sonora:android-audio-route", payload.toString())
+    }
 
     init {
         SonoraPlaybackCoordinator.snapshotListener = { snapshotJson ->
@@ -57,6 +64,7 @@ class SonoraAndroidBridge(
         SonoraPlaybackCoordinator.openNowPlayingListener = {
             emitEventToWebView("sonora:open-now-playing", "{}")
         }
+        audioRouteMonitor.start()
         // Start/bind playback service eagerly so any persisted session is immediately available
         SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
             emitEventToWebView("sonora:android-playback", svc.buildSnapshotJsonString())
@@ -64,6 +72,7 @@ class SonoraAndroidBridge(
     }
 
     fun destroy() {
+        audioRouteMonitor.stop()
         SonoraPlaybackCoordinator.snapshotListener = null
         SonoraPlaybackCoordinator.downloadProgressListener = null
         SonoraPlaybackCoordinator.likedSongsListener = null
@@ -2064,6 +2073,105 @@ class SonoraAndroidBridge(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Wi-Fi Detection, Per-Device EQ Profiles & Native Lyric Card Share Sheet
+    // =========================================================================
+
+    @JavascriptInterface
+    fun isOnWifi(): Boolean {
+        return try {
+            val cm = activity.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getAudioRouteState(): String {
+        return try {
+            audioRouteMonitor.buildStateJson(appliedProfile = null, changed = false).toString()
+        } catch (err: Throwable) {
+            JSONObject().apply {
+                put("route", SonoraAudioRouteMonitor.ROUTE_SPEAKER)
+                put("label", "Phone Speaker")
+                put("autoSwitchEnabled", true)
+                put("profiles", JSONObject())
+                put("changed", false)
+            }.toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun setDeviceEqAutoSwitch(enabled: Boolean): String {
+        return try {
+            audioRouteMonitor.setAutoSwitchEnabled(enabled).toString()
+        } catch (_: Throwable) {
+            getAudioRouteState()
+        }
+    }
+
+    @JavascriptInterface
+    fun saveDeviceEqProfile(routeKey: String, profileJson: String): String {
+        return try {
+            audioRouteMonitor.saveProfile(routeKey, profileJson).toString()
+        } catch (_: Throwable) {
+            getAudioRouteState()
+        }
+    }
+
+    @JavascriptInterface
+    fun shareImageBase64(requestId: String, base64Png: String, title: String) {
+        bridgeScope.launch {
+            try {
+                val cleanB64 = base64Png.substringAfter("base64,", base64Png).trim()
+                val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                val outFile = File(activity.cacheDir, "sonora_lyric_card.png")
+                outFile.writeBytes(bytes)
+                val uri = FileProvider.getUriForFile(
+                    activity,
+                    "${activity.packageName}.fileprovider",
+                    outFile
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TEXT, title.ifBlank { "Shared from SONORA" })
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                activity.runOnUiThread {
+                    try {
+                        val chooser = Intent.createChooser(shareIntent, "Share Lyric Card")
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        activity.startActivity(chooser)
+                    } catch (err: Throwable) {
+                        Log.e("SonoraShare", "Could not launch Share Sheet", err)
+                    }
+                }
+                emitEventToWebView(
+                    "sonora:android-share-image",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", true)
+                    }.toString()
+                )
+            } catch (err: Throwable) {
+                Log.e("SonoraShare", "shareImageBase64 failed", err)
+                emitEventToWebView(
+                    "sonora:android-share-image",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", false)
+                        put("error", err.localizedMessage ?: "Share failed")
+                    }.toString()
+                )
             }
         }
     }

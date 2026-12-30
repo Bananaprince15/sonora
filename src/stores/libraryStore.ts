@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { androidBridge } from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
+import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { useUiStore } from '@/stores/uiStore';
 import type { Track } from '@/types/domain';
 import type {
   AlbumRecordIpc,
@@ -20,6 +22,29 @@ import type {
 } from '@/types/ipc';
 
 const LIKED_SONGS_STORAGE_KEY = 'sonora.liked_songs.v1';
+const SEARCH_HISTORY_STORAGE_KEY = 'sonora.recent_searches.v1';
+
+function readWebSearchHistory(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+function writeWebSearchHistory(items: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SEARCH_HISTORY_STORAGE_KEY, JSON.stringify(items.slice(0, 12)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function likedPayloadToRecord(item: {
   canonicalId: string;
@@ -253,7 +278,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   storageUsage: null,
   eqPresets: [],
   searchResults: null,
-  searchHistory: [],
+  searchHistory: readWebSearchHistory(),
   currentUser: DEFAULT_GUEST,
   sessionToken: null,
 
@@ -467,7 +492,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         sourceType: record.providerId,
         streamRef: record.externalId || record.sourceUri || null,
       });
-      if (called) return nextLiked;
+      if (called) {
+        if (
+          nextLiked &&
+          useUiStore.getState().autoDownloadLikedWifi &&
+          androidBridge.isOnWifi() &&
+          !useOfflineCacheStore.getState().isDownloaded(canonicalId)
+        ) {
+          androidBridge.downloadTrackOffline(record);
+        }
+        return nextLiked;
+      }
     }
 
     if (
@@ -612,6 +647,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }
     const lower = clean.toLowerCase();
     const s = get();
+    const nextHistory = [clean, ...s.searchHistory.filter((q) => q.toLowerCase() !== lower)].slice(0, 12);
+    writeWebSearchHistory(nextHistory);
     set({
       searchResults: {
         query: clean,
@@ -622,7 +659,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         artists: s.artists.filter((a) => a.name.toLowerCase().includes(lower)),
         playlists: s.playlists.filter((p) => p.name.toLowerCase().includes(lower)),
       },
-      searchHistory: [clean, ...s.searchHistory.filter((q) => q !== clean)].slice(0, 10),
+      searchHistory: nextHistory,
     });
   },
 
@@ -630,13 +667,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (tauriClient.isDesktop()) {
       await tauriClient.searchHistoryClear();
     }
+    writeWebSearchHistory([]);
     set({ searchHistory: [] });
   },
 
   removeSearchHistoryItem: (term) =>
-    set((s) => ({
-      searchHistory: s.searchHistory.filter((item) => item !== term),
-    })),
+    set((s) => {
+      const next = s.searchHistory.filter((item) => item !== term);
+      writeWebSearchHistory(next);
+      return { searchHistory: next };
+    }),
 
   setCurrentUser: (user, sessionToken = null) => set({ currentUser: user, sessionToken }),
 }));

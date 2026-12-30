@@ -8,6 +8,7 @@ import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
 import type { Track } from '@/types/domain';
+import { BACK_PRIORITY, useBackHandler } from '@/utils/backHandler';
 import { SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motion';
 
 export interface HomeContextTarget {
@@ -35,6 +36,8 @@ export const HomeContextSheet: React.FC<HomeContextSheetProps> = ({
   const { isPinned, togglePin } = useLibraryOrgStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
+
+  useBackHandler(BACK_PRIORITY.MODAL, Boolean(target), onClose);
 
   const albumForPin = target?.album ?? null;
   const pinId = albumForPin?.collectionId ?? target?.id ?? '';

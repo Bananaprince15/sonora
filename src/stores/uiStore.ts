@@ -51,6 +51,9 @@ interface PersistedUiPrefs {
   chartRegion: ChartRegion;
   hideDjRemixes: boolean;
   gyroTiltEnabled: boolean;
+  offlineMode: boolean;
+  autoDownloadLikedWifi: boolean;
+  deviceEqAutoSwitch: boolean;
 }
 
 const DEFAULT_PREFS: PersistedUiPrefs = {
@@ -75,6 +78,9 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   chartRegion: 'lk',
   hideDjRemixes: true,
   gyroTiltEnabled: true,
+  offlineMode: false,
+  autoDownloadLikedWifi: false,
+  deviceEqAutoSwitch: true,
 };
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -182,6 +188,9 @@ export const useUiStore = create<UiState>((set, get) => ({
         chartRegion: patch.chartRegion ?? state.chartRegion,
         hideDjRemixes: patch.hideDjRemixes ?? state.hideDjRemixes,
         gyroTiltEnabled: patch.gyroTiltEnabled ?? state.gyroTiltEnabled,
+        offlineMode: patch.offlineMode ?? state.offlineMode,
+        autoDownloadLikedWifi: patch.autoDownloadLikedWifi ?? state.autoDownloadLikedWifi,
+        deviceEqAutoSwitch: patch.deviceEqAutoSwitch ?? state.deviceEqAutoSwitch,
       };
       savePrefs(next);
       applyUiPrefsToDom(next);

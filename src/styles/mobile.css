@@ -5826,3 +5826,517 @@ body,
   background-color: #14110c;
   border-radius: 14px;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * SONORA v0.6.0 — DAILY-DRIVER UX, SWIPE ROWS, ADVANCED SUB-SCREEN,
+ * OFFLINE MODE, DEVICE EQ, LYRIC SHARE CARDS & 2x2 PLAYLIST MOSAICS
+ * Strictly two-layer OLED black + #1C1C1E flat content, zero CSS gradients,
+ * zero pill radii, crisp 10px–16px rounded rectangles.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Typography & vertical rhythm polish */
+.sn-mobile-scroll {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+.sn-oled-section {
+  margin-bottom: 28px;
+}
+
+.sn-oled-section__title,
+.sn-oled-section__heading-btn {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+/* Borderless square cards & flat song rows across Search / Library / Home */
+.sn-oled-square-card,
+.sn-pinned-card,
+.sn-song-mix-row {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  box-shadow: none;
+}
+
+.sn-oled-square-card {
+  background: transparent;
+  padding: 0;
+}
+
+.sn-oled-square-card__art {
+  border-radius: 10px;
+  overflow: hidden;
+  border: none;
+  box-shadow: none;
+}
+
+.sn-pinned-card {
+  background-color: #161618;
+  border-radius: 12px;
+}
+
+.sn-song-mix-row {
+  background: transparent;
+  border-radius: 0;
+  min-height: 56px;
+  padding: 6px 0;
+  position: relative;
+}
+
+.sn-song-mix-row::after {
+  content: '';
+  position: absolute;
+  left: 60px;
+  right: 0;
+  bottom: 0;
+  height: 0.5px;
+  background-color: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.sn-song-mix-row:last-child::after {
+  display: none;
+}
+
+/* True Settings Advanced Slide-Over Sub-Screen */
+.sn-settings-subscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background-color: #000000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sn-settings-subscreen__topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background-color: rgba(18, 18, 22, 0.84);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: inset 0 -0.5px 0 rgba(255, 255, 255, 0.12);
+}
+
+.sn-settings-subscreen__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: transparent;
+  border: none;
+  color: #0a84ff;
+  font-size: 16px;
+  font-weight: 500;
+  padding: 6px 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sn-settings-subscreen__title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  margin: 0;
+}
+
+.sn-settings-subscreen__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 20px 140px;
+}
+
+/* Universal Swipeable Track Rows */
+.sn-swipe-row {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  touch-action: pan-y;
+}
+
+.sn-swipe-row__bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  pointer-events: none;
+}
+
+.sn-swipe-row__bg--next {
+  justify-content: flex-start;
+  background-color: #0a84ff;
+}
+
+.sn-swipe-row__bg--queue {
+  justify-content: flex-end;
+  background-color: #2c2c2e;
+}
+
+.sn-swipe-row__fg {
+  position: relative;
+  z-index: 1;
+  background-color: #000000;
+  will-change: transform;
+}
+
+/* Inline Filter & Sort Bar (Liked Songs & Playlists) */
+.sn-inline-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+
+.sn-inline-filter-bar__input-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.sn-inline-filter-bar__icon {
+  position: absolute;
+  left: 12px;
+  color: rgba(235, 235, 245, 0.5);
+  pointer-events: none;
+}
+
+.sn-inline-filter-bar__input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px 0 36px;
+  border-radius: 10px;
+  border: none;
+  background-color: #1c1c1e;
+  color: #ffffff;
+  font-size: 14.5px;
+  outline: none;
+}
+
+.sn-inline-filter-bar__input:focus {
+  box-shadow: 0 0 0 1.5px #0a84ff;
+}
+
+.sn-inline-filter-bar__select {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: none;
+  background-color: #1c1c1e;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+/* Offline Mode Banner & Library Quick Toggle */
+.sn-library-offline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.sn-offline-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: #1c1c1e;
+  color: rgba(235, 235, 245, 0.85);
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 10px;
+}
+
+.sn-search-suggestions {
+  margin-bottom: 10px;
+}
+
+/* Per-Output-Device EQ Bar inside 10-Band EQ Modal */
+.sn-device-eq-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background-color: #1c1c1e;
+  margin-top: 4px;
+}
+
+.sn-device-eq-bar__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sn-device-eq-bar__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+/* 2x2 Playlist Artwork Mosaic */
+.sn-playlist-mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 1px;
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: #1c1c1e;
+  flex-shrink: 0;
+}
+
+.sn-playlist-mosaic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sn-playlist-mosaic--single {
+  display: block;
+}
+
+.sn-playlist-mosaic--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(235, 235, 245, 0.45);
+}
+
+/* Shareable Apple-Style Lyric Card Sheet */
+.sn-lyric-share-sheet {
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.sn-lyric-share__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sn-lyric-share__preview {
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18);
+}
+
+.sn-lyric-share__preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sn-lyric-share__preview-art {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.sn-lyric-share__preview-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sn-lyric-share__preview-artist {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sn-lyric-share__preview-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sn-lyric-share__preview-lines p {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.sn-lyric-share__preview-brand {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.sn-lyric-share__list {
+  flex: 1;
+  min-height: 100px;
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sn-lyric-share__line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: none;
+  background-color: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.78);
+  text-align: left;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.sn-lyric-share__line--active {
+  background-color: rgba(10, 132, 255, 0.24);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.sn-lyric-share__check {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background-color: rgba(255, 255, 255, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sn-lyric-share__line--active .sn-lyric-share__check {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+
+.sn-lyric-share__line-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sn-lyric-share__actions {
+  display: flex;
+  gap: 10px;
+}
+
+.sn-lyric-share__btn {
+  flex: 1;
+  height: 44px;
+  border-radius: 12px;
+  border: none;
+  background-color: #1c1c1e;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.sn-lyric-share__btn--primary {
+  background-color: #0a84ff;
+}
+
+/* ── v0.6.0 Visual Viewport Audit Fixes (390x844) ───────────────────────── */
+/* 1. Fix floating dock & mini-player width so 12px horizontal margins never overflow right edge */
+.sn-lg-edge-dock,
+.sn-lg-mini,
+.sn-lg-dock-host--edge .sn-lg-mini {
+  width: calc(100% - 24px);
+  max-width: calc(100% - 24px);
+  margin-left: 12px;
+  margin-right: 12px;
+  box-sizing: border-box;
+}
+
+/* 2. Strip leftover outer borders & glass blur from Home album cards */
+.sn-chart-album-card,
+.sn-chart-album-card--glass {
+  background: transparent;
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 0;
+}
+
+.sn-chart-album-card__art {
+  border-radius: 10px;
+  border: none;
+  box-shadow: none;
+}
+
+/* 3. Align horizontal carousels cleanly with 20px section headings */
+.sn-oled-rail,
+.sn-chart-rail,
+.sn-home-vibe-strip {
+  margin-left: -20px;
+  margin-right: -20px;
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+/* 4. Full-bleed playlist mosaic inside square Library cards */
+.sn-playlist-mosaic--fill {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* 5. Full-viewport Advanced sub-screen above sticky header; Diagnostics modal above Advanced */
+.sn-settings-subscreen {
+  z-index: 95;
+}
+
+.sn-home-ctx-backdrop {
+  z-index: 120;
+}
+
+/* 6. Prevent Library bento metric truncation at 390px */
+.sn-settings-bento__val {
+  font-size: 12px;
+  letter-spacing: -0.01em;
+}

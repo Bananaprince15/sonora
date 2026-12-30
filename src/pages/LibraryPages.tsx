@@ -5,6 +5,7 @@ import {
   Cloud,
   Disc3,
   Download,
+  Flame,
   Folder,
   FolderPlus,
   Grid,
@@ -23,6 +24,7 @@ import {
   Trash2,
   Upload,
   User,
+  WifiOff,
 } from 'lucide-react';
 import { AlbumDetailSheet } from '@/components/home/AlbumDetailSheet';
 import {
@@ -31,6 +33,7 @@ import {
   MediaCard,
   PlayFab,
 } from '@/components/media/MediaPrimitives';
+import { PlaylistMosaicArtwork } from '@/components/media/PlaylistMosaicArtwork';
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Input, Modal, Tabs } from '@/components/ui';
 import { ContextMenu } from '@/components/ui/ContextMenu';
@@ -50,6 +53,8 @@ import { useNavigationStore } from '@/stores/navigationStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore, type ContextMenuEntry } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
+import type { TrackRecordIpc } from '@/types/ipc';
+import { BACK_PRIORITY, useBackHandler } from '@/utils/backHandler';
 import { formatDuration } from '@/utils/format';
 
 type LibraryTab = 'tracks' | 'albums' | 'artists' | 'playlists';
@@ -175,24 +180,113 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const { tracks, likedSongs, albums, artists, playlists, refreshTracks } = useLibraryStore();
+  const { tracks, likedSongs, recentlyPlayed, albums, artists, playlists, refreshTracks } = useLibraryStore();
   const { pinned, folders, togglePin, movePin, createFolder, deleteFolder } = useLibraryOrgStore();
+  const offlineItems = useOfflineCacheStore((s) => s.items);
   const navigate = useNavigationStore((s) => s.navigate);
   const setQueue = usePlayerStore((s) => s.setQueue);
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
   const setCreatePlaylistModalOpen = useLayoutStore((s) => s.setCreatePlaylistModalOpen);
-  const pushToast = useUiStore((s) => s.pushToast);
+  const { offlineMode, updateUiPrefs, pushToast } = useUiStore();
   const longPressTimerRef = React.useRef<number | null>(null);
+  const [activeSmartId, setActiveSmartId] = useState<'most_played' | 'recently_added' | 'offline_ready' | null>(null);
+
+  useBackHandler(BACK_PRIORITY.MODAL, activeSmartId !== null, () => setActiveSmartId(null));
 
   const likedCount = likedSongs.length;
 
+  const smartPlaylists = useMemo(() => {
+    const byId = new Map<string, TrackRecordIpc>();
+    for (const t of [...likedSongs, ...tracks, ...recentlyPlayed]) {
+      if (!byId.has(t.id)) byId.set(t.id, t);
+    }
+    const allUnique = Array.from(byId.values());
+
+    const mostPlayed = [...allUnique]
+      .filter((t) => (t.playCount ?? 0) > 0 || recentlyPlayed.some((r) => r.id === t.id))
+      .sort((a, b) => (b.playCount ?? 0) - (a.playCount ?? 0))
+      .slice(0, 40);
+
+    const recentlyAdded = [...allUnique]
+      .sort((a, b) => String(b.dateAdded || '').localeCompare(String(a.dateAdded || '')))
+      .slice(0, 40);
+
+    const offlineMap = new Map<string, TrackRecordIpc>();
+    for (const item of offlineItems) {
+      offlineMap.set(item.trackId, {
+        id: item.trackId,
+        providerId: 'local',
+        title: item.title,
+        artistName: item.artistName,
+        albumTitle: item.albumTitle || 'Offline',
+        discNumber: 1,
+        durationMs: item.durationMs || 0,
+        artworkPath: item.localArtworkPath || item.remoteArtworkUrl || null,
+        sourceUri: item.localAudioPath || item.trackId,
+        liked: likedSongs.some((l) => l.id === item.trackId),
+        playCount: 0,
+        skipCount: 0,
+        rating: 0,
+        dateAdded: new Date(item.downloadedAtMs || Date.now()).toISOString(),
+        isMissing: false,
+        isDuplicate: false,
+      });
+    }
+    for (const t of allUnique) {
+      if (
+        !offlineMap.has(t.id) &&
+        (t.providerId === 'local' ||
+          t.sourceUri.startsWith('file://') ||
+          t.sourceUri.startsWith('content://'))
+      ) {
+        offlineMap.set(t.id, t);
+      }
+    }
+    const offlineReady = Array.from(offlineMap.values());
+
+    return [
+      {
+        id: 'most_played' as const,
+        title: 'Most Played',
+        subtitle: `${mostPlayed.length} songs`,
+        tracks: mostPlayed,
+        icon: <Flame size={16} style={{ color: '#FF9F0A' }} />,
+      },
+      {
+        id: 'recently_added' as const,
+        title: 'Recently Added',
+        subtitle: `${recentlyAdded.length} songs`,
+        tracks: recentlyAdded,
+        icon: <Clock size={16} style={{ color: '#0A84FF' }} />,
+      },
+      {
+        id: 'offline_ready' as const,
+        title: 'Offline Ready',
+        subtitle: `${offlineReady.length} songs`,
+        tracks: offlineReady,
+        icon: <Download size={16} style={{ color: '#30D158' }} />,
+      },
+    ];
+  }, [likedSongs, tracks, recentlyPlayed, offlineItems]);
+
+  const activeSmartPlaylist = smartPlaylists.find((s) => s.id === activeSmartId) ?? null;
+
   const filteredTracks = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
-    if (!q) return tracks;
-    return tracks.filter((t) =>
+    const base = offlineMode
+      ? tracks.filter(
+          (t) =>
+            t.providerId === 'local' ||
+            t.sourceUri.startsWith('file://') ||
+            t.sourceUri.startsWith('content://') ||
+            offlineItems.some((o) => o.trackId === t.id),
+        )
+      : tracks;
+    if (!q) return base;
+    return base.filter((t) =>
       `${t.title} ${t.artistName} ${t.albumTitle} ${t.genre ?? ''}`.toLowerCase().includes(q)
     );
-  }, [tracks, filterQuery]);
+  }, [tracks, filterQuery, offlineMode, offlineItems]);
 
   const handleSort = (next: SortKey) => {
     setSortBy(next);
@@ -300,6 +394,30 @@ export const LibraryPage: React.FC = () => {
           }}
         >
           <User size={19} />
+        </button>
+      </div>
+
+      {/* Quick Offline Mode Toggle */}
+      <div className="sn-library-offline-row" data-library-offline-toggle="true">
+        <button
+          type="button"
+          className={`sn-chip ${offlineMode ? 'sn-chip--active' : ''}`.trim()}
+          aria-pressed={offlineMode}
+          onClick={() => {
+            androidBridge.haptic();
+            const next = !offlineMode;
+            updateUiPrefs({ offlineMode: next });
+            pushToast({
+              tone: 'info',
+              title: next ? 'Offline Mode enabled' : 'Offline Mode disabled',
+              description: next
+                ? 'Showing downloaded & local tracks'
+                : 'Streaming restored',
+            });
+          }}
+        >
+          <WifiOff size={14} />
+          <span>{offlineMode ? 'Offline Mode · On' : 'Offline Mode'}</span>
         </button>
       </div>
 
@@ -603,6 +721,85 @@ export const LibraryPage: React.FC = () => {
         </section>
       )}
 
+      {/* Smart Playlists (Auto-updating local collections) */}
+      <section className="sn-oled-section" aria-label="Smart playlists" data-smart-playlists="true">
+        <div className="sn-oled-section__row">
+          <h2 className="sn-oled-section__title">Smart playlists</h2>
+        </div>
+        <div className="sn-oled-rail">
+          {smartPlaylists.map((sp) => (
+            <button
+              key={sp.id}
+              type="button"
+              className="sn-oled-square-card"
+              onClick={() => {
+                androidBridge.haptic();
+                setActiveSmartId(sp.id);
+              }}
+            >
+              <div className="sn-oled-square-card__art">
+                <PlaylistMosaicArtwork
+                  artworks={sp.tracks.map((t) => t.artworkPath)}
+                  alt={sp.title}
+                  size={156}
+                  className="sn-playlist-mosaic--fill"
+                />
+              </div>
+              <span className="sn-oled-square-caption">{sp.title}</span>
+              <span className="sn-oled-square-sub sn-tabular">{sp.subtitle}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <Modal
+        open={activeSmartPlaylist !== null}
+        title={activeSmartPlaylist?.title ?? 'Smart Playlist'}
+        onClose={() => setActiveSmartId(null)}
+        footer={
+          activeSmartPlaylist && activeSmartPlaylist.tracks.length > 0 ? (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Shuffle size={14} />}
+                onClick={() => {
+                  toggleShuffle();
+                  setQueue(activeSmartPlaylist.tracks.map(toDomainTrack), 0, true);
+                  setActiveSmartId(null);
+                }}
+              >
+                Shuffle
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setQueue(activeSmartPlaylist.tracks.map(toDomainTrack), 0, true);
+                  setActiveSmartId(null);
+                }}
+              >
+                Play All
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        {activeSmartPlaylist && (
+          <TrackList
+            tracks={activeSmartPlaylist.tracks}
+            showHeader={false}
+            emptyFallback={
+              <EmptyState
+                icon={activeSmartPlaylist.icon}
+                title={`No tracks in ${activeSmartPlaylist.title} yet`}
+                description="Listen, like, or download songs and this Smart Playlist updates automatically."
+              />
+            }
+          />
+        )}
+      </Modal>
+
       {/* Your playlists > Section with Coral Liked Songs Tile + User Playlists (Screenshot 3 Bottom) */}
       <section className="sn-oled-section">
         <div className="sn-oled-section__row">
@@ -636,20 +833,31 @@ export const LibraryPage: React.FC = () => {
             <span className="sn-oled-square-sub">{likedCount} songs</span>
           </button>
 
-          {playlists.map((pl) => (
-            <button
-              key={pl.id}
-              type="button"
-              className="sn-oled-square-card"
-              onClick={() => navigate('playlist-detail', { entityId: pl.id })}
-            >
-              <div className="sn-oled-square-card__art">
-                <Artwork src={pl.artworkPath} alt={pl.name} size={168} fallbackKind="playlist" />
-              </div>
-              <span className="sn-oled-square-caption">{pl.name}</span>
-              <span className="sn-oled-square-sub">{pl.trackCount} songs</span>
-            </button>
-          ))}
+          {playlists.map((pl) => {
+            const plArtworks = pl.artworkPath
+              ? [pl.artworkPath]
+              : tracks
+                  .filter((t) => t.albumTitle === pl.name || t.liked)
+                  .map((t) => t.artworkPath);
+            return (
+              <button
+                key={pl.id}
+                type="button"
+                className="sn-oled-square-card"
+                onClick={() => navigate('playlist-detail', { entityId: pl.id })}
+              >
+                <div className="sn-oled-square-card__art">
+                  {pl.artworkPath ? (
+                    <Artwork src={pl.artworkPath} alt={pl.name} size={168} fallbackKind="playlist" />
+                  ) : (
+                    <PlaylistMosaicArtwork artworks={plArtworks} alt={pl.name} size={156} />
+                  )}
+                </div>
+                <span className="sn-oled-square-caption">{pl.name}</span>
+                <span className="sn-oled-square-sub">{pl.trackCount} songs</span>
+              </button>
+            );
+          })}
 
           <button
             type="button"
@@ -1091,8 +1299,39 @@ export const LikedSongsPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { setQueue, toggleShuffle, showFailedTrack } = usePlayerStore();
   const { isPinned, togglePin } = useLibraryOrgStore();
-  const pushToast = useUiStore((s) => s.pushToast);
-  const liked = likedSongs;
+  const offlineItems = useOfflineCacheStore((s) => s.items);
+  const { pushToast, offlineMode } = useUiStore();
+  const [filterText, setFilterText] = useState('');
+  const [sortBy, setSortBy] = useState<'recent' | 'title' | 'artist' | 'duration'>('recent');
+
+  const liked = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    let list = [...likedSongs];
+    if (offlineMode) {
+      const dlIds = new Set(offlineItems.map((i) => i.trackId));
+      list = list.filter(
+        (t) =>
+          dlIds.has(t.id) ||
+          t.providerId === 'local' ||
+          t.sourceUri.startsWith('file://') ||
+          t.sourceUri.startsWith('content://'),
+      );
+    }
+    if (q) {
+      list = list.filter((t) =>
+        `${t.title} ${t.artistName} ${t.albumTitle}`.toLowerCase().includes(q),
+      );
+    }
+    if (sortBy === 'title') {
+      list.sort((a, b) => a.title.localeCompare(b.title));
+    } else if (sortBy === 'artist') {
+      list.sort((a, b) => a.artistName.localeCompare(b.artistName));
+    } else if (sortBy === 'duration') {
+      list.sort((a, b) => b.durationMs - a.durationMs);
+    }
+    return list;
+  }, [likedSongs, filterText, sortBy, offlineMode, offlineItems]);
+
   const likedPinned = isPinned('liked_songs', 'liked_songs');
   const totalMs = useMemo(() => liked.reduce((acc, t) => acc + t.durationMs, 0), [liked]);
 
@@ -1236,6 +1475,33 @@ export const LikedSongsPage: React.FC = () => {
           </Button>
         )}
       </div>
+
+      {likedSongs.length > 0 && (
+        <div className="sn-inline-filter-bar" data-liked-filter-bar="true">
+          <div className="sn-inline-filter-bar__input-wrap">
+            <Search size={15} className="sn-inline-filter-bar__icon" />
+            <input
+              type="search"
+              className="sn-inline-filter-bar__input"
+              aria-label="Filter liked songs"
+              placeholder="Filter liked songs…"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+            />
+          </div>
+          <select
+            aria-label="Sort liked songs"
+            className="sn-inline-filter-bar__select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'recent' | 'title' | 'artist' | 'duration')}
+          >
+            <option value="recent">Recently Added</option>
+            <option value="title">Title</option>
+            <option value="artist">Artist</option>
+            <option value="duration">Duration</option>
+          </select>
+        </div>
+      )}
 
       <TrackList
         tracks={liked}

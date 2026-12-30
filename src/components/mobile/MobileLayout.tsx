@@ -17,11 +17,13 @@ import { AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { MobileNowPlayingSheet } from '@/components/mobile/MobileNowPlayingSheet';
 import { MarqueeText } from '@/components/ui';
 import { PageRouter } from '@/pages/PageRouter';
-import { androidBridge } from '@/services/androidBridge';
+import { androidBridge, type AudioRouteStatePayload } from '@/services/androidBridge';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { useUiStore } from '@/stores/uiStore';
 import type { AppRoute } from '@/types/domain';
+import { installGlobalBackHandler } from '@/utils/backHandler';
 import {
   DEFAULT_SONORA_PALETTE,
   extractArtworkPalette,
@@ -92,6 +94,35 @@ export const MobileLayout: React.FC = () => {
 
   useEffect(() => {
     androidBridge.setSystemBars('#09090B', '#09090B');
+    const uninstallBack = installGlobalBackHandler();
+    const onAudioRoute = (evt: Event) => {
+      const detail = (evt as CustomEvent<AudioRouteStatePayload>).detail;
+      if (!detail?.changed) return;
+      const profile = detail.appliedProfile;
+      if (profile) {
+        usePlayerStore.getState().setEqState({
+          eqEnabled: Boolean(profile.eqEnabled),
+          ...(Array.isArray(profile.bandsDb) && profile.bandsDb.length > 0
+            ? { eqBandsDb: profile.bandsDb }
+            : {}),
+          ...(profile.presetName ? { eqPresetName: profile.presetName } : {}),
+          ...(typeof profile.bassBoostDb === 'number' ? { bassBoostDb: profile.bassBoostDb } : {}),
+          ...(typeof profile.trebleBoostDb === 'number'
+            ? { trebleBoostDb: profile.trebleBoostDb }
+            : {}),
+        });
+        useUiStore.getState().pushToast({
+          tone: 'info',
+          title: `${detail.label} EQ applied`,
+          description: profile.presetName ? `Preset: ${profile.presetName}` : 'Saved 10-band curve active',
+        });
+      }
+    };
+    window.addEventListener('sonora:android-audio-route', onAudioRoute);
+    return () => {
+      uninstallBack();
+      window.removeEventListener('sonora:android-audio-route', onAudioRoute);
+    };
   }, []);
 
   useEffect(() => {

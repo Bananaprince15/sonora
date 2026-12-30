@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, Disc3, Download, Heart, Loader2, Pin, Play, Settings, X } from 'lucide-react';
 import { ProgressiveHeroArtwork } from '@/components/media/ProgressiveHeroArtwork';
+import { SwipeableTrackRow } from '@/components/media/SwipeableTrackRow';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
@@ -21,6 +22,7 @@ import { useNavigationStore } from '@/stores/navigationStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
+import { BACK_PRIORITY, useBackHandler } from '@/utils/backHandler';
 import {
   type AmbientPalette,
   DEFAULT_SONORA_PALETTE,
@@ -36,12 +38,14 @@ export interface AlbumDetailSheetProps {
 
 export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClose }) => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, currentTrack } = usePlayerStore();
+  const { setQueue, currentTrack, playNextInQueue, addToQueue } = usePlayerStore();
   const { likedSongs, isTrackLiked, toggleLikeTrackRecord } = useLibraryStore();
   const { isPinned, togglePin } = useLibraryOrgStore();
   const { downloadTrack, isDownloaded, progressById } = useOfflineCacheStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
+
+  useBackHandler(BACK_PRIORITY.MODAL, Boolean(album), onClose);
 
   const [downloadingAll, setDownloadingAll] = useState(false);
 
@@ -447,16 +451,44 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                     const isBusy = resolvingId === t.id;
                     const isPlayingThis = currentTrack?.id === t.id;
                     const isLiked = Boolean(likedSongs) && isTrackLiked(t.id);
+                    const domainForQueue = officialTrackToDomain(t, {
+                      url: '',
+                      mimeType: null,
+                      bitrateKbps: null,
+                      codec: null,
+                    });
                     return (
-                      <div
+                      <SwipeableTrackRow
                         key={t.id}
+                        onPlayNext={() => {
+                          playNextInQueue(domainForQueue);
+                          pushToast({
+                            tone: 'info',
+                            iconKind: 'next',
+                            artworkUrl: t.artworkUrl,
+                            title: 'Playing next',
+                            description: t.title,
+                          });
+                        }}
+                        onAddToQueue={() => {
+                          addToQueue(domainForQueue);
+                          pushToast({
+                            tone: 'info',
+                            iconKind: 'queue',
+                            artworkUrl: t.artworkUrl,
+                            title: 'Added to queue',
+                            description: t.title,
+                          });
+                        }}
+                      >
+                      <div
                         className="sn-tactile-row"
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           gap: 8,
                           minHeight: 50,
-                          borderBottom: '1px solid rgba(255,255,255,0.08)',
+                          borderBottom: '0.5px solid rgba(255,255,255,0.08)',
                         }}
                       >
                         <button
@@ -590,6 +622,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                           );
                         })()}
                       </div>
+                      </SwipeableTrackRow>
                     );
                   })}
                 </div>

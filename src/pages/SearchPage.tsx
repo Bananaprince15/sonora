@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -11,9 +11,11 @@ import {
   ListStart,
   Loader2,
   Play,
+  Radio,
   RefreshCw,
   Search as SearchIcon,
   User,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -22,6 +24,7 @@ import {
   PlayFab,
   ShelfSection,
 } from '@/components/media/MediaPrimitives';
+import { SwipeableTrackRow } from '@/components/media/SwipeableTrackRow';
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
@@ -36,6 +39,7 @@ import {
   matchAndResolveOfficialTrack,
   officialTrackToDomain,
 } from '@/services/remoteApi';
+import { startSongRadio } from '@/services/songRadioService';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
@@ -106,6 +110,7 @@ export const SearchPage: React.FC = () => {
   const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore();
   const { downloadTrack, isDownloaded, progressById } = useOfflineCacheStore();
   const pushToast = useUiStore((s) => s.pushToast);
+  const offlineMode = useUiStore((s) => s.offlineMode);
 
   const [inputValue, setInputValue] = useState(query);
   const lastDispatchedRef = useRef(query);
@@ -139,11 +144,55 @@ export const SearchPage: React.FC = () => {
 
   const activeQuery = inputValue.trim();
 
+  const liveSuggestions = useMemo(() => {
+    const q = activeQuery.toLowerCase();
+    if (q.length < 2 || isDirectUrl(activeQuery)) return [];
+    const seen = new Set<string>([q]);
+    const list: Array<{ label: string; kind: 'history' | 'artist' | 'song' }> = [];
+
+    for (const term of searchHistory) {
+      const low = term.toLowerCase();
+      if (low.includes(q) && !seen.has(low)) {
+        seen.add(low);
+        list.push({ label: term, kind: 'history' });
+      }
+      if (list.length >= 6) return list;
+    }
+
+    for (const t of catalogTracks) {
+      const art = t.artist?.trim();
+      if (art && !seen.has(art.toLowerCase())) {
+        seen.add(art.toLowerCase());
+        list.push({ label: art, kind: 'artist' });
+      }
+      if (list.length >= 6) return list;
+    }
+
+    for (const t of likedSongs) {
+      const title = t.title?.trim();
+      if (title && title.toLowerCase().includes(q) && !seen.has(title.toLowerCase())) {
+        seen.add(title.toLowerCase());
+        list.push({ label: title, kind: 'song' });
+      }
+      if (list.length >= 6) return list;
+    }
+    return list;
+  }, [activeQuery, searchHistory, catalogTracks, likedSongs]);
+
   // Official iTunes Search API catalog lookup (Audius intentionally hidden from main search)
   useEffect(() => {
     const controller = new AbortController();
     if (!activeQuery || isDirectUrl(activeQuery)) {
       void runSearch('');
+      setCatalogTracks([]);
+      setCatalogLoading(false);
+      setCatalogError(null);
+      setStreamError(null);
+      return () => controller.abort();
+    }
+
+    if (offlineMode) {
+      void runSearch(activeQuery);
       setCatalogTracks([]);
       setCatalogLoading(false);
       setCatalogError(null);
@@ -422,7 +471,7 @@ export const SearchPage: React.FC = () => {
               </div>
 
               <div className="sn-recent-list">
-                {searchHistory.slice(0, 6).map((term) => (
+                {searchHistory.slice(0, 12).map((term) => (
                   <div key={term} className="sn-recent-row">
                     <button
                       type="button"
@@ -492,6 +541,42 @@ export const SearchPage: React.FC = () => {
         </>
       ) : !isDirectUrl(activeQuery) ? (
         <>
+          {offlineMode && (
+            <div className="sn-offline-banner" role="status" data-offline-banner="true">
+              <WifiOff size={15} />
+              <span>Offline Mode · Showing matching local &amp; downloaded tracks only</span>
+            </div>
+          )}
+
+          {liveSuggestions.length > 0 && (
+            <div
+              className="sn-chip-rail sn-search-suggestions"
+              role="listbox"
+              aria-label="Search suggestions"
+              data-search-suggestions="true"
+            >
+              {liveSuggestions.map((sug) => (
+                <button
+                  key={`${sug.kind}-${sug.label}`}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  className="sn-chip"
+                  onClick={() => applyInstantQuery(sug.label)}
+                >
+                  {sug.kind === 'history' ? (
+                    <Clock size={12} />
+                  ) : sug.kind === 'artist' ? (
+                    <User size={12} />
+                  ) : (
+                    <SearchIcon size={12} />
+                  )}
+                  <span>{sug.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <Tabs<SearchFilter>
             layoutId="search-filter-tabs"
             value={filter}
@@ -686,8 +771,12 @@ export const SearchPage: React.FC = () => {
                       const dlBusy = dlProgress?.status === 'resolving' || dlProgress?.status === 'downloading';
 
                       return (
-                        <div
+                        <SwipeableTrackRow
                           key={item.id}
+                          onPlayNext={() => void resolveAndPlayOfficial(item, 'next')}
+                          onAddToQueue={() => void resolveAndPlayOfficial(item, 'queue')}
+                        >
+                        <div
                           className={`sn-song-mix-row ${active ? 'sn-song-mix-row--active' : ''}`.trim()}
                         >
                           <button
@@ -761,6 +850,18 @@ export const SearchPage: React.FC = () => {
                                 <button
                                   type="button"
                                   className="sn-more-pill"
+                                  aria-label={`Start radio for ${item.title}`}
+                                  title="Start Song Radio"
+                                  onClick={() => {
+                                    androidBridge.haptic();
+                                    void startSongRadio(catalogPreviewTrack(item));
+                                  }}
+                                >
+                                  <Radio size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sn-more-pill"
                                   aria-label={cached ? `${item.title} saved offline` : `Download ${item.title}`}
                                   title={cached ? 'Saved Offline' : 'Download Offline'}
                                   onClick={() => void handleDownloadOfficial(item)}
@@ -777,6 +878,7 @@ export const SearchPage: React.FC = () => {
                             )}
                           </div>
                         </div>
+                        </SwipeableTrackRow>
                       );
                     })}
                   </div>

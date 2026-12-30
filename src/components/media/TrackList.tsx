@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Clock3, GripVertical, Heart, MoreHorizontal, Pause, Play } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
+import { SwipeableTrackRow } from '@/components/media/SwipeableTrackRow';
 import { Button } from '@/components/ui';
 import { ContextMenu } from '@/components/ui/ContextMenu';
+import { startSongRadio } from '@/services/songRadioService';
 import { tauriClient } from '@/services/tauriClient';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -130,6 +132,13 @@ export const TrackList: React.FC<TrackListProps> = ({
         },
       },
       {
+        id: 'radio',
+        label: 'Start Song Radio',
+        onSelect: () => {
+          void startSongRadio(domain);
+        },
+      },
+      {
         id: 'like',
         label: track.liked ? 'Remove from your Liked Songs' : 'Save to your Liked Songs',
         onSelect: () => void toggleLikeTrack(track.id),
@@ -216,9 +225,32 @@ export const TrackList: React.FC<TrackListProps> = ({
               const idx = startIdx + relIdx;
               const active = currentTrackId === track.id;
               const isPlaying = active && status === 'playing';
+              const domainTrack = toDomainTrack(track);
               return (
-                <div
+                <SwipeableTrackRow
                   key={`${track.id}-${idx}`}
+                  onPlayNext={() => {
+                    playNextInQueue(domainTrack);
+                    pushToast({
+                      tone: 'info',
+                      iconKind: 'next',
+                      artworkUrl: track.artworkPath,
+                      title: 'Playing next',
+                      description: track.title,
+                    });
+                  }}
+                  onAddToQueue={() => {
+                    addToQueue(domainTrack);
+                    pushToast({
+                      tone: 'info',
+                      iconKind: 'queue',
+                      artworkUrl: track.artworkPath,
+                      title: 'Added to queue',
+                      description: track.title,
+                    });
+                  }}
+                >
+                <div
                   draggable={draggable}
                   className={`sn-track-row ${!showAlbum ? 'sn-track-row--compact' : ''}`.trim()}
                   onDoubleClick={() => playAt(idx)}
@@ -335,6 +367,7 @@ export const TrackList: React.FC<TrackListProps> = ({
                     </Button>
                   </div>
                 </div>
+                </SwipeableTrackRow>
               );
             })}
           </div>

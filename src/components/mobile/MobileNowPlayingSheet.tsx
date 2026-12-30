@@ -6,11 +6,13 @@ import {
   Disc3,
   Download,
   FastForward,
+  Headphones,
   Languages,
   ListMusic,
   Moon,
   MoreHorizontal,
   Quote,
+  Radio,
   RefreshCw,
   Repeat,
   Repeat1,
@@ -27,6 +29,7 @@ import {
   IlluminatedLyricLine,
   type IlluminatedLyricLineHandle,
 } from '@/components/media/IlluminatedLyricLine';
+import { LyricShareCardModal } from '@/components/media/LyricShareCardModal';
 import { formatSyncOffsetSec, LyricsSyncBar, LyricsView } from '@/components/media/LyricsView';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
@@ -35,14 +38,16 @@ import { QueueSheet } from '@/components/mobile/QueueSheet';
 import { Badge, MarqueeText, Switch } from '@/components/ui';
 import { useGyroTilt } from '@/hooks/useGyroTilt';
 import { useLivePlaybackClock } from '@/hooks/useLivePlaybackClock';
-import { androidBridge } from '@/services/androidBridge';
+import { androidBridge, type AudioRouteStatePayload } from '@/services/androidBridge';
 import { computeLineWordTimings } from '@/services/lyricsService';
 import { LYRICS_LANGUAGES } from '@/services/lyricsTranslationService';
+import { startSongRadio } from '@/services/songRadioService';
 import { useLyricsStore } from '@/stores/lyricsStore';
 import { useNewYearStore } from '@/stores/newYearStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
+import { BACK_PRIORITY, useBackHandler } from '@/utils/backHandler';
 import { type AmbientPalette, DEFAULT_SONORA_PALETTE } from '@/utils/colorExtract';
 import { SONORA_SPRING, SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motion';
 
@@ -118,6 +123,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     lyricsTranslateEnabled,
     lyricsPronunciationEnabled,
     lyricsTargetLang,
+    deviceEqAutoSwitch,
     updateUiPrefs,
     pushToast,
   } = useUiStore();
@@ -127,8 +133,12 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const [queueOpen, setQueueOpen] = useState(false);
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
+  const [lyricShareOpen, setLyricShareOpen] = useState(false);
   const [langPickerOpen, setLangPickerOpen] = useState(false);
   const [syncBarOpen, setSyncBarOpen] = useState(false);
+  const [audioRoute, setAudioRoute] = useState<AudioRouteStatePayload>(() =>
+    androidBridge.getAudioRouteState(),
+  );
   const [errorExpanded, setErrorExpanded] = useState(false);
   const [swipeDir, setSwipeDir] = useState<number>(1);
   const [quickSeekFlash, setQuickSeekFlash] = useState<{ dir: 'back' | 'fwd'; seq: number } | null>(null);
@@ -141,9 +151,29 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const lyricsPronunciation = lyricsPronunciationEnabled;
   const targetLang = lyricsTargetLang || 'en';
 
+  useBackHandler(BACK_PRIORITY.MODAL, open && soundSheetOpen, () => setSoundSheetOpen(false));
+  useBackHandler(BACK_PRIORITY.MODAL, open && optionsMenuOpen, () => setOptionsMenuOpen(false));
+  useBackHandler(BACK_PRIORITY.LYRICS, open && stageMode === 'lyrics', () => {
+    setLangPickerOpen(false);
+    setStageMode('artwork');
+  });
+  useBackHandler(BACK_PRIORITY.QUEUE, open && queueOpen, () => setQueueOpen(false));
+  useBackHandler(BACK_PRIORITY.NOW_PLAYING, open, onClose);
+
+  useEffect(() => {
+    if (!soundSheetOpen) return;
+    setAudioRoute(androidBridge.getAudioRouteState());
+    const onRoute = (e: Event) => {
+      const detail = (e as CustomEvent<AudioRouteStatePayload>).detail;
+      if (detail) setAudioRoute(detail);
+    };
+    window.addEventListener('sonora:android-audio-route', onRoute);
+    return () => window.removeEventListener('sonora:android-audio-route', onRoute);
+  }, [soundSheetOpen]);
+
   const gyroTilt = useGyroTilt(
     open && stageMode === 'artwork' && !queueOpen && !soundSheetOpen && !optionsMenuOpen,
-    5
+    2.5
   );
 
   const {
@@ -166,6 +196,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
       setQueueOpen(false);
       setSoundSheetOpen(false);
       setOptionsMenuOpen(false);
+      setLyricShareOpen(false);
       setLangPickerOpen(false);
       setSyncBarOpen(false);
       setStageMode('artwork');
@@ -574,21 +605,37 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   ) : (
                     <span />
                   )}
-                  <button
-                    type="button"
-                    className={`sn-lyrics-sync-toggle ${syncBarOpen || syncOffsetMs !== 0 ? 'sn-lyrics-sync-toggle--active' : ''}`.trim()}
-                    aria-pressed={syncBarOpen}
-                    aria-label="Toggle lyrics sync offset adjuster"
-                    onClick={() => {
-                      androidBridge.haptic();
-                      setSyncBarOpen((v) => !v);
-                    }}
-                  >
-                    <span>Sync</span>
-                    {syncOffsetMs !== 0 && (
-                      <span className="sn-tabular">{formatSyncOffsetSec(syncOffsetMs)}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {(syncedLines.length > 0 || Boolean(lyricsRecord?.plainLyrics)) && (
+                      <button
+                        type="button"
+                        className="sn-lyrics-sync-toggle"
+                        aria-label="Share lyric card"
+                        onClick={() => {
+                          androidBridge.haptic();
+                          setLyricShareOpen(true);
+                        }}
+                      >
+                        <Share2 size={12} />
+                        <span>Share</span>
+                      </button>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      className={`sn-lyrics-sync-toggle ${syncBarOpen || syncOffsetMs !== 0 ? 'sn-lyrics-sync-toggle--active' : ''}`.trim()}
+                      aria-pressed={syncBarOpen}
+                      aria-label="Toggle lyrics sync offset adjuster"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setSyncBarOpen((v) => !v);
+                      }}
+                    >
+                      <span>Sync</span>
+                      {syncOffsetMs !== 0 && (
+                        <span className="sn-tabular">{formatSyncOffsetSec(syncOffsetMs)}</span>
+                      )}
+                    </button>
+                  </div>
                 </div>
                 {syncBarOpen && (
                   <div style={{ display: 'flex', justifyContent: 'flex-end', paddingRight: 2 }}>
@@ -1248,6 +1295,19 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       type="button"
                       className="sn-drawer__item"
                       onClick={() => {
+                        androidBridge.haptic();
+                        setOptionsMenuOpen(false);
+                        void startSongRadio(currentTrack);
+                      }}
+                    >
+                      <Radio size={20} style={{ color: '#0A84FF' }} />
+                      <span>Start Song Radio</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="sn-drawer__item"
+                      onClick={() => {
                         void handleShare();
                         setOptionsMenuOpen(false);
                       }}
@@ -1407,10 +1467,66 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         );
                       })}
                     </div>
+                    <div className="sn-device-eq-bar" data-device-eq-bar="true">
+                      <div className="sn-device-eq-bar__row">
+                        <span className="sn-device-eq-bar__label">
+                          <Headphones size={14} />
+                          <span>Output: {audioRoute.label}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="sn-chip sn-chip--active"
+                          onClick={() => {
+                            androidBridge.haptic();
+                            const nextState = androidBridge.saveDeviceEqProfile(audioRoute.route, {
+                              presetName: eqPresetName,
+                              eqEnabled,
+                              bandsDb: bands10,
+                              bassBoostDb,
+                              trebleBoostDb: 0,
+                              normalizationEnabled,
+                            });
+                            setAudioRoute(nextState);
+                            pushToast({
+                              tone: 'success',
+                              title: `Saved EQ for ${audioRoute.label}`,
+                              description: `${eqPresetName} profile linked to this output`,
+                            });
+                          }}
+                        >
+                          Save for {audioRoute.label}
+                        </button>
+                      </div>
+                      <Switch
+                        label="Auto-Switch EQ by Device"
+                        description="Automatically restores saved curves when switching outputs"
+                        checked={deviceEqAutoSwitch}
+                        onChange={(v) => {
+                          updateUiPrefs({ deviceEqAutoSwitch: v });
+                          setAudioRoute(androidBridge.setDeviceEqAutoSwitch(v));
+                        }}
+                      />
+                    </div>
                   </motion.section>
                 </motion.div>
               )}
             </AnimatePresence>
+
+            <LyricShareCardModal
+              open={lyricShareOpen}
+              track={currentTrack}
+              lines={
+                syncedLines.length > 0
+                  ? syncedLines.map((l) => l.text)
+                  : (lyricsRecord?.plainLyrics ?? '')
+                      .split(/\r?\n/)
+                      .map((l) => l.trim())
+                      .filter(Boolean)
+              }
+              initialIndex={Math.max(0, inlineActiveIdx)}
+              palette={meshPalette}
+              onClose={() => setLyricShareOpen(false)}
+            />
           </motion.div>
         </React.Fragment>
       )}

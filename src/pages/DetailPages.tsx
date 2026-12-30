@@ -10,6 +10,7 @@ import {
   Pin,
   Plus,
   Save,
+  Search,
   Share2,
   Shuffle,
   Trash2,
@@ -174,7 +175,29 @@ export const PlaylistDetailPage: React.FC = () => {
   const playlist = playlists.find((p) => p.id === entityId) ?? null;
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
   const [rules, setRules] = useState<SmartRuleIpc[]>([]);
+  const [filterText, setFilterText] = useState('');
+  const [sortBy, setSortBy] = useState<'order' | 'recent' | 'title' | 'artist' | 'duration'>('order');
   const [editOpen, setEditOpen] = useState(false);
+
+  const visibleTracks = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    let list = [...tracks];
+    if (q) {
+      list = list.filter((t) =>
+        `${t.title} ${t.artistName} ${t.albumTitle}`.toLowerCase().includes(q),
+      );
+    }
+    if (sortBy === 'recent') {
+      list.sort((a, b) => String(b.dateAdded || '').localeCompare(String(a.dateAdded || '')));
+    } else if (sortBy === 'title') {
+      list.sort((a, b) => a.title.localeCompare(b.title));
+    } else if (sortBy === 'artist') {
+      list.sort((a, b) => a.artistName.localeCompare(b.artistName));
+    } else if (sortBy === 'duration') {
+      list.sort((a, b) => b.durationMs - a.durationMs);
+    }
+    return list;
+  }, [tracks, filterText, sortBy]);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [editPublic, setEditPublic] = useState(false);
@@ -445,9 +468,39 @@ export const PlaylistDetailPage: React.FC = () => {
         </section>
       )}
 
+      {tracks.length > 0 && (
+        <div className="sn-inline-filter-bar" data-playlist-filter-bar="true">
+          <div className="sn-inline-filter-bar__input-wrap">
+            <Search size={15} className="sn-inline-filter-bar__icon" />
+            <input
+              type="search"
+              className="sn-inline-filter-bar__input"
+              aria-label="Filter playlist tracks"
+              placeholder="Filter playlist…"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+            />
+          </div>
+          <select
+            aria-label="Sort playlist tracks"
+            className="sn-inline-filter-bar__select"
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(e.target.value as 'order' | 'recent' | 'title' | 'artist' | 'duration')
+            }
+          >
+            <option value="order">Playlist Order</option>
+            <option value="recent">Recently Added</option>
+            <option value="title">Title</option>
+            <option value="artist">Artist</option>
+            <option value="duration">Duration</option>
+          </select>
+        </div>
+      )}
+
       <TrackList
-        tracks={tracks}
-        draggable={!playlist.isSmart}
+        tracks={visibleTracks}
+        draggable={!playlist.isSmart && sortBy === 'order' && !filterText.trim()}
         onReorder={(from, to) => {
           const next = [...tracks];
           const [moved] = next.splice(from, 1);

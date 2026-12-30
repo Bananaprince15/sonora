@@ -142,6 +142,22 @@
                 android:resource="@xml/sonora_widget_info" />
         </receiver>
 
+        <!-- 4x1 Compact Liquid Glass Home Screen Widget -->
+        <receiver
+            android:name=".SonoraCompactWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.sonora.desktop.action.WIDGET_PLAY_PAUSE" />
+                <action android:name="app.sonora.desktop.action.WIDGET_NEXT" />
+                <action android:name="app.sonora.desktop.action.WIDGET_PREV" />
+                <action android:name="app.sonora.desktop.action.WIDGET_TOGGLE_LIKE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonora_compact_widget_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
