@@ -6,6 +6,7 @@ import {
   type AndroidPlaybackSnapshot,
   type AndroidScanResultEvent,
 } from '@/services/androidBridge';
+import { fetchAutoplaySimilarTracks } from '@/services/autoplayService';
 import { tauriClient } from '@/services/tauriClient';
 import { youtubePlayer } from '@/services/youtubePlayer';
 import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
@@ -30,9 +31,15 @@ export function useAudioSync(): void {
   const lastNotifiedTrackIdRef = useRef<string | null>(null);
   const lastAndroidTrackIdRef = useRef<string | null>(null);
   const lastErrorKeyRef = useRef<string | null>(null);
+  const lastAutoplaySeedRef = useRef<string | null>(null);
   const webTrackStartRef = useRef<{ trackId: string; startedAtMs: number } | null>(null);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
+  const queueIndex = usePlayerStore((s) => s.queueIndex);
+  const queueLen = usePlayerStore((s) => s.queue.length);
+  const repeatMode = usePlayerStore((s) => s.repeatMode);
+  const autoplaySimilar = useUiStore((s) => s.autoplaySimilar);
+  const hideDjRemixes = useUiStore((s) => s.hideDjRemixes);
 
   // Hydrate Room DB / local offline downloads, listening stats, Liked Songs & pinned items once on startup
   useEffect(() => {
@@ -46,6 +53,36 @@ export function useAudioSync(): void {
   useEffect(() => {
     void useLyricsStore.getState().loadForTrack(currentTrack);
   }, [currentTrack?.id]);
+
+  // Autoplay ∞: when reaching the final queued track, append up to 5 related tracks IN PLACE
+  useEffect(() => {
+    if (!autoplaySimilar || repeatMode !== 'off' || status !== 'playing' || !currentTrack) return;
+    if (queueIndex < 0 || queueIndex !== queueLen - 1) return;
+    if (currentTrack.providerId === 'internet_radio' || currentTrack.id.startsWith('radio:')) return;
+    if (lastAutoplaySeedRef.current === currentTrack.id) return;
+
+    lastAutoplaySeedRef.current = currentTrack.id;
+    let active = true;
+    const player = usePlayerStore.getState();
+    const exclude = new Set<string>([
+      ...player.queue.map((t) => t.id),
+      ...player.history.slice(0, 20).map((t) => t.id),
+    ]);
+    player.setAutoplayLoading(true);
+    void fetchAutoplaySimilarTracks(currentTrack, exclude, hideDjRemixes, 5)
+      .then((similar) => {
+        if (!active || similar.length === 0) return;
+        const latest = usePlayerStore.getState();
+        if (latest.currentTrack?.id !== currentTrack.id) return;
+        latest.appendAutoplayTracks(similar);
+      })
+      .finally(() => {
+        usePlayerStore.getState().setAutoplayLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentTrack?.id, queueIndex, queueLen, status, autoplaySimilar, repeatMode, hideDjRemixes]);
 
   // Track listening stats on Desktop / Web (Android records directly inside SonoraPlaybackService into Room DB)
   useEffect(() => {

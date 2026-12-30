@@ -31,12 +31,14 @@ function clamp(v: number, min: number, max: number): number {
  */
 export function useGyroTilt(enabled = true, maxDeg = 5): GyroTiltState {
   const liteMode = useUiStore((s) => s.liteMode);
+  const gyroTiltEnabled = useUiStore((s) => s.gyroTiltEnabled);
   const motionSafe = useMotionSafe();
   const [tilt, setTilt] = useState<GyroTiltState>(NEUTRAL);
 
   useEffect(() => {
     const shouldRun =
       enabled &&
+      gyroTiltEnabled &&
       !liteMode &&
       motionSafe &&
       typeof window !== 'undefined' &&
@@ -139,7 +141,7 @@ export function useGyroTilt(enabled = true, maxDeg = 5): GyroTiltState {
       }
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [enabled, liteMode, motionSafe, maxDeg]);
+  }, [enabled, gyroTiltEnabled, liteMode, motionSafe, maxDeg]);
 
   return tilt;
 }

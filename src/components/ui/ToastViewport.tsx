@@ -12,6 +12,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react';
+import { androidBridge } from '@/services/androidBridge';
 import { useUiStore, type ToastIconKind, type ToastTone } from '@/stores/uiStore';
 import { resolveArtworkSrc } from '@/utils/artwork';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
@@ -46,7 +47,7 @@ function renderBannerIcon(tone: ToastTone, iconKind?: ToastIconKind): React.Reac
 /**
  * Floating Top Liquid Glass Status Banner (replaces bulky bottom toast stack).
  * Rapid updates morph cleanly in place using a single banner slot with mini artwork,
- * animated icon, crisp title, and swipe-up dismiss.
+ * animated icon, crisp title, optional action button (e.g. Undo), and swipe-up dismiss.
  */
 export const ToastViewport: React.FC = () => {
   const toasts = useUiStore((s) => s.toasts);
@@ -107,6 +108,19 @@ export const ToastViewport: React.FC = () => {
                 <div className="sn-top-banner__desc">{activeToast.description}</div>
               )}
             </div>
+            {activeToast.actionLabel && activeToast.onAction && (
+              <button
+                type="button"
+                className="sn-top-banner__action"
+                onClick={() => {
+                  androidBridge.haptic();
+                  activeToast.onAction?.();
+                  dismissToast(activeToast.id);
+                }}
+              >
+                {activeToast.actionLabel}
+              </button>
+            )}
             <button
               type="button"
               className="sn-top-banner__dismiss"

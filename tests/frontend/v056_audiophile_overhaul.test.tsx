@@ -107,19 +107,20 @@ describe('SONORA v0.5.6 Audiophile Overhaul', () => {
     render(<GeneralSettingsPage />);
 
     expect(screen.getByText('Audio Codec Preference')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Opus 48 kHz (Best Quality)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'AAC (Max Compatibility)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Opus 48 kHz' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'AAC' })).toBeInTheDocument();
     expect(screen.getByText('Trim Dead Silence')).toBeInTheDocument();
     expect(screen.getByText('Audio Cache Limit')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '500 MB' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '1 GB' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '2 GB' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '4 GB' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Export Library Backup' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Import Backup' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export JSON' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import JSON' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear Audio Cache' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Playback Inspector'));
+    fireEvent.click(screen.getByText('Diagnostics & Playback Inspector'));
+    expect(screen.getByText('Engine: Native-OnDevice-v2')).toBeInTheDocument();
     expect(screen.getByText('No playback events recorded yet.')).toBeInTheDocument();
   });
 

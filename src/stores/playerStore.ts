@@ -150,6 +150,8 @@ export interface PlayerState {
   selectedDeviceId: string | null;
   queue: Track[];
   queueIndex: number;
+  autoplayTrackIds: string[];
+  autoplayLoading: boolean;
   history: Track[];
   sleepTimerEndAt: number | null;
   sleepTimerMode: 'off' | 'duration' | 'end_of_track';
@@ -168,6 +170,11 @@ export interface PlayerState {
   playNextInQueue: (track: Track) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
+  promoteToPlayNext: (fromIndex: number) => void;
+  clearUpcomingQueue: () => Track[];
+  restoreUpcomingQueue: (tracks: Track[]) => void;
+  appendAutoplayTracks: (tracks: Track[]) => void;
+  setAutoplayLoading: (loading: boolean) => void;
   clearQueue: () => void;
   togglePlayPause: () => void;
   setStatus: (status: PlaybackStatus) => void;
@@ -449,6 +456,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   selectedDeviceId: 'default',
   queue: [],
   queueIndex: -1,
+  autoplayTrackIds: [],
+  autoplayLoading: false,
   history: [],
   sleepTimerEndAt: null,
   sleepTimerMode: 'off',
@@ -526,6 +535,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set((s) => ({
       queue: nextQueue,
       queueIndex: 0,
+      autoplayTrackIds: [],
       currentTrack: track,
       durationMs: track.durationMs,
       positionMs: 0,
@@ -540,7 +550,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setQueue: (tracks, startIndex = 0, autoPlay = true) => {
     if (tracks.length === 0) {
-      set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0, positionSyncPerfMs: nowPerfMs(), playbackError: null });
+      set({ queue: [], queueIndex: -1, autoplayTrackIds: [], currentTrack: null, status: 'stopped', positionMs: 0, positionSyncPerfMs: nowPerfMs(), playbackError: null });
       youtubePlayer.stop();
       if (androidBridge.isAndroid()) androidBridge.stop();
       else androidBridge.stopDesktopStream();
@@ -552,6 +562,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set((s) => ({
       queue: copy,
       queueIndex: idx,
+      autoplayTrackIds: [],
       currentTrack: chosen,
       durationMs: chosen?.durationMs ?? 0,
       positionMs: 0,
@@ -606,7 +617,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       let nextIdx = s.queueIndex;
       if (index < s.queueIndex) nextIdx -= 1;
       else if (index === s.queueIndex) nextIdx = Math.min(nextIdx, next.length - 1);
-      return { queue: next, queueIndex: next.length === 0 ? -1 : nextIdx };
+      const remainingIds = new Set(next.map((t) => t.id));
+      return {
+        queue: next,
+        queueIndex: next.length === 0 ? -1 : nextIdx,
+        autoplayTrackIds: s.autoplayTrackIds.filter((id) => remainingIds.has(id)),
+      };
     });
     if (androidBridge.isAndroid() && !isYouTubeTrack(get().currentTrack)) {
       const s = get();
@@ -654,8 +670,57 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
+  promoteToPlayNext: (fromIndex) => {
+    const s = get();
+    const targetIdx = s.queueIndex + 1;
+    if (s.queueIndex >= 0 && fromIndex > targetIdx && fromIndex < s.queue.length) {
+      get().reorderQueue(fromIndex, targetIdx);
+    }
+  },
+
+  clearUpcomingQueue: () => {
+    const s = get();
+    if (s.queueIndex < 0 || s.queueIndex >= s.queue.length - 1) return [];
+    const prevLen = s.queue.length;
+    const activeIdx = s.queueIndex;
+    const removed = s.queue.slice(activeIdx + 1);
+    const kept = s.queue.slice(0, activeIdx + 1);
+    const keptIds = new Set(kept.map((t) => t.id));
+    set((st) => ({
+      queue: kept,
+      autoplayTrackIds: st.autoplayTrackIds.filter((id) => keptIds.has(id)),
+    }));
+    if (androidBridge.isAndroid() && !isYouTubeTrack(s.currentTrack)) {
+      for (let i = prevLen - 1; i > activeIdx; i--) {
+        androidBridge.removeQueueItem(i);
+      }
+    }
+    return removed;
+  },
+
+  restoreUpcomingQueue: (tracks) => {
+    for (const t of tracks) {
+      get().addToQueue(t);
+    }
+  },
+
+  appendAutoplayTracks: (tracks) => {
+    if (tracks.length === 0) return;
+    const existingIds = new Set(get().queue.map((t) => t.id));
+    const fresh = tracks.filter((t) => t.id && !existingIds.has(t.id));
+    if (fresh.length === 0) return;
+    for (const t of fresh) {
+      get().addToQueue(t);
+    }
+    set((s) => ({
+      autoplayTrackIds: Array.from(new Set([...s.autoplayTrackIds, ...fresh.map((t) => t.id)])),
+    }));
+  },
+
+  setAutoplayLoading: (loading) => set({ autoplayLoading: loading }),
+
   clearQueue: () => {
-    set({ queue: [], queueIndex: -1, currentTrack: null, status: 'stopped', positionMs: 0, positionSyncPerfMs: nowPerfMs() });
+    set({ queue: [], queueIndex: -1, autoplayTrackIds: [], currentTrack: null, status: 'stopped', positionMs: 0, positionSyncPerfMs: nowPerfMs() });
     youtubePlayer.stop();
     if (androidBridge.isAndroid()) androidBridge.stop();
     else androidBridge.stopDesktopStream();

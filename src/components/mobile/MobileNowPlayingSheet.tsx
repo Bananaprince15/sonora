@@ -6,7 +6,6 @@ import {
   Disc3,
   Download,
   FastForward,
-  GripVertical,
   Languages,
   ListMusic,
   Moon,
@@ -16,12 +15,10 @@ import {
   Repeat,
   Repeat1,
   Rewind,
-  Save,
   Share2,
   Shuffle,
   Sliders,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import { ExpandingScrubber } from '@/components/media/ExpandingScrubber';
@@ -34,13 +31,13 @@ import { formatSyncOffsetSec, LyricsSyncBar, LyricsView } from '@/components/med
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { AnimatedLikeButton, AnimatedPlayIcon } from '@/components/media/MotionControls';
 import { ProgressiveHeroArtwork } from '@/components/media/ProgressiveHeroArtwork';
-import { Badge, Button, MarqueeText, Switch } from '@/components/ui';
+import { QueueSheet } from '@/components/mobile/QueueSheet';
+import { Badge, MarqueeText, Switch } from '@/components/ui';
 import { useGyroTilt } from '@/hooks/useGyroTilt';
 import { useLivePlaybackClock } from '@/hooks/useLivePlaybackClock';
 import { androidBridge } from '@/services/androidBridge';
 import { computeLineWordTimings } from '@/services/lyricsService';
 import { LYRICS_LANGUAGES } from '@/services/lyricsTranslationService';
-import { useLibraryStore } from '@/stores/libraryStore';
 import { useLyricsStore } from '@/stores/lyricsStore';
 import { useNewYearStore } from '@/stores/newYearStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
@@ -56,7 +53,6 @@ interface MobileNowPlayingSheetProps {
 }
 
 type StageMode = 'artwork' | 'lyrics';
-type QueueTab = 'up_next' | 'recent';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const EQ_10_LABELS = ['32 Hz', '64 Hz', '125 Hz', '250 Hz', '500 Hz', '1 kHz', '2 kHz', '4 kHz', '8 kHz', '16 kHz'];
@@ -93,9 +89,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     shuffle,
     repeatMode,
     playbackSpeed,
-    queue,
-    queueIndex,
-    history,
     sleepTimerEndAt,
     sleepTimerMode,
     eqEnabled,
@@ -112,17 +105,12 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     setPlaybackSpeed,
     toggleCurrentTrackLike,
     retryCurrentTrack,
-    setQueue,
-    removeFromQueue,
-    reorderQueue,
-    clearQueue,
     setSleepTimerMinutes,
     setSleepTimerEndOfTrack,
     setEqState,
     setNormalizationEnabled,
   } = usePlayerStore();
 
-  const { createPlaylist, addTrackToPlaylist } = useLibraryStore();
   const { downloadTrack, isDownloaded } = useOfflineCacheStore();
   const {
     coloursFromCover,
@@ -137,8 +125,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
   const [stageMode, setStageMode] = useState<StageMode>('artwork');
   const [queueOpen, setQueueOpen] = useState(false);
-  const [queueTab, setQueueTab] = useState<QueueTab>('up_next');
-  const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
   const [langPickerOpen, setLangPickerOpen] = useState(false);
@@ -290,26 +276,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     }
   };
 
-  const handleSaveQueueAsPlaylist = async () => {
-    if (queue.length === 0) return;
-    const pl = await createPlaylist({
-      name: `Queue (${new Date().toLocaleDateString()})`,
-      description: `${queue.length} tracks saved from queue`,
-    });
-    if (pl) {
-      for (const t of queue) {
-        await addTrackToPlaylist(pl.id, t.id);
-      }
-      pushToast({ tone: 'success', title: `Saved as "${pl.name}"` });
-    } else {
-      pushToast({
-        tone: 'info',
-        title: 'Queue saved in memory',
-        description: 'Open desktop/local library to persist playlists.',
-      });
-    }
-  };
-
   const handleSwipeSkip = (offsetX: number, velocityX: number) => {
     if (offsetX < -60 || velocityX < -460) {
       setSwipeDir(1);
@@ -324,7 +290,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
   const isPlaying = status === 'playing';
   const safeDuration = Math.max(0, durationMs);
-  const upNext = queueIndex >= 0 ? queue.slice(queueIndex + 1) : queue;
   const isCurrentCached = currentTrack ? isDownloaded(currentTrack.id) : false;
 
   // Real-only audio spec badge: show ONLY when ExoPlayer reports actual format or track is local with real codec.
@@ -466,163 +431,31 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
               intensity={stageMode === 'lyrics' ? 'lyrics' : 'player'}
             />
 
-            {/* Top Floating Pull Grabber */}
-            <div className="sn-np-oled__top-handle">
-              <button
-                type="button"
-                className="sn-np-oled__grabber-btn"
-                aria-label="Collapse Now Playing"
-                onClick={onClose}
-              >
-                <span className="sn-np-oled__grabber-bar" />
-              </button>
-            </div>
-
-            {queueOpen ? (
-              <div className="sn-np-oled__subpanel">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <h3 style={{ fontSize: 20, fontWeight: 700, color: '#FFFFFF', letterSpacing: '-0.02em' }}>
-                    Queue
-                  </h3>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {queue.length > 0 && queueTab === 'up_next' && (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label="Save queue as playlist"
-                          onClick={() => void handleSaveQueueAsPlaylist()}
-                        >
-                          <Save size={14} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            clearQueue();
-                            setQueueOpen(false);
-                          }}
-                        >
-                          Clear
-                        </Button>
-                      </>
-                    )}
-                    <Button variant="secondary" size="sm" onClick={() => setQueueOpen(false)}>
-                      Done
-                    </Button>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    className={`sn-chip ${queueTab === 'up_next' ? 'sn-chip--active' : ''}`.trim()}
-                    onClick={() => setQueueTab('up_next')}
-                  >
-                    Up Next (<span className="sn-tabular">{upNext.length}</span>)
-                  </button>
-                  <button
-                    type="button"
-                    className={`sn-chip ${queueTab === 'recent' ? 'sn-chip--active' : ''}`.trim()}
-                    onClick={() => setQueueTab('recent')}
-                  >
-                    Recently Played (<span className="sn-tabular">{history.length}</span>)
-                  </button>
-                </div>
-
-                {queueTab === 'up_next' ? (
-                  upNext.length === 0 ? (
-                    <p style={{ color: 'rgba(255,255,255,0.68)', fontSize: 14 }}>
-                      No upcoming tracks in queue.
-                    </p>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto' }}>
-                      {upNext.map((t, offset) => {
-                        const actualIdx = queueIndex + 1 + offset;
-                        return (
-                          <motion.div
-                            key={`${t.id}-${actualIdx}`}
-                            draggable
-                            onDragStart={() => setDragQueueIdx(actualIdx)}
-                            onDragOver={(e) => e.preventDefault()}
-                            onDrop={() => {
-                              if (dragQueueIdx !== null && dragQueueIdx !== actualIdx) {
-                                reorderQueue(dragQueueIdx, actualIdx);
-                              }
-                              setDragQueueIdx(null);
-                            }}
-                            drag={motionSafe ? 'x' : false}
-                            dragConstraints={{ left: -120, right: 0 }}
-                            dragElastic={0.18}
-                            onDragEnd={(_, info) => {
-                              if (info.offset.x < -72) {
-                                androidBridge.haptic();
-                                removeFromQueue(actualIdx);
-                              }
-                            }}
-                            className="sn-np-queue-row"
-                          >
-                            <span style={{ color: 'rgba(255,255,255,0.45)', paddingLeft: 4, cursor: 'grab' }}>
-                              <GripVertical size={16} />
-                            </span>
-                            <button
-                              type="button"
-                              className="sn-np-queue-row__main"
-                              onClick={() => setQueue(queue, actualIdx, true)}
-                            >
-                              <Artwork src={t.artworkPath} alt={t.title} size={46} />
-                              <div className="sn-lib-row__meta">
-                                <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
-                                  {t.title}
-                                </span>
-                                <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.64)' }}>
-                                  {t.artistName}
-                                </span>
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              className="sn-transport-icon"
-                              aria-label={`Remove ${t.title}`}
-                              onClick={() => removeFromQueue(actualIdx)}
-                              style={{ minWidth: 44, minHeight: 44, color: 'rgba(255,255,255,0.72)' }}
-                            >
-                              <Trash2 size={17} />
-                            </button>
-                          </motion.div>
-                        );
-                      })}
-                    </div>
-                  )
-                ) : history.length === 0 ? (
-                  <p style={{ color: 'rgba(255,255,255,0.68)', fontSize: 14 }}>
-                    Your recently played tracks will appear here.
-                  </p>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto' }}>
-                    {history.map((t, i) => (
-                      <div key={`${t.id}-hist-${i}`} className="sn-np-queue-row">
-                        <button
-                          type="button"
-                          className="sn-np-queue-row__main"
-                          onClick={() => setQueue([t, ...queue], 0, true)}
-                        >
-                          <Artwork src={t.artworkPath} alt={t.title} size={46} />
-                          <div className="sn-lib-row__meta">
-                            <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
-                              {t.title}
-                            </span>
-                            <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.64)' }}>
-                              {t.artistName}
-                            </span>
-                          </div>
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+            <motion.div
+              className="sn-np-oled__layer"
+              animate={motionSafe ? { scale: queueOpen ? 0.94 : 1, opacity: queueOpen ? 0.45 : 1 } : undefined}
+              transition={SHEET_SPRING}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                flex: 1,
+                minHeight: 0,
+                pointerEvents: queueOpen ? 'none' : 'auto',
+              }}
+            >
+              {/* Top Floating Pull Grabber */}
+              <div className="sn-np-oled__top-handle">
+                <button
+                  type="button"
+                  className="sn-np-oled__grabber-btn"
+                  aria-label="Collapse Now Playing"
+                  onClick={onClose}
+                >
+                  <span className="sn-np-oled__grabber-bar" />
+                </button>
               </div>
-            ) : stageMode === 'lyrics' ? (
+
+              {stageMode === 'lyrics' ? (
               /* Cinema-Grade Kinetic Synced Lyrics over Live Fluid Mesh */
               <div className="sn-np-oled__subpanel">
                 <div className="sn-np-lyrics-mini-header">
@@ -878,7 +711,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             )}
 
             {/* Lower Interactive Liquid Glass Controls Dock */}
-            {!queueOpen && stageMode !== 'lyrics' && (
+            {stageMode !== 'lyrics' && (
               <div className="sn-np-oled__controls">
                 {/* Frosted Glass Track Title Card — Horizontally Swipeable to Skip */}
                 <motion.div
@@ -1266,6 +1099,14 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 </motion.div>
               </div>
             )}
+            </motion.div>
+
+            {/* Layered Apple Music-Grade Queue Sheet */}
+            <QueueSheet
+              open={queueOpen}
+              verifiedAudioSpec={verifiedAudioSpec}
+              onClose={() => setQueueOpen(false)}
+            />
 
             {/* Track Options Sheet */}
             <AnimatePresence>

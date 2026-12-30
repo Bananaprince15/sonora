@@ -11,6 +11,8 @@ export interface ToastItem {
   durationMs: number;
   artworkUrl?: string | null;
   iconKind?: ToastIconKind;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export type ChartRegion = 'lk' | 'in' | 'us' | 'gb';
@@ -48,6 +50,7 @@ interface PersistedUiPrefs {
   autoUpdate: boolean;
   chartRegion: ChartRegion;
   hideDjRemixes: boolean;
+  gyroTiltEnabled: boolean;
 }
 
 const DEFAULT_PREFS: PersistedUiPrefs = {
@@ -71,6 +74,7 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   autoUpdate: true,
   chartRegion: 'lk',
   hideDjRemixes: true,
+  gyroTiltEnabled: true,
 };
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -134,11 +138,11 @@ export const useUiStore = create<UiState>((set, get) => ({
   ...DEFAULT_PREFS,
   toasts: [],
   animationsEnabled: true,
-  pushToast: ({ title, description, tone, durationMs = 2200, artworkUrl, iconKind }) => {
+  pushToast: ({ title, description, tone, durationMs = 2200, artworkUrl, iconKind, actionLabel, onAction }) => {
     const id = `sonora-toast-${++toastCounter}`;
     set({
       // Morph in place cleanly on rapid updates: keep the latest banner on top
-      toasts: [{ id, title, description, tone, durationMs, artworkUrl, iconKind }],
+      toasts: [{ id, title, description, tone, durationMs, artworkUrl, iconKind, actionLabel, onAction }],
     });
 
     if (durationMs > 0) {
@@ -177,6 +181,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         autoUpdate: patch.autoUpdate ?? state.autoUpdate,
         chartRegion: patch.chartRegion ?? state.chartRegion,
         hideDjRemixes: patch.hideDjRemixes ?? state.hideDjRemixes,
+        gyroTiltEnabled: patch.gyroTiltEnabled ?? state.gyroTiltEnabled,
       };
       savePrefs(next);
       applyUiPrefsToDom(next);
