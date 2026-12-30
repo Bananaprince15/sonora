@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from 'framer-motion';
 import {
   CheckCircle2,
-  ChevronDown,
   Disc3,
   Download,
   FastForward,
@@ -171,9 +170,10 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     return () => window.removeEventListener('sonora:android-audio-route', onRoute);
   }, [soundSheetOpen]);
 
+  const [pressedTransport, setPressedTransport] = useState<string | null>(null);
   const gyroTilt = useGyroTilt(
     open && stageMode === 'artwork' && !queueOpen && !soundSheetOpen && !optionsMenuOpen,
-    2.5
+    3
   );
 
   const {
@@ -362,18 +362,22 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     return `${mins}:${String(secs).padStart(2, '0')}`;
   }, [sleepTimerMode, sleepTimerEndAt, nowTickMs]);
 
+  const sleepBadgeLabel = useMemo(() => {
+    if (sleepTimerMode === 'end_of_track') return 'End';
+    if (!sleepTimerEndAt) return null;
+    const remMin = Math.max(1, Math.ceil((sleepTimerEndAt - nowTickMs) / 60_000));
+    return `${remMin}m`;
+  }, [sleepTimerMode, sleepTimerEndAt, nowTickMs]);
+
   const meshPalette = useMemo(
     () => (coloursFromCover ? palette : DEFAULT_SONORA_PALETTE),
     [coloursFromCover, palette]
   );
   const accentColor = coloursFromCover ? palette.vibrantHex : '#0A84FF';
-  const bassScale =
-    isPlaying && typeof bassEnergy === 'number'
-      ? 1 + (Math.max(0, Math.min(1, bassEnergy)) * 2 - 1) * 0.08
-      : 1;
+  const artRgb = meshPalette.artRgb || '10, 120, 230';
   const artShadow = isPlaying
-    ? `0 ${Math.round(26 * bassScale)}px ${Math.round(60 * bassScale)}px -12px ${meshPalette.glowRgba}, 0 14px 30px rgba(0, 0, 0, 0.58)`
-    : '0 12px 26px -8px rgba(0, 0, 0, 0.48)';
+    ? `0 24px 60px -12px rgba(${artRgb}, 0.52), 0 12px 28px rgba(0, 0, 0, 0.55)`
+    : `0 12px 28px -8px rgba(${artRgb}, 0.24), 0 8px 20px rgba(0, 0, 0, 0.42)`;
 
   const handleHeroEdgeTap = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!currentTrack || stageMode !== 'artwork') return;
@@ -428,6 +432,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             style={
               {
                 '--np-accent': accentColor,
+                '--art-rgb': artRgb,
                 ...(motionSafe
                   ? {
                       y: sheetY,
@@ -488,10 +493,10 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
 
               {stageMode === 'lyrics' ? (
               /* Cinema-Grade Kinetic Synced Lyrics over Live Fluid Mesh */
-              <div className="sn-np-oled__subpanel">
+              <div className="sn-np-oled__subpanel sn-np-lyrics-stage">
                 <div className="sn-np-lyrics-mini-header">
                   <div className="sn-np-lyrics-mini-header__art">
-                    <Artwork src={currentTrack.artworkPath} alt={currentTrack.title} size={44} />
+                    <Artwork src={currentTrack.artworkPath} alt={currentTrack.title} size={46} />
                   </div>
                   <div className="sn-np-lyrics-mini-header__meta">
                     <MarqueeText
@@ -504,35 +509,35 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     />
                   </div>
                   <div className="sn-np-lyrics-mini-header__actions" style={{ position: 'relative' }}>
-                    <div className="sn-lyrics-tr-cluster" role="group" aria-label="Lyrics translation controls">
+                    <button
+                      type="button"
+                      className={`sn-lyrics-header-btn ${lyricsTranslation ? 'sn-lyrics-header-btn--active' : ''}`.trim()}
+                      aria-label="Toggle translation"
+                      aria-pressed={lyricsTranslation}
+                      onClick={() => {
+                        androidBridge.haptic();
+                        const next = !lyricsTranslation;
+                        updateUiPrefs({ lyricsTranslateEnabled: next, romaniseLyrics: next });
+                      }}
+                    >
+                      <Languages size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`sn-lyrics-header-btn ${lyricsPronunciation ? 'sn-lyrics-header-btn--active' : ''}`.trim()}
+                      aria-label="Toggle pronunciation"
+                      aria-pressed={lyricsPronunciation}
+                      onClick={() => {
+                        androidBridge.haptic();
+                        updateUiPrefs({ lyricsPronunciationEnabled: !lyricsPronunciation });
+                      }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-0.02em' }}>Aa</span>
+                    </button>
+                    {lyricsTranslation && (
                       <button
                         type="button"
-                        className={`sn-lyrics-tr-btn ${lyricsTranslation ? 'sn-lyrics-tr-btn--active' : ''}`.trim()}
-                        aria-label="Toggle translation"
-                        aria-pressed={lyricsTranslation}
-                        onClick={() => {
-                          androidBridge.haptic();
-                          const next = !lyricsTranslation;
-                          updateUiPrefs({ lyricsTranslateEnabled: next, romaniseLyrics: next });
-                        }}
-                      >
-                        <Languages size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`sn-lyrics-tr-btn sn-lyrics-tr-btn--compact ${lyricsPronunciation ? 'sn-lyrics-tr-btn--active' : ''}`.trim()}
-                        aria-label="Toggle pronunciation"
-                        aria-pressed={lyricsPronunciation}
-                        onClick={() => {
-                          androidBridge.haptic();
-                          updateUiPrefs({ lyricsPronunciationEnabled: !lyricsPronunciation });
-                        }}
-                      >
-                        Aa
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-lyrics-tr-btn sn-lyrics-tr-btn--compact"
+                        className="sn-lyrics-header-btn sn-lyrics-header-btn--lang"
                         aria-haspopup="listbox"
                         aria-expanded={langPickerOpen}
                         aria-label="Select translation language"
@@ -543,7 +548,46 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       >
                         <span className="sn-tabular">{targetLang.toUpperCase()}</span>
                       </button>
-                    </div>
+                    )}
+                    <button
+                      type="button"
+                      className={`sn-lyrics-header-btn ${syncBarOpen || syncOffsetMs !== 0 ? 'sn-lyrics-header-btn--active' : ''}`.trim()}
+                      aria-pressed={syncBarOpen}
+                      aria-label="Toggle lyrics sync offset adjuster"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setSyncBarOpen((v) => !v);
+                      }}
+                    >
+                      <span className="sn-tabular" style={{ fontSize: 10.5, fontWeight: 700 }}>
+                        {syncOffsetMs !== 0 ? formatSyncOffsetSec(syncOffsetMs) : '±0.2'}
+                      </span>
+                    </button>
+                    {(syncedLines.length > 0 || Boolean(lyricsRecord?.plainLyrics)) && (
+                      <button
+                        type="button"
+                        className="sn-lyrics-header-btn"
+                        aria-label="Share lyric card"
+                        onClick={() => {
+                          androidBridge.haptic();
+                          setLyricShareOpen(true);
+                        }}
+                      >
+                        <Share2 size={14} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="sn-lyrics-header-btn"
+                      aria-label="Back to Artwork"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setLangPickerOpen(false);
+                        setStageMode('artwork');
+                      }}
+                    >
+                      <X size={16} />
+                    </button>
                     {langPickerOpen && (
                       <div className="sn-lyrics-lang-popover" role="listbox" aria-label="Translation languages">
                         {LYRICS_LANGUAGES.map((lang) => {
@@ -572,73 +616,10 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         })}
                       </div>
                     )}
-                    <button
-                      type="button"
-                      className="sn-np-glass-circle"
-                      aria-label={isPlaying ? 'Pause' : 'Play'}
-                      onClick={() => {
-                        androidBridge.haptic();
-                        togglePlayPause();
-                      }}
-                    >
-                      <AnimatedPlayIcon isPlaying={isPlaying} size={18} />
-                    </button>
-                    <button
-                      type="button"
-                      className="sn-np-glass-circle"
-                      aria-label="Back to Artwork"
-                      onClick={() => {
-                        androidBridge.haptic();
-                        setLangPickerOpen(false);
-                        setStageMode('artwork');
-                      }}
-                    >
-                      <ChevronDown size={20} />
-                    </button>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingLeft: 4, flexWrap: 'wrap' }}>
-                  {lyricsRecord ? (
-                    <span className="sn-np-spec-badge">
-                      {lyricsRecord.isSynced ? 'Synced' : 'Plain'} · {lyricsRecord.source.toUpperCase()}
-                    </span>
-                  ) : (
-                    <span />
-                  )}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {(syncedLines.length > 0 || Boolean(lyricsRecord?.plainLyrics)) && (
-                      <button
-                        type="button"
-                        className="sn-lyrics-sync-toggle"
-                        aria-label="Share lyric card"
-                        onClick={() => {
-                          androidBridge.haptic();
-                          setLyricShareOpen(true);
-                        }}
-                      >
-                        <Share2 size={12} />
-                        <span>Share</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={`sn-lyrics-sync-toggle ${syncBarOpen || syncOffsetMs !== 0 ? 'sn-lyrics-sync-toggle--active' : ''}`.trim()}
-                      aria-pressed={syncBarOpen}
-                      aria-label="Toggle lyrics sync offset adjuster"
-                      onClick={() => {
-                        androidBridge.haptic();
-                        setSyncBarOpen((v) => !v);
-                      }}
-                    >
-                      <span>Sync</span>
-                      {syncOffsetMs !== 0 && (
-                        <span className="sn-tabular">{formatSyncOffsetSec(syncOffsetMs)}</span>
-                      )}
-                    </button>
                   </div>
                 </div>
                 {syncBarOpen && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', paddingRight: 2 }}>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 16px' }}>
                     <LyricsSyncBar
                       syncOffsetMs={syncOffsetMs}
                       onAdjust={adjustSyncOffsetMs}
@@ -646,7 +627,17 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     />
                   </div>
                 )}
-                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+                <div
+                  className="sn-np-lyrics-scroll"
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    overflowY: 'auto',
+                    maskImage: 'linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%)',
+                    WebkitMaskImage:
+                      'linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%)',
+                  }}
+                >
                   <LyricsView
                     cinematic
                     hideToolbar
@@ -656,6 +647,51 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     externalPronunciation={lyricsPronunciation}
                     externalTargetLang={targetLang}
                   />
+                </div>
+                <div className="sn-np-lyrics-footer" aria-label="Lyrics playback controls">
+                  <div className="sn-np-lyrics-footer__progress" aria-hidden="true">
+                    <div
+                      className="sn-np-lyrics-footer__fill"
+                      style={{
+                        width: `${safeDuration > 0 ? Math.max(0, Math.min(100, (positionMs / safeDuration) * 100)) : 0}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="sn-np-lyrics-footer__row">
+                    <button
+                      type="button"
+                      className="sn-np-lyrics-footer__btn"
+                      aria-label="Previous track"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        previousTrack();
+                      }}
+                    >
+                      <Rewind size={22} fill="#FFFFFF" strokeWidth={0} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-np-lyrics-footer__btn sn-np-lyrics-footer__btn--play"
+                      aria-label={isPlaying ? 'Pause' : 'Play'}
+                      onClick={() => {
+                        androidBridge.haptic();
+                        togglePlayPause();
+                      }}
+                    >
+                      <AnimatedPlayIcon isPlaying={isPlaying} size={28} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-np-lyrics-footer__btn"
+                      aria-label="Next track"
+                      onClick={() => {
+                        androidBridge.haptic();
+                        nextTrack();
+                      }}
+                    >
+                      <FastForward size={22} fill="#FFFFFF" strokeWidth={0} />
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -748,8 +784,8 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                         position: 'absolute',
                         inset: 0,
                         pointerEvents: 'none',
-                        opacity: gyroTilt.active ? 0.14 : 0.08,
-                        backgroundImage: `radial-gradient(circle at ${gyroTilt.sheenX}% ${gyroTilt.sheenY}%, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0) 62%)`,
+                        opacity: gyroTilt.active ? 0.1 : 0.08,
+                        backgroundImage: `linear-gradient(135deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0) ${Math.round(36 + (gyroTilt.sheenX - 50) * 0.4)}%, rgba(255,255,255,0.08) 100%)`,
                       }}
                     />
                   </div>
@@ -915,7 +951,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   </div>
                 )}
 
-                {/* Expanding Scrubber + Real-Only Audio Spec Badge */}
+                {/* Expanding Scrubber + Centered Understated Audio Spec Readout */}
                 <motion.div
                   className="sn-np-seek-block"
                   initial={motionSafe ? { opacity: 0, y: 12 } : undefined}
@@ -926,89 +962,58 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                     positionMs={positionMs}
                     durationMs={safeDuration}
                     onSeek={seek}
-                  />
-
-                  <div className="sn-np-telemetry-pills" style={{ minHeight: 26, marginTop: 2, flexWrap: 'wrap' }}>
-                    <AnimatePresence>
-                      {verifiedAudioSpec && (
-                        <motion.span
-                          key={verifiedAudioSpec}
-                          data-audio-spec-badge="true"
-                          className="sn-np-spec-badge sn-tabular"
-                          initial={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
-                          transition={{ duration: 0.22 }}
+                    centerSlot={
+                      verifiedAudioSpec || effectiveHiRes || effectiveLossless || usbBitPerfectActive ? (
+                        <button
+                          type="button"
+                          className="sn-np-spec-center-btn sn-tabular"
+                          aria-label="Audio stream details"
+                          onClick={() => {
+                            androidBridge.haptic();
+                            const parts = [
+                              verifiedAudioSpec,
+                              effectiveHiRes ? 'Hi-Res Lossless' : effectiveLossless ? 'Lossless' : null,
+                              usbBitPerfectActive ? 'USB-C DAC Bit-Perfect' : null,
+                            ].filter(Boolean);
+                            pushToast({
+                              tone: 'info',
+                              title: parts.join(' · ') || 'Stream details',
+                              description: isCurrentCached ? 'Playing from offline cache' : 'Live ExoPlayer format',
+                            });
+                          }}
                         >
-                          {verifiedAudioSpec}
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
-                    {effectiveHiRes ? (
-                      <span
-                        data-hires-badge="true"
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 500,
-                          letterSpacing: '0.04em',
-                          color: 'rgba(255,255,255,0.62)',
-                        }}
-                      >
-                        HI-RES
-                      </span>
-                    ) : effectiveLossless ? (
-                      <span
-                        data-lossless-badge="true"
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 500,
-                          letterSpacing: '0.04em',
-                          color: 'rgba(255,255,255,0.62)',
-                        }}
-                      >
-                        LOSSLESS
-                      </span>
-                    ) : null}
-                    {usbBitPerfectActive && (
-                      <span
-                        data-usb-dac-badge="true"
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 500,
-                          letterSpacing: '0.03em',
-                          color: 'rgba(255,255,255,0.62)',
-                        }}
-                      >
-                        USB DAC
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="sn-np-best-pill"
-                      onClick={() => {
-                        androidBridge.haptic();
-                        setSoundSheetOpen(true);
-                      }}
-                    >
-                      <span>EQ</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="sn-np-best-pill sn-tabular"
-                      aria-label="Sleep timer"
-                      onClick={() => {
-                        androidBridge.haptic();
-                        setOptionsMenuOpen(true);
-                      }}
-                      style={
-                        sleepTimerMode !== 'off'
-                          ? { color: '#FFFFFF' }
-                          : undefined
-                      }
-                    >
-                      <span>{sleepTimerMode !== 'off' ? sleepStatusLabel : 'Timer'}</span>
-                    </button>
-                  </div>
+                          <AnimatePresence mode="wait" initial={false}>
+                            {verifiedAudioSpec && (
+                              <motion.span
+                                key={verifiedAudioSpec}
+                                data-audio-spec-badge="true"
+                                initial={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={motionSafe ? { opacity: 0, scale: 0.94 } : undefined}
+                                transition={{ duration: 0.2 }}
+                              >
+                                {verifiedAudioSpec}
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                          {effectiveHiRes ? (
+                            <span data-hires-badge="true" className="sn-np-spec-tier">
+                              HI-RES
+                            </span>
+                          ) : effectiveLossless ? (
+                            <span data-lossless-badge="true" className="sn-np-spec-tier">
+                              LOSSLESS
+                            </span>
+                          ) : null}
+                          {usbBitPerfectActive && (
+                            <span data-usb-dac-badge="true" className="sn-np-spec-tier">
+                              USB DAC
+                            </span>
+                          )}
+                        </button>
+                      ) : null
+                    }
+                  />
                 </motion.div>
 
                 {/* Tactile Transport Controls */}
@@ -1020,74 +1025,99 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 >
                   <button
                     type="button"
+                    data-pressed={pressedTransport === 'shuffle' ? 'true' : undefined}
                     className={`sn-np-transport-edge ${shuffle ? 'sn-np-transport-edge--active' : ''}`.trim()}
                     aria-label="Toggle shuffle"
+                    onPointerDown={() => setPressedTransport('shuffle')}
+                    onPointerUp={() => setPressedTransport(null)}
+                    onPointerCancel={() => setPressedTransport(null)}
+                    onPointerLeave={() => setPressedTransport(null)}
                     onClick={() => {
                       androidBridge.haptic();
                       toggleShuffle();
                     }}
                   >
-                    <Shuffle size={22} />
+                    <Shuffle size={20} />
                   </button>
 
                   <motion.button
                     type="button"
-                    whileTap={motionSafe ? { scale: 0.88 } : undefined}
+                    data-pressed={pressedTransport === 'prev' ? 'true' : undefined}
+                    whileTap={motionSafe ? { scale: 0.86 } : undefined}
                     transition={SONORA_SPRING}
                     className="sn-np-circle-btn sn-np-circle-btn--skip sn-np-circle-btn--tactile"
                     aria-label="Previous track"
+                    onPointerDown={() => setPressedTransport('prev')}
+                    onPointerUp={() => setPressedTransport(null)}
+                    onPointerCancel={() => setPressedTransport(null)}
+                    onPointerLeave={() => setPressedTransport(null)}
                     onClick={() => {
                       androidBridge.haptic();
                       previousTrack();
                     }}
                   >
-                    <Rewind size={26} fill="#FFFFFF" strokeWidth={0} />
+                    <Rewind size={30} fill="#FFFFFF" strokeWidth={0} />
                   </motion.button>
 
                   <motion.button
                     type="button"
-                    whileTap={motionSafe ? { scale: 0.88 } : undefined}
+                    data-pressed={pressedTransport === 'play' ? 'true' : undefined}
+                    whileTap={motionSafe ? { scale: 0.86 } : undefined}
                     transition={SONORA_SPRING}
                     className="sn-np-circle-btn sn-np-circle-btn--play sn-np-circle-btn--tactile"
                     aria-label={isPlaying ? 'Pause' : 'Play'}
+                    onPointerDown={() => setPressedTransport('play')}
+                    onPointerUp={() => setPressedTransport(null)}
+                    onPointerCancel={() => setPressedTransport(null)}
+                    onPointerLeave={() => setPressedTransport(null)}
                     onClick={() => {
                       androidBridge.haptic();
                       togglePlayPause();
                     }}
                   >
-                    <AnimatedPlayIcon isPlaying={isPlaying} size={32} />
+                    <AnimatedPlayIcon isPlaying={isPlaying} size={42} />
                   </motion.button>
 
                   <motion.button
                     type="button"
-                    whileTap={motionSafe ? { scale: 0.88 } : undefined}
+                    data-pressed={pressedTransport === 'next' ? 'true' : undefined}
+                    whileTap={motionSafe ? { scale: 0.86 } : undefined}
                     transition={SONORA_SPRING}
                     className="sn-np-circle-btn sn-np-circle-btn--skip sn-np-circle-btn--tactile"
                     aria-label="Next track"
+                    onPointerDown={() => setPressedTransport('next')}
+                    onPointerUp={() => setPressedTransport(null)}
+                    onPointerCancel={() => setPressedTransport(null)}
+                    onPointerLeave={() => setPressedTransport(null)}
                     onClick={() => {
                       androidBridge.haptic();
                       nextTrack();
                     }}
                   >
-                    <FastForward size={26} fill="#FFFFFF" strokeWidth={0} />
+                    <FastForward size={30} fill="#FFFFFF" strokeWidth={0} />
                   </motion.button>
 
                   <button
                     type="button"
+                    data-pressed={pressedTransport === 'repeat' ? 'true' : undefined}
                     className={`sn-np-transport-edge ${repeatMode !== 'off' ? 'sn-np-transport-edge--active' : ''}`.trim()}
                     aria-label={`Repeat mode: ${repeatMode}`}
+                    onPointerDown={() => setPressedTransport('repeat')}
+                    onPointerUp={() => setPressedTransport(null)}
+                    onPointerCancel={() => setPressedTransport(null)}
+                    onPointerLeave={() => setPressedTransport(null)}
                     onClick={() => {
                       androidBridge.haptic();
                       cycleRepeat();
                     }}
                   >
-                    {repeatMode === 'one' ? <Repeat1 size={22} /> : <Repeat size={22} />}
+                    {repeatMode === 'one' ? <Repeat1 size={20} /> : <Repeat size={20} />}
                   </button>
                 </motion.div>
 
-                {/* Liquid Glass Action Capsule */}
+                {/* Quiet 4-Icon Bottom Utility Row (Lyrics · EQ · Sleep Timer · Queue) */}
                 <motion.div
-                  className="sn-np-action-capsule"
+                  className="sn-np-action-capsule sn-np-action-capsule--four"
                   role="toolbar"
                   aria-label="Player tools"
                   initial={motionSafe ? { opacity: 0, y: 12 } : undefined}
@@ -1103,7 +1133,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       setStageMode('lyrics');
                     }}
                   >
-                    <Quote size={19} fill="currentColor" strokeWidth={0} />
+                    <Quote size={21} fill="currentColor" strokeWidth={0} />
                   </button>
 
                   <button
@@ -1115,7 +1145,24 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       setSoundSheetOpen((v) => !v);
                     }}
                   >
-                    <Sliders size={19} />
+                    <Sliders size={21} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`sn-np-action-capsule__btn ${sleepTimerMode !== 'off' ? 'sn-np-action-capsule__btn--active' : ''}`.trim()}
+                    aria-label="Sleep timer"
+                    onClick={() => {
+                      androidBridge.haptic();
+                      setOptionsMenuOpen(true);
+                    }}
+                  >
+                    <Moon size={21} />
+                    {sleepBadgeLabel && (
+                      <span className="sn-np-timer-badge sn-tabular" data-sleep-badge="true">
+                        {sleepBadgeLabel}
+                      </span>
+                    )}
                   </button>
 
                   <button
@@ -1127,7 +1174,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       setQueueOpen(true);
                     }}
                   >
-                    <ListMusic size={19} />
+                    <ListMusic size={21} />
                   </button>
                 </motion.div>
               </div>

@@ -6341,38 +6341,429 @@ body,
   letter-spacing: -0.01em;
 }
 
-/* ── v0.6.1 Now Playing Poster & Title Breathing-Room Fix ───────────────── */
+/* ── v0.6.2 Apple Music-Craft Now Playing & Synced Lyrics ───────────────── */
 .sn-np-oled .sn-np-oled__top-handle {
   flex-shrink: 0;
-  padding-top: calc(var(--safe-top) + 4px);
-  padding-bottom: 4px;
+  padding: calc(var(--safe-top) + 6px) 0 0;
+}
+
+.sn-np-oled .sn-np-oled__grabber-btn {
+  min-height: 26px;
+  padding: 6px 0;
 }
 
 .sn-np-oled .sn-np-hero-stage {
-  flex: 1 1 0%;
-  min-height: 180px;
+  flex: 0 0 auto;
   width: 100%;
-  box-sizing: border-box;
-  container-type: size;
+  min-height: 0;
+  container-type: normal;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 24px 24px;
+  padding: 16px 0 0;
+  box-sizing: border-box;
 }
 
 .sn-np-oled .sn-np-hero-frame {
-  width: min(100%, 320px, 38vh);
+  width: min(86vw, 370px, 44dvh);
+  height: min(86vw, 370px, 44dvh);
+  max-width: min(86vw, 370px);
+  max-height: 44dvh;
   aspect-ratio: 1 / 1;
-  width: min(100cqw, 100cqh, 336px);
-  height: min(100cqw, 100cqh, 336px);
-  max-width: 100%;
-  max-height: 100%;
+  border-radius: 14px;
+  border: none;
   flex-shrink: 0;
+  transition:
+    transform 420ms cubic-bezier(0.32, 1.18, 0.42, 1),
+    box-shadow 420ms cubic-bezier(0.32, 1.18, 0.42, 1);
+}
+
+.sn-np-oled .sn-np-hero-frame--paused {
+  transform: scale(0.84);
 }
 
 .sn-np-oled .sn-np-oled__controls {
-  flex-shrink: 0;
-  margin-top: 0;
-  padding-top: 6px;
-  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: min(86vw, 370px);
+  margin: 0 auto;
+  padding: 0 0 calc(var(--safe-bottom) + 14px);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  box-sizing: border-box;
 }
+
+.sn-np-oled .sn-np-title-glass {
+  margin-top: 24px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.sn-np-oled .sn-np-title-glass__title {
+  font-size: clamp(22px, 5.8vw, 24px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+}
+
+.sn-np-oled .sn-np-title-glass__artist {
+  font-size: 17px;
+  color: rgba(255, 255, 255, 0.68);
+  margin-top: 2px;
+}
+
+.sn-np-oled .sn-np-glass-circle {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.sn-np-oled .sn-np-glass-circle:active {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.sn-np-oled .sn-np-lyric-strip {
+  margin-top: 14px;
+  padding: 0;
+}
+
+.sn-np-oled .sn-np-lyric-strip__btn {
+  font-size: 15.5px;
+  font-weight: 500;
+  text-align: left;
+  justify-content: flex-start;
+  min-height: 24px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  width: 100%;
+}
+
+.sn-np-oled .sn-np-seek-block {
+  margin-top: 18px;
+  padding: 0;
+}
+
+.sn-np-oled .sn-exp-scrub {
+  gap: 0;
+}
+
+.sn-np-oled .sn-exp-scrub__hit {
+  height: 24px;
+}
+
+.sn-np-oled .sn-exp-scrub__track {
+  height: 5px;
+  border-radius: 3px;
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+.sn-np-oled .sn-exp-scrub[data-scrubbing='true'] .sn-exp-scrub__track {
+  height: 9px;
+  border-radius: 5px;
+  background-color: rgba(255, 255, 255, 0.3);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.36);
+}
+
+.sn-np-oled .sn-exp-scrub__times {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  min-height: 20px;
+}
+
+.sn-np-oled .sn-exp-scrub__center {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.sn-np-oled .sn-exp-scrub__time {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.54);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+}
+
+.sn-np-spec-center-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: none;
+  background-color: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sn-np-spec-center-btn:active {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.sn-np-spec-tier {
+  font-size: 9.5px;
+  opacity: 0.88;
+}
+
+.sn-np-oled .sn-np-transport-row {
+  margin-top: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sn-np-oled .sn-np-circle-btn--play {
+  width: 64px;
+  height: 64px;
+}
+
+.sn-np-oled .sn-np-circle-btn--skip {
+  width: 52px;
+  height: 52px;
+}
+
+.sn-np-oled .sn-np-transport-edge {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.45);
+  position: relative;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sn-np-oled .sn-np-transport-edge--active {
+  color: #ffffff;
+}
+
+.sn-np-oled .sn-np-circle-btn:active,
+.sn-np-oled .sn-np-circle-btn[data-pressed='true'],
+.sn-np-oled .sn-np-transport-edge:active,
+.sn-np-oled .sn-np-transport-edge[data-pressed='true'] {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  transform: scale(0.86);
+}
+
+.sn-np-oled .sn-np-action-capsule--four {
+  margin-top: auto;
+  padding: 14px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.sn-np-oled .sn-np-action-capsule--four .sn-np-action-capsule__btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  gap: 5px;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.62);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, color 140ms ease, transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sn-np-oled .sn-np-action-capsule--four .sn-np-action-capsule__btn:active {
+  transform: scale(0.9);
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.sn-np-oled .sn-np-action-capsule--four .sn-np-action-capsule__btn--active {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+.sn-np-timer-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── v0.6.2 Full-Screen Synced Lyrics Chrome ───────────────────────────── */
+.sn-np-lyrics-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 4px 0 calc(var(--safe-bottom) + 12px);
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+.sn-np-lyrics-mini-header {
+  position: relative;
+  z-index: 6;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px;
+  padding: 8px 2px;
+  border-radius: 14px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.sn-np-lyrics-mini-header__art {
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background-color: #141418;
+}
+
+.sn-np-lyrics-mini-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.sn-lyrics-header-btn {
+  min-width: 30px;
+  height: 32px;
+  padding: 0 5px;
+  border-radius: 10px;
+  border: none;
+  background-color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.88);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, color 140ms ease, transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sn-lyrics-header-btn:active {
+  transform: scale(0.9);
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+.sn-lyrics-header-btn--active {
+  background-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.sn-lyrics-header-btn--lang {
+  padding: 0 6px;
+  letter-spacing: 0.02em;
+}
+
+.sn-np-lyrics-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sn-np-lyrics-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.sn-np-lyrics-footer {
+  flex-shrink: 0;
+  padding: 8px 24px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sn-np-lyrics-footer__progress {
+  height: 2px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.sn-np-lyrics-footer__fill {
+  height: 100%;
+  background-color: #ffffff;
+  transition: width 220ms linear;
+}
+
+.sn-np-lyrics-footer__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 36px;
+}
+
+.sn-np-lyrics-footer__btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sn-np-lyrics-footer__btn--play {
+  width: 52px;
+  height: 52px;
+}
+
+.sn-np-lyrics-footer__btn:active {
+  background-color: rgba(255, 255, 255, 0.14);
+  transform: scale(0.86);
+}
+

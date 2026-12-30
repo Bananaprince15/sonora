@@ -1627,16 +1627,16 @@
 
 .sn-lyrics-view--cinematic .sn-lyrics-lines {
   gap: 14px;
-  padding: 18px 0 180px;
+  padding: 28px 24px 160px;
 }
 
 .sn-lyric-line--cinematic {
   font-family: var(--font-display);
-  font-size: clamp(23px, 6vw, 29px);
+  font-size: clamp(26px, 6.4vw, 28px);
   font-weight: 700;
-  line-height: 1.22;
-  letter-spacing: -0.025em;
-  padding: 10px 8px;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  padding: 10px 0;
   border-radius: 12px;
   color: #ffffff;
   background: transparent;
@@ -1656,11 +1656,11 @@
 .sn-lyric-line--cinematic.sn-lyric-line--active {
   background-color: transparent;
   border-left: none;
-  padding-left: 8px;
+  padding-left: 0;
   opacity: 1 !important;
   filter: blur(0px) !important;
   transform: scale(1);
-  text-shadow: 0 0 24px rgba(255, 255, 255, 0.28);
+  text-shadow: 0 0 20px rgba(255, 255, 255, 0.34);
 }
 
 .sn-lyric-line--cinematic .sn-lyric-line__time {
@@ -1808,7 +1808,7 @@
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
 }
 
 /* --- Feathered Marquee Overflow Text --------------------------------------- */

@@ -79,12 +79,12 @@ export const IlluminatedLyricLine = forwardRef<
           const liftY = -2 * arc;
           const sc = 1 + 0.02 * arc;
           el.style.transform = `translate3d(0, ${liftY.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
-          el.style.textShadow = `0 0 ${Math.round(10 + 10 * arc)}px rgba(255, 255, 255, ${(0.24 + 0.16 * arc).toFixed(2)}), 0 0 18px ${accentGlowRgba}`;
+          el.style.textShadow = `0 0 ${Math.round(14 + 6 * arc)}px rgba(255, 255, 255, ${(0.24 + 0.1 * arc).toFixed(2)}), 0 0 20px ${accentGlowRgba}`;
         } else if (p >= 1) {
           el.style.transform = 'translate3d(0, 0, 0) scale(1)';
           el.style.textShadow = compact
-            ? '0 0 10px rgba(255, 255, 255, 0.2)'
-            : '0 0 14px rgba(255, 255, 255, 0.22)';
+            ? '0 0 12px rgba(255, 255, 255, 0.24)'
+            : '0 0 20px rgba(255, 255, 255, 0.34)';
         } else {
           el.style.transform = 'translate3d(0, 0, 0) scale(1)';
           el.style.textShadow = 'none';
@@ -111,7 +111,7 @@ export const IlluminatedLyricLine = forwardRef<
               ? ({
                   '--word-p': pInit.toFixed(4),
                   backgroundImage:
-                    'linear-gradient(90deg, #FFFFFF 0%, #FFFFFF calc(var(--word-p, 0) * 100%), rgba(255, 255, 255, 0.34) calc(var(--word-p, 0) * 100% + 16%), rgba(255, 255, 255, 0.34) 100%)',
+                    'linear-gradient(90deg, #FFFFFF 0%, #FFFFFF calc(var(--word-p, 0) * 100%), rgba(255, 255, 255, 0.36) calc(var(--word-p, 0) * 100% + 16%), rgba(255, 255, 255, 0.36) 100%)',
                   WebkitBackgroundClip: 'text',
                   backgroundClip: 'text',
                   color: 'transparent',

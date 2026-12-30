@@ -676,7 +676,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
 
             let cinematicStyle: React.CSSProperties | undefined;
             if (cinematic) {
-              const baseOpacity = isActive ? 1 : dist === 1 ? 0.38 : dist === 2 ? 0.26 : 0.18;
+              const baseOpacity = isActive ? 1 : dist === 1 ? 0.34 : dist === 2 ? 0.24 : 0.16;
               const blurPx = isActive || isUserScrolling || !motionSafe
                 ? 0
                 : dist === 1
@@ -691,7 +691,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                 transform: `scale(${scale})`,
                 transformOrigin: 'left center',
                 color: isActive ? '#FFFFFF' : 'rgba(255, 255, 255, 0.92)',
-                textShadow: isActive ? '0 0 24px rgba(255, 255, 255, 0.22)' : 'none',
+                textShadow: isActive ? '0 0 20px rgba(255, 255, 255, 0.34)' : 'none',
               };
             }
 
@@ -741,10 +741,10 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                         data-lyric-pronunciation="true"
                         className="sn-lyric-line__pronunciation"
                         style={{
-                          fontSize: cinematic ? 13.5 : 12.5,
+                          fontSize: cinematic ? 15 : 12.5,
                           fontWeight: 500,
-                          color: isActive ? 'rgba(255,255,255,0.74)' : 'rgba(255,255,255,0.44)',
-                          letterSpacing: '0.02em',
+                          color: isActive ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.42)',
+                          letterSpacing: '0.015em',
                         }}
                       >
                         {pronunciationLine}
@@ -755,9 +755,9 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                         data-lyric-translation="true"
                         className="sn-lyric-line__translation"
                         style={{
-                          fontSize: cinematic ? 16 : compact ? 13.5 : 15,
+                          fontSize: cinematic ? 15.5 : compact ? 13.5 : 15,
                           fontWeight: 500,
-                          color: isActive ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.48)',
+                          color: isActive ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.42)',
                           letterSpacing: '0.005em',
                         }}
                       >

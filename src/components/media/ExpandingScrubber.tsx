@@ -7,11 +7,12 @@ export interface ExpandingScrubberProps {
   durationMs: number;
   onSeek: (positionMs: number) => void;
   disabled?: boolean;
+  centerSlot?: React.ReactNode;
 }
 
 /**
  * Apple Music-style expanding playback scrubber:
- * - At rest: crisp 4px translucent track with white elapsed fill (no bulky knob).
+ * - At rest: crisp 5px translucent track with white elapsed fill (no bulky knob).
  * - On pointerdown / drag: expands smoothly to 9px with soft white glow, 60fps tabular scrub time,
  *   timestamps shift down 3px with spring easing, and light haptic ticks fire on start/edges/release.
  */
@@ -20,6 +21,7 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
   durationMs,
   onSeek,
   disabled = false,
+  centerSlot,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const edgeHapticRef = useRef<'none' | 'start' | 'end'>('none');
@@ -113,7 +115,10 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
 
       <div className="sn-exp-scrub__times">
         <span className="sn-exp-scrub__time sn-tabular">{formatDuration(displayPos)}</span>
-        <span className="sn-exp-scrub__time sn-tabular">-{formatDuration(remainingMs)}</span>
+        <div className="sn-exp-scrub__center">{centerSlot}</div>
+        <span className="sn-exp-scrub__time sn-exp-scrub__time--right sn-tabular">
+          -{formatDuration(remainingMs)}
+        </span>
       </div>
     </div>
   );

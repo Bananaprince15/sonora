@@ -11,81 +11,25 @@ export interface FluidMeshBackgroundProps {
   className?: string;
 }
 
-const CROSSFADE_MS = 750;
+const CROSSFADE_MS = 700;
+const CANVAS_W = 180;
+const CANVAS_H = 320;
+const TWO_PI = Math.PI * 2;
+
 const NOISE_SVG_DATA_URI =
   "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 128 128' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")";
 
-const VERTEX_SHADER_SRC = `
-attribute vec2 a_pos;
-void main() {
-  gl_Position = vec4(a_pos, 0.0, 1.0);
-}
-`;
-
-// Smooth organic domain-warped fluid color clouds — zero rings, waves, or hard edges.
-const FRAGMENT_SHADER_SRC = `
-precision mediump float;
-uniform vec2 u_resolution;
-uniform float u_time;
-uniform vec3 u_c0;
-uniform vec3 u_c1;
-uniform vec3 u_c2;
-uniform vec3 u_c3;
-uniform vec3 u_c4;
-uniform float u_brightness;
-
-void main() {
-  vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
-  vec2 p = uv * 2.0 - 1.0;
-  float aspect = u_resolution.x / max(u_resolution.y, 1.0);
-  p.x *= aspect;
-
-  float t = u_time;
-
-  // Gentle organic swirling warp
-  vec2 q = p;
-  q.x += 0.38 * sin(p.y * 1.15 + t * 0.42) + 0.18 * cos(p.x * 1.4 - t * 0.27);
-  q.y += 0.36 * cos(p.x * 1.05 - t * 0.34) + 0.20 * sin(p.y * 1.3 + t * 0.31);
-
-  vec2 c0p = vec2(-0.55 + 0.42 * sin(t * 0.29), 0.52 + 0.26 * cos(t * 0.23));
-  vec2 c1p = vec2(0.58 + 0.34 * cos(t * 0.21), 0.28 + 0.32 * sin(t * 0.33));
-  vec2 c2p = vec2(-0.34 + 0.45 * cos(t * 0.19), -0.44 + 0.28 * sin(t * 0.27));
-  vec2 c3p = vec2(0.42 + 0.38 * sin(t * 0.25), -0.52 + 0.24 * cos(t * 0.22));
-
-  float w0 = exp(-1.65 * dot(q - c0p, q - c0p));
-  float w1 = exp(-1.45 * dot(q - c1p, q - c1p));
-  float w2 = exp(-1.55 * dot(q - c2p, q - c2p));
-  float w3 = exp(-1.50 * dot(q - c3p, q - c3p));
-
-  vec3 col = u_c4;
-  col = mix(col, u_c3, clamp(w3 * 0.92, 0.0, 1.0));
-  col = mix(col, u_c2, clamp(w2 * 0.86, 0.0, 1.0));
-  col = mix(col, u_c1, clamp(w1 * 0.84, 0.0, 1.0));
-  col = mix(col, u_c0, clamp(w0 * 0.78, 0.0, 1.0));
-
-  // Subtle corner vignette for OLED depth
-  float vig = 1.0 - smoothstep(0.65, 1.95, length(p));
-  col *= (0.78 + 0.26 * vig) * u_brightness;
-
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
-function compileShader(gl: WebGLRenderingContext, type: number, src: string): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, src);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return null;
-  }
-  return shader;
-}
+// 4 large overlapping radial gradient blobs drifting on slow organic 14s–22s sine/cosine orbits.
+const BLOB_SPECS = [
+  { colorIdx: 0, cx: 0.28, cy: 0.22, ax: 0.26, ay: 0.16, px: TWO_PI / 14, py: TWO_PI / 16.5, phase: 0.4, rad: 0.92, alpha: 0.92 },
+  { colorIdx: 3, cx: 0.76, cy: 0.30, ax: 0.24, ay: 0.20, px: TWO_PI / 17, py: TWO_PI / 15.2, phase: 2.1, rad: 0.88, alpha: 0.88 },
+  { colorIdx: 6, cx: 0.32, cy: 0.68, ax: 0.25, ay: 0.18, px: TWO_PI / 19, py: TWO_PI / 20.5, phase: 4.0, rad: 0.94, alpha: 0.84 },
+  { colorIdx: 9, cx: 0.72, cy: 0.74, ax: 0.22, ay: 0.16, px: TWO_PI / 22, py: TWO_PI / 18.4, phase: 5.2, rad: 0.90, alpha: 0.86 },
+] as const;
 
 function writePaletteToBuffer(palette: AmbientPalette, buf: Float32Array): void {
   for (let i = 0; i < 5; i++) {
-    const rgb = palette.meshRgb[i] ?? [0.05, 0.08, 0.14];
+    const rgb = palette.meshRgb[i] ?? [0.06, 0.12, 0.22];
     buf[i * 3] = rgb[0];
     buf[i * 3 + 1] = rgb[1];
     buf[i * 3 + 2] = rgb[2];
@@ -102,11 +46,13 @@ function toByte(v: number): number {
 }
 
 /**
- * Full-bleed Apple Music-style GPU Fluid Mesh background:
- * - Primary: low-res WebGL fragment shader smoothly swirling 5 extracted artwork colors.
- * - Fallback: 2D Canvas multi-blob blurred mesh (also safe in jsdom tests).
- * - Smooth 750ms RGB crossfade between tracks, calm breathing when paused.
- * - Static 2.5% monochrome anti-banding grain + dark luminance scrim for crisp white typography.
+ * Full-bleed Apple Music-style Live Fluid Mesh Canvas:
+ * - Renders 4 large overlapping radial gradient blobs on a lightweight 180×320 2D canvas,
+ *   CSS-scaled cleanly to 100% with hardware bilinear smoothing (zero WebGL context-loss risk).
+ * - Organic 14s–22s sine/cosine orbits when playing; eases smoothly to calm drift when paused;
+ *   pauses immediately when Now Playing closes or the app backgrounds (`document.hidden`).
+ * - Smooth 700ms RGB palette crossfade on track changes.
+ * - Static 2% monochrome anti-banding grain + soft bottom readability scrim for crisp white typography.
  */
 export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
   palette,
@@ -118,12 +64,9 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
   const liteMode = useUiStore((s) => s.liteMode);
   const motionSafe = useMotionSafe();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [webglLost, setWebglLost] = useState(false);
-  const [rendererMode, setRendererMode] = useState<'webgl' | '2d' | 'lite'>(
-    liteMode ? 'lite' : 'webgl'
-  );
+  const [rendererMode, setRendererMode] = useState<'2d' | 'lite'>(liteMode ? 'lite' : '2d');
 
-  // Interpolation refs survive palette updates without recreating WebGL context
+  // Interpolation refs survive palette updates without resetting orbits
   const fromRgbRef = useRef<Float32Array>(new Float32Array(15));
   const currRgbRef = useRef<Float32Array>(new Float32Array(15));
   const targetRgbRef = useRef<Float32Array>(new Float32Array(15));
@@ -165,108 +108,28 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
       setRendererMode('lite');
       return;
     }
+    setRendererMode('2d');
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) {
-      setRendererMode('2d');
       return;
     }
 
-    let gl: WebGLRenderingContext | null = null;
-    let program: WebGLProgram | null = null;
-    let vertexBuffer: WebGLBuffer | null = null;
     let ctx2d: CanvasRenderingContext2D | null = null;
-    let useWebGl = false;
-
-    let uniforms: {
-      res: WebGLUniformLocation | null;
-      time: WebGLUniformLocation | null;
-      bright: WebGLUniformLocation | null;
-      colors: (WebGLUniformLocation | null)[];
-    } | null = null;
-
-    const initWebGl = (): boolean => {
-      try {
-        const ctx =
-          canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: false }) ||
-          (canvas.getContext('experimental-webgl') as WebGLRenderingContext | null);
-        if (!ctx) return false;
-        const vs = compileShader(ctx, ctx.VERTEX_SHADER, VERTEX_SHADER_SRC);
-        const fs = compileShader(ctx, ctx.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-        if (!vs || !fs) return false;
-        const prog = ctx.createProgram();
-        if (!prog) return false;
-        ctx.attachShader(prog, vs);
-        ctx.attachShader(prog, fs);
-        ctx.linkProgram(prog);
-        if (!ctx.getProgramParameter(prog, ctx.LINK_STATUS)) {
-          ctx.deleteProgram(prog);
-          return false;
-        }
-        ctx.useProgram(prog);
-        const vbo = ctx.createBuffer();
-        ctx.bindBuffer(ctx.ARRAY_BUFFER, vbo);
-        ctx.bufferData(ctx.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), ctx.STATIC_DRAW);
-        const loc = ctx.getAttribLocation(prog, 'a_pos');
-        ctx.enableVertexAttribArray(loc);
-        ctx.vertexAttribPointer(loc, 2, ctx.FLOAT, false, 0, 0);
-
-        gl = ctx;
-        program = prog;
-        vertexBuffer = vbo;
-        uniforms = {
-          res: ctx.getUniformLocation(prog, 'u_resolution'),
-          time: ctx.getUniformLocation(prog, 'u_time'),
-          bright: ctx.getUniformLocation(prog, 'u_brightness'),
-          colors: [
-            ctx.getUniformLocation(prog, 'u_c0'),
-            ctx.getUniformLocation(prog, 'u_c1'),
-            ctx.getUniformLocation(prog, 'u_c2'),
-            ctx.getUniformLocation(prog, 'u_c3'),
-            ctx.getUniformLocation(prog, 'u_c4'),
-          ],
-        };
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    useWebGl = webglLost ? false : initWebGl();
-    if (!useWebGl) {
-      try {
-        ctx2d = canvas.getContext('2d');
-      } catch {
-        ctx2d = null;
-      }
+    try {
+      ctx2d = canvas.getContext('2d', { alpha: false });
+    } catch {
+      ctx2d = null;
     }
-    setRendererMode(useWebGl ? 'webgl' : '2d');
+    if (!ctx2d) return;
 
-    const handleContextLost = (e: Event) => {
-      e.preventDefault();
-      useWebGl = false;
-      gl = null;
-      setWebglLost(true);
-    };
-    canvas.addEventListener('webglcontextlost', handleContextLost);
-
-    const resize = () => {
-      const w = canvas.clientWidth || window.innerWidth || 360;
-      const h = canvas.clientHeight || window.innerHeight || 720;
-      const capW = useWebGl ? Math.min(288, Math.max(120, Math.round(w * 0.42))) : Math.min(180, Math.max(96, Math.round(w * 0.28)));
-      const capH = Math.max(96, Math.round((capW * h) / Math.max(1, w)));
-      if (canvas.width !== capW || canvas.height !== capH) {
-        canvas.width = capW;
-        canvas.height = capH;
-      }
-    };
-    resize();
-    window.addEventListener('resize', resize);
+    canvas.width = CANVAS_W;
+    canvas.height = CANVAS_H;
 
     let rafId = 0;
     let lastNow = performance.now();
-    let driftTime = 1.4;
-    let speed = playingRef.current ? 1.0 : 0.12;
+    let orbitSec = 2.6;
+    let speed = playingRef.current ? 1.0 : 0.08;
     let active = true;
     let loopRunning = true;
 
@@ -281,15 +144,15 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
           targetSpeed = 0.08;
         } else if (typeof bassEnergyRef.current === 'number') {
           const clampedBass = Math.max(0, Math.min(1, bassEnergyRef.current));
-          targetSpeed = 1.0 + clampedBass * 0.35;
+          targetSpeed = 1.0 + clampedBass * 0.28;
         } else {
-          targetSpeed = 1.0 + (0.5 + 0.5 * Math.sin(now * 0.0022)) * 0.16;
+          targetSpeed = 1.0;
         }
       }
       speed += (targetSpeed - speed) * Math.min(1, dt * 3.0);
-      driftTime += dt * 0.22 * speed;
+      orbitSec += dt * speed;
 
-      // Smooth 750ms RGB crossfade
+      // Smooth 700ms RGB crossfade between track palettes
       const fadeT = easeOutCubic((now - fadeStartRef.current) / CROSSFADE_MS);
       const from = fromRgbRef.current;
       const target = targetRgbRef.current;
@@ -298,48 +161,32 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
         curr[i] = (from[i] ?? 0) + ((target[i] ?? 0) - (from[i] ?? 0)) * fadeT;
       }
 
-      const bright = intensityRef.current === 'lyrics' ? 0.88 : 1.0;
+      const bright = intensityRef.current === 'lyrics' ? 0.94 : 1.06;
 
-      if (useWebGl && gl && uniforms) {
-        gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.uniform2f(uniforms.res, canvas.width, canvas.height);
-        gl.uniform1f(uniforms.time, driftTime);
-        gl.uniform1f(uniforms.bright, bright);
-        for (let i = 0; i < 5; i++) {
-          gl.uniform3f(
-            uniforms.colors[i] ?? null,
-            curr[i * 3] ?? 0,
-            curr[i * 3 + 1] ?? 0,
-            curr[i * 3 + 2] ?? 0
-          );
-        }
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      } else if (ctx2d) {
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx2d.fillStyle = `rgb(${toByte(curr[12] ?? 0.04)}, ${toByte(curr[13] ?? 0.05)}, ${toByte(curr[14] ?? 0.08)})`;
-        ctx2d.fillRect(0, 0, w, h);
+      // Deep luminous base anchored in artwork hue (never flat gray)
+      ctx2d.globalCompositeOperation = 'source-over';
+      ctx2d.fillStyle = `rgb(${toByte((curr[12] ?? 0.05) * 1.15)}, ${toByte((curr[13] ?? 0.07) * 1.15)}, ${toByte((curr[14] ?? 0.11) * 1.15)})`;
+      ctx2d.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-        const blobs = [
-          { idx: 0, x: 0.28 + 0.22 * Math.sin(driftTime * 1.1), y: 0.24 + 0.14 * Math.cos(driftTime * 0.9), r: 0.72 },
-          { idx: 3, x: 0.74 + 0.18 * Math.cos(driftTime * 0.8), y: 0.34 + 0.18 * Math.sin(driftTime * 1.2), r: 0.68 },
-          { idx: 6, x: 0.34 + 0.2 * Math.cos(driftTime * 0.7), y: 0.74 + 0.14 * Math.sin(driftTime * 1.0), r: 0.66 },
-          { idx: 9, x: 0.72 + 0.18 * Math.sin(driftTime * 0.95), y: 0.78 + 0.12 * Math.cos(driftTime * 0.85), r: 0.68 },
-        ];
-        for (const b of blobs) {
-          const cx = b.x * w;
-          const cy = b.y * h;
-          const rad = Math.max(w, h) * b.r;
-          const r = toByte((curr[b.idx] ?? 0.1) * bright);
-          const g = toByte((curr[b.idx + 1] ?? 0.12) * bright);
-          const bl = toByte((curr[b.idx + 2] ?? 0.18) * bright);
-          const grad = ctx2d.createRadialGradient(cx, cy, 0, cx, cy, rad);
-          grad.addColorStop(0, `rgba(${r}, ${g}, ${bl}, 0.85)`);
-          grad.addColorStop(1, `rgba(${r}, ${g}, ${bl}, 0)`);
-          ctx2d.fillStyle = grad;
-          ctx2d.fillRect(0, 0, w, h);
-        }
+      const maxDim = Math.max(CANVAS_W, CANVAS_H);
+      for (let i = 0; i < BLOB_SPECS.length; i++) {
+        const b = BLOB_SPECS[i]!;
+        const cx = (b.cx + b.ax * Math.sin(orbitSec * b.px + b.phase)) * CANVAS_W;
+        const cy = (b.cy + b.ay * Math.cos(orbitSec * b.py + b.phase * 0.7)) * CANVAS_H;
+        const rad = maxDim * b.rad;
+        const r = toByte((curr[b.colorIdx] ?? 0.16) * bright);
+        const g = toByte((curr[b.colorIdx + 1] ?? 0.2) * bright);
+        const bl = toByte((curr[b.colorIdx + 2] ?? 0.3) * bright);
+
+        ctx2d.globalCompositeOperation = i === 0 ? 'source-over' : 'screen';
+        const grad = ctx2d.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        grad.addColorStop(0, `rgba(${r}, ${g}, ${bl}, ${b.alpha})`);
+        grad.addColorStop(0.46, `rgba(${r}, ${g}, ${bl}, ${(b.alpha * 0.52).toFixed(2)})`);
+        grad.addColorStop(1, `rgba(${r}, ${g}, ${bl}, 0)`);
+        ctx2d.fillStyle = grad;
+        ctx2d.fillRect(0, 0, CANVAS_W, CANVAS_H);
       }
+      ctx2d.globalCompositeOperation = 'source-over';
 
       if (!document.hidden && (motionSafeRef.current || fadeT < 1)) {
         loopRunning = true;
@@ -359,7 +206,13 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
     rafId = window.requestAnimationFrame(renderFrame);
 
     const onVisibility = () => {
-      if (!document.hidden && active) {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        loopRunning = false;
+      } else if (active) {
         loopRunning = true;
         lastNow = performance.now();
         window.cancelAnimationFrame(rafId);
@@ -372,20 +225,14 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
       active = false;
       wakeRenderRef.current = null;
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibility);
-      canvas.removeEventListener('webglcontextlost', handleContextLost);
-      if (gl) {
-        if (vertexBuffer) gl.deleteBuffer(vertexBuffer);
-        if (program) gl.deleteProgram(program);
-      }
     };
-  }, [liteMode, webglLost]);
+  }, [liteMode]);
 
   const scrimGradient =
     intensity === 'lyrics'
-      ? 'linear-gradient(180deg, rgba(9,9,11,0.52) 0%, rgba(9,9,11,0.36) 40%, rgba(9,9,11,0.58) 76%, rgba(9,9,11,0.86) 100%)'
-      : 'linear-gradient(180deg, rgba(9,9,11,0.32) 0%, rgba(9,9,11,0.16) 36%, rgba(9,9,11,0.54) 72%, rgba(9,9,11,0.86) 100%)';
+      ? 'linear-gradient(to bottom, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.34) 55%, rgba(0,0,0,0.72) 100%)'
+      : 'linear-gradient(to bottom, rgba(0,0,0,0.12) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0.68) 100%)';
 
   return (
     <div
@@ -403,20 +250,21 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
     >
       {!liteMode && (
         <canvas
-          key={webglLost ? '2d' : 'gl'}
           ref={canvasRef}
+          width={CANVAS_W}
+          height={CANVAS_H}
           data-fluid-mesh="true"
           style={{
             width: '100%',
             height: '100%',
             display: 'block',
-            filter: rendererMode === '2d' ? 'blur(42px) saturate(140%)' : undefined,
-            transform: rendererMode === '2d' ? 'scale(1.18)' : undefined,
+            transform: 'scale(1.06)',
+            willChange: 'transform',
           }}
         />
       )}
 
-      {/* Subtle static 2.5% monochrome noise grain to eliminate OLED color banding */}
+      {/* Subtle static 2% monochrome noise grain to eliminate OLED color banding */}
       <div
         data-film-grain="true"
         style={{
@@ -424,13 +272,13 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
           inset: 0,
           backgroundImage: NOISE_SVG_DATA_URI,
           backgroundSize: '128px 128px',
-          opacity: 0.025,
+          opacity: 0.02,
           mixBlendMode: 'overlay',
           pointerEvents: 'none',
         }}
       />
 
-      {/* Dark luminance scrim keeping white typography legible over bright covers */}
+      {/* Soft readability scrim preserving luminous mesh colors while keeping text crisp */}
       <div
         data-mesh-scrim="true"
         style={{

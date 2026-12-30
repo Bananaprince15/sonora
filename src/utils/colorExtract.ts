@@ -8,6 +8,7 @@ export interface AmbientPalette {
   deepHex: string;
   surfaceTint: string;
   glowRgba: string;
+  artRgb: string;
   vibrantHex: string;
   darkVibrantHex: string;
   mutedHex: string;
@@ -71,6 +72,52 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   return [h * 360, s, l];
 }
 
+function hslToRgb(hDeg: number, s: number, l: number): [number, number, number] {
+  const h = (((hDeg % 360) + 360) % 360) / 360;
+  const sat = Math.max(0, Math.min(1, s));
+  const lig = Math.max(0, Math.min(1, l));
+  if (sat === 0) {
+    const v = clampByte(lig * 255);
+    return [v, v, v];
+  }
+  const q = lig < 0.5 ? lig * (1 + sat) : lig + sat - lig * sat;
+  const p = 2 * lig - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [
+    clampByte(hue2rgb(h + 1 / 3) * 255),
+    clampByte(hue2rgb(h) * 255),
+    clampByte(hue2rgb(h - 1 / 3) * 255),
+  ];
+}
+
+/**
+ * Boosts saturation (1.25x–1.4x) and clamps lightness <= 42% so album colors stay
+ * genuinely luminous and vivid (never muddy brown/gray, never washing out white text).
+ */
+export function enrichMeshColor(
+  r: number,
+  g: number,
+  b: number,
+  opts: { satBoost?: number; minL?: number; maxL?: number; hueShiftDeg?: number } = {}
+): [number, number, number] {
+  const { satBoost = 1.32, minL = 0.16, maxL = 0.42, hueShiftDeg = 0 } = opts;
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const clampedL = Math.max(minL, Math.min(maxL, l));
+  if (s < 0.07) {
+    return hslToRgb(h + hueShiftDeg, Math.min(0.18, s * 1.1), clampedL);
+  }
+  const boostedS = Math.max(Math.min(0.94, s * satBoost), Math.min(0.48, s + 0.12));
+  return hslToRgb(h + hueShiftDeg, boostedS, clampedL);
+}
+
 function buildPaletteFromHexes(
   vibrantHex: string,
   darkVibrantHex: string,
@@ -81,11 +128,15 @@ function buildPaletteFromHexes(
   const [vr, vg, vb] = hexToRgbBytes(vibrantHex);
   const [dr, dg, db] = hexToRgbBytes(dominantHex);
   const [ar, ag, ab] = hexToRgbBytes(deepAccentHex);
+  const artR = clampByte(vr * 0.72 + dr * 0.28);
+  const artG = clampByte(vg * 0.72 + dg * 0.28);
+  const artB = clampByte(vb * 0.72 + db * 0.28);
   return {
     primaryHex: dominantHex,
     deepHex: deepAccentHex,
     surfaceTint: `rgba(${clampByte(dr * 0.42 + 12)}, ${clampByte(dg * 0.42 + 12)}, ${clampByte(db * 0.46 + 18)}, 0.72)`,
-    glowRgba: `rgba(${clampByte(vr * 0.92 + 12)}, ${clampByte(vg * 0.88 + 10)}, ${clampByte(vb * 0.94 + 14)}, 0.38)`,
+    glowRgba: `rgba(${artR}, ${artG}, ${artB}, 0.52)`,
+    artRgb: `${artR}, ${artG}, ${artB}`,
     vibrantHex,
     darkVibrantHex,
     mutedHex,
@@ -102,19 +153,19 @@ function buildPaletteFromHexes(
 }
 
 /**
- * Rich, non-purple-pink fallback palettes used before artwork loads or on CORS-restricted hosts.
+ * Rich, luminous non-purple-pink fallback palettes (lightness <= 42%) used before artwork loads.
  */
 const FALLBACK_PALETTES: AmbientPalette[] = [
   // Deep ocean sapphire
-  buildPaletteFromHexes('#0a84ff', '#1a4a7a', '#264566', '#133457', '#08111d'),
-  // Warm amber ember
-  buildPaletteFromHexes('#d97736', '#8a4b2a', '#5c4234', '#4f2d1b', '#150d09'),
+  buildPaletteFromHexes('#0a78e6', '#104e9e', '#1a5d8a', '#0e3c73', '#07101f'),
+  // Luminous crimson ember
+  buildPaletteFromHexes('#bf2633', '#8c1a2e', '#99381f', '#6b1420', '#170709'),
   // Forest emerald
-  buildPaletteFromHexes('#34a87a', '#1d4d3e', '#2e4a41', '#17382e', '#081310'),
-  // Slate steel blue
-  buildPaletteFromHexes('#4f86c6', '#2a3f5f', '#38485c', '#20324a', '#0a1019'),
-  // Dark crimson-bronze
-  buildPaletteFromHexes('#c44536', '#6e2c2f', '#54393b', '#491d20', '#14090a'),
+  buildPaletteFromHexes('#179c6b', '#0f6b54', '#1f705c', '#0e4a3d', '#061411'),
+  // Warm amber sunset
+  buildPaletteFromHexes('#c96a1c', '#944314', '#a85a23', '#6b2f0e', '#170c06'),
+  // Slate cobalt
+  buildPaletteFromHexes('#2e6ec2', '#1f4987', '#295780', '#19355e', '#08101c'),
 ];
 
 export const DEFAULT_SONORA_PALETTE: AmbientPalette = FALLBACK_PALETTES[0]!;
@@ -128,19 +179,6 @@ function deterministicFallback(seed: string): AmbientPalette {
   return FALLBACK_PALETTES[idx] ?? FALLBACK_PALETTES[0]!;
 }
 
-function clampColorLuma(r: number, g: number, b: number, minL: number, maxL: number): [number, number, number] {
-  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-  if (luma > maxL) {
-    const scale = maxL / Math.max(1, luma);
-    return [r * scale, g * scale, b * scale];
-  }
-  if (luma < minL) {
-    const boost = minL / Math.max(1, luma);
-    return [Math.min(maxL, r * boost), Math.min(maxL, g * boost), Math.min(maxL, b * boost)];
-  }
-  return [r, g, b];
-}
-
 function setCacheEntry(key: string, value: AmbientPalette): void {
   if (PALETTE_CACHE.has(key)) {
     PALETTE_CACHE.delete(key);
@@ -152,8 +190,8 @@ function setCacheEntry(key: string, value: AmbientPalette): void {
 }
 
 /**
- * Derives a complete 5-color fluid mesh palette from Android's native `ArtworkPaletteExtractor` hints
- * so mesh lighting updates instantly even if WebView canvas readback is CORS-tainted.
+ * Derives a luminous 5-color fluid mesh palette from Android's native `ArtworkPaletteExtractor` hints
+ * with 1.25x–1.36x saturation boost and <= 42% lightness clamp so vivid covers never turn muddy brown/gray.
  */
 export function paletteFromNativeHints(
   nativePalette: { dominantHex: string; darkMutedHex: string; vibrantHex: string },
@@ -164,21 +202,38 @@ export function paletteFromNativeHints(
   const domRaw = hexToRgbBytes(nativePalette.dominantHex || fallback.dominantHex);
   const darkRaw = hexToRgbBytes(nativePalette.darkMutedHex || fallback.deepAccentHex);
 
-  const [vr, vg, vb] = clampColorLuma(vibRaw[0], vibRaw[1], vibRaw[2], 78, 178);
-  const [dr, dg, db] = clampColorLuma(domRaw[0], domRaw[1], domRaw[2], 42, 128);
-  const [kr, kg, kb] = clampColorLuma(darkRaw[0], darkRaw[1], darkRaw[2], 12, 34);
-
-  const darkVibHex = rgbToHex(vr * 0.56 + dr * 0.24, vg * 0.56 + dg * 0.24, vb * 0.56 + db * 0.24);
-  const mutedHex = rgbToHex(
-    dr * 0.62 + vr * 0.14 + 28,
-    dg * 0.62 + vg * 0.14 + 28,
-    db * 0.62 + vb * 0.14 + 34
-  );
+  const [vr, vg, vb] = enrichMeshColor(vibRaw[0], vibRaw[1], vibRaw[2], {
+    satBoost: 1.36,
+    minL: 0.24,
+    maxL: 0.42,
+  });
+  const [dr, dg, db] = enrichMeshColor(domRaw[0], domRaw[1], domRaw[2], {
+    satBoost: 1.3,
+    minL: 0.17,
+    maxL: 0.36,
+  });
+  const [dvr, dvg, dvb] = enrichMeshColor(vr, vg, vb, {
+    satBoost: 1.28,
+    minL: 0.18,
+    maxL: 0.35,
+    hueShiftDeg: 18,
+  });
+  const [mr, mg, mb] = enrichMeshColor(dr, dg, db, {
+    satBoost: 1.26,
+    minL: 0.15,
+    maxL: 0.32,
+    hueShiftDeg: -20,
+  });
+  const [kr, kg, kb] = enrichMeshColor(darkRaw[0], darkRaw[1], darkRaw[2], {
+    satBoost: 1.25,
+    minL: 0.06,
+    maxL: 0.13,
+  });
 
   return buildPaletteFromHexes(
     rgbToHex(vr, vg, vb),
-    darkVibHex,
-    mutedHex,
+    rgbToHex(dvr, dvg, dvb),
+    rgbToHex(mr, mg, mb),
     rgbToHex(dr, dg, db),
     rgbToHex(kr, kg, kb)
   );
@@ -329,48 +384,48 @@ export function extractArtworkPalette(
         const domB = byWeight[0]!;
         const vibB = bySat[0] && bySat[0].satWeight > 0.1 ? bySat[0] : domB;
         const secB = byWeight.find((b) => b !== domB && b.weight > 0.2) ?? bySat[1] ?? domB;
+        const tertB = bySat.find((b) => b !== vibB && b !== secB && b.satWeight > 0.08) ?? secB;
 
-        const [drRaw, dgRaw, dbRaw] = clampColorLuma(
+        const [drRaw, dgRaw, dbRaw] = enrichMeshColor(
           domB.r / Math.max(0.01, domB.weight),
           domB.g / Math.max(0.01, domB.weight),
           domB.b / Math.max(0.01, domB.weight),
-          40,
-          126
+          { satBoost: 1.3, minL: 0.16, maxL: 0.36 }
         );
 
-        const [vrRaw, vgRaw, vbRaw] = clampColorLuma(
-          vibB.satWeight > 0.1 ? vibB.vr / vibB.satWeight : drRaw * 1.25,
-          vibB.satWeight > 0.1 ? vibB.vg / vibB.satWeight : dgRaw * 1.25,
-          vibB.satWeight > 0.1 ? vibB.vb / vibB.satWeight : dbRaw * 1.25,
-          76,
-          178
+        const [vrRaw, vgRaw, vbRaw] = enrichMeshColor(
+          vibB.satWeight > 0.1 ? vibB.vr / vibB.satWeight : drRaw,
+          vibB.satWeight > 0.1 ? vibB.vg / vibB.satWeight : dgRaw,
+          vibB.satWeight > 0.1 ? vibB.vb / vibB.satWeight : dbRaw,
+          { satBoost: 1.38, minL: 0.24, maxL: 0.42 }
         );
 
-        const [mrRaw, mgRaw, mbRaw] = clampColorLuma(
+        const [dvrRaw, dvgRaw, dvbRaw] = enrichMeshColor(
+          tertB.satWeight > 0.08 ? tertB.vr / tertB.satWeight : vrRaw,
+          tertB.satWeight > 0.08 ? tertB.vg / tertB.satWeight : vgRaw,
+          tertB.satWeight > 0.08 ? tertB.vb / tertB.satWeight : vbRaw,
+          { satBoost: 1.32, minL: 0.18, maxL: 0.36, hueShiftDeg: tertB === vibB ? 16 : 0 }
+        );
+
+        const [mrRaw, mgRaw, mbRaw] = enrichMeshColor(
           secB.mutedWeight > 0.2 ? secB.mr / secB.mutedWeight : secB.r / Math.max(0.01, secB.weight),
           secB.mutedWeight > 0.2 ? secB.mg / secB.mutedWeight : secB.g / Math.max(0.01, secB.weight),
           secB.mutedWeight > 0.2 ? secB.mb / secB.mutedWeight : secB.b / Math.max(0.01, secB.weight),
-          38,
-          110
+          { satBoost: 1.26, minL: 0.15, maxL: 0.32, hueShiftDeg: secB === domB ? -18 : 0 }
         );
 
-        const darkVibHex = rgbToHex(
-          vrRaw * 0.56 + drRaw * 0.18,
-          vgRaw * 0.56 + dgRaw * 0.18,
-          vbRaw * 0.56 + dbRaw * 0.18
-        );
-        const deepAccentHex = rgbToHex(
-          drRaw * 0.20 + 6,
-          dgRaw * 0.20 + 7,
-          dbRaw * 0.24 + 12
-        );
+        const [krRaw, kgRaw, kbRaw] = enrichMeshColor(drRaw, dgRaw, dbRaw, {
+          satBoost: 1.25,
+          minL: 0.06,
+          maxL: 0.12,
+        });
 
         const palette = buildPaletteFromHexes(
           rgbToHex(vrRaw, vgRaw, vbRaw),
-          darkVibHex,
+          rgbToHex(dvrRaw, dvgRaw, dvbRaw),
           rgbToHex(mrRaw, mgRaw, mbRaw),
           rgbToHex(drRaw, dgRaw, dbRaw),
-          deepAccentHex
+          rgbToHex(krRaw, kgRaw, kbRaw)
         );
         setCacheEntry(cacheKey, palette);
         resolve(palette);
