@@ -282,9 +282,9 @@ describe('v0.6.3 Production Hardening, Lifecycle Rehydration & R8 Safety', () =>
     expect(widgetKt).toContain('ForegroundServiceStartNotAllowedException');
     expect(compactWidgetKt).toContain('safeStartServiceForWidgetAction');
 
-    const bridgeKt = fs.readFileSync(path.join(ANDROID_KT, 'SonoraAndroidBridge.kt'), 'utf8');
-    expect(bridgeKt).toContain('post_notifications_requested');
-    expect(bridgeKt).toContain('fun getFullPlaybackSnapshot()');
+    const serviceKt = fs.readFileSync(path.join(ANDROID_KT, 'SonoraPlaybackService.kt'), 'utf8');
+    expect(serviceKt).toContain('fun buildFullPlaybackSnapshotJson()');
+    expect(mainActivity).toContain('POST_NOTIFICATIONS');
 
     const gradle = fs.readFileSync(path.join(ROOT, 'src-tauri/gen/android/app/build.gradle.kts'), 'utf8');
     expect(gradle).toMatch(/val media3Version\s*=\s*"1\.11\.2"/);
@@ -294,7 +294,8 @@ describe('v0.6.3 Production Hardening, Lifecycle Rehydration & R8 Safety', () =>
     expect(gradle).toContain('keystore.properties');
 
     const proguard = fs.readFileSync(path.join(ROOT, 'src-tauri/gen/android/app/proguard-rules.pro'), 'utf8');
-    expect(proguard).toContain('@android.webkit.JavascriptInterface');
+    expect(proguard).not.toContain('@android.webkit.JavascriptInterface');
+    expect(proguard).not.toContain('app.tauri.**');
     expect(proguard).toContain('org.mozilla.javascript.**');
     expect(proguard).toContain('org.mozilla.classfile.ClassFileWriter');
     expect(proguard).toContain('androidx.room.RoomDatabase');

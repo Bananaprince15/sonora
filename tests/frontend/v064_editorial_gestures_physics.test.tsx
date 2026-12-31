@@ -322,12 +322,12 @@ describe('SONORA v0.6.4 — Editorial Content, Gestures, Physics & Haptics', () 
     expect(mainActivity).toContain('moveTaskToBack(true)');
     expect(mainActivity).not.toMatch(/override\s+fun\s+onBackPressed\s*\(/);
 
-    const bridgeKt = fs.readFileSync(
-      path.resolve(process.cwd(), 'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/SonoraAndroidBridge.kt'),
+    const nowPlayingKt = fs.readFileSync(
+      path.resolve(process.cwd(), 'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/ui/components/NowPlayingSheet.kt'),
       'utf8',
     );
-    expect(bridgeKt).toContain('fun triggerHaptic(type: String)');
-    expect(bridgeKt).not.toContain('FLAG_IGNORE_GLOBAL_SETTING');
+    expect(nowPlayingKt).toContain('HapticFeedbackConstants');
+    expect(nowPlayingKt).not.toContain('FLAG_IGNORE_GLOBAL_SETTING');
 
     for (const rel of ['src/styles/mobile.css', 'src/styles/components.css', 'src/styles/tokens.css']) {
       const css = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');

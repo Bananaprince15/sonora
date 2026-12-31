@@ -1817,6 +1817,74 @@ class SonoraPlaybackService : MediaSessionService() {
         }
     }
 
+    /** Replaces the active track's underlying audio stream (e.g. alternate YouTube version) at the same position. */
+    fun switchActiveTrackVersion(
+        videoId: String,
+        title: String,
+        channel: String,
+        onComplete: ((Boolean, String?) -> Unit)? = null
+    ) {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) {
+            onComplete?.invoke(false, "Invalid audio version id")
+            return
+        }
+        runOnMain {
+            if (!this::activePlayer.isInitialized || queueTracks.isEmpty()) {
+                onComplete?.invoke(false, "No active track")
+                return@runOnMain
+            }
+            val idx = activePlayer.currentMediaItemIndex
+            val track = queueTracks.getOrNull(idx) ?: run {
+                onComplete?.invoke(false, "No active track")
+                return@runOnMain
+            }
+            val reqId = activeRequestId.incrementAndGet()
+            val resumePos = activePlayer.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = activePlayer.playWhenReady
+            val codecPref = RemoteServerPrefs.getCodecPreference(applicationContext)
+
+            serviceScope.launch(Dispatchers.IO) {
+                val res = OnDeviceYouTubeExtractor.resolveByVideoId(cleanId, codecPref)
+                runOnMain {
+                    if (reqId != activeRequestId.get() || idx !in queueTracks.indices || idx >= activePlayer.mediaItemCount) {
+                        onComplete?.invoke(false, "Track changed during switch")
+                        return@runOnMain
+                    }
+                    res.onSuccess { streams ->
+                        val primary = streams.first()
+                        val fallbacks = streams.drop(1)
+                        val updated = track.copy(
+                            sourceUri = primary.url,
+                            codec = primary.mimeType ?: track.codec,
+                            bitrateKbps = primary.bitrateKbps ?: track.bitrateKbps,
+                            sampleRateHz = primary.sampleRateHz ?: track.sampleRateHz,
+                            matchedRemoteId = cleanId,
+                            fallbackStreamUris = fallbacks.map { it.url },
+                            fallbackMimeTypes = fallbacks.map { it.mimeType },
+                            loudnessDb = primary.loudnessDb ?: track.loudnessDb,
+                            sourceTag = primary.sourceTag ?: "yt:$channel",
+                            bitDepth = primary.bitDepth ?: track.bitDepth
+                        )
+                        queueTracks[idx] = updated
+                        activeTrackRef = updated
+                        lastError = null
+                        activePlayer.replaceMediaItem(idx, buildMediaItem(updated))
+                        activePlayer.seekTo(idx, resumePos)
+                        activePlayer.prepare()
+                        activePlayer.playWhenReady = wasPlaying
+                        broadcastSnapshot(persist = true)
+                        Log.i(TAG, "Switched audio version for ${track.id} -> $cleanId ($title)")
+                        onComplete?.invoke(true, null)
+                    }.onFailure { err ->
+                        Log.w(TAG, "switchActiveTrackVersion failed for $cleanId: ${err.localizedMessage}")
+                        onComplete?.invoke(false, err.localizedMessage ?: "Unable to switch version")
+                    }
+                }
+            }
+        }
+    }
+
     fun playPause(shouldPlay: Boolean?) {
         runOnMain {
             val target = shouldPlay ?: !activePlayer.isPlaying
@@ -2454,6 +2522,9 @@ class SonoraPlaybackService : MediaSessionService() {
             put("autoplayEnabled", autoplayEnabled)
             put("audioFormatSpec", audioSpec)
             put("sleepTimerRemainingMs", sleepRem)
+            put("sleepTimerEndAtMs", if (sleepTimerEndAtMs > now) sleepTimerEndAtMs else 0L)
+            put("sleepTimerEndOfTrack", sleepTimerEndOfTrack)
+            put("limiterActive", audioEffects.isLimiterActive())
             put("activeEqPreset", activeEqPresetName)
         }.toString()
     }

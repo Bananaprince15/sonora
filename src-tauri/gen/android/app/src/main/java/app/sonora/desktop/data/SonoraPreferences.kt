@@ -5,48 +5,139 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.sonora.desktop.RemoteServerPrefs
+import app.sonora.desktop.SonoraMediaCache
 import app.sonora.desktop.ui.theme.AccentOption
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.sonoraDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "sonora_compose_prefs"
 )
 
+data class SonoraSettingsSnapshot(
+    // Audio & Playback
+    val audioCodec: String = "opus",
+    val eqPreset: String = "Flat",
+    val crossfadeSec: Int = 9,
+    val volumeNormalization: Boolean = false,
+    val gaplessPlayback: Boolean = true,
+    val trimDeadSilence: Boolean = false,
+    val autoplaySimilarTracks: Boolean = true,
+    val usbBitPerfectOutput: Boolean = false,
+    val autoSwitchEqByDevice: Boolean = true,
+    // Storage & Library
+    val offlineMode: Boolean = false,
+    val autoDownloadLikedWifi: Boolean = true,
+    val audioCacheLimitMb: Long = 2048L,
+    // Appearance & Experience
+    val chartRegion: String = "global",
+    val hideDjRemixes: Boolean = true,
+    val lyricsTargetLang: String = "en",
+    val newYear2027Edition: Boolean = false,
+    val motionAndTiltEffects: Boolean = true,
+    val accentOption: AccentOption = AccentOption.CORAL,
+    // Sources & Advanced
+    val musicSource: String = "on_device",
+    val remoteServerUrl: String = "",
+    // Social identity
+    val userHandle: String = "",
+    val friendCode: String = ""
+)
+
 /**
- * Reactive DataStore<Preferences> backing the native Jetpack Compose UI.
- * Never alters existing SharedPreferences used by the backend engines.
+ * Unified reactive Jetpack DataStore holding all Sonora settings with seamless
+ * one-time migration from legacy SharedPreferences and exact fresh-install defaults.
  */
 object SonoraPreferences {
+    private val KEY_MIGRATED_LEGACY = booleanPreferencesKey("migrated_legacy_sp_v1")
+
+    // Audio & Playback
+    private val KEY_AUDIO_CODEC = stringPreferencesKey("audio_codec_pref")
+    private val KEY_EQ_PRESET = stringPreferencesKey("eq_preset_name")
+    private val KEY_CROSSFADE_SEC = intPreferencesKey("crossfade_seconds")
+    private val KEY_NORMALIZATION = booleanPreferencesKey("volume_normalization")
+    private val KEY_GAPLESS = booleanPreferencesKey("gapless_playback")
+    private val KEY_TRIM_SILENCE = booleanPreferencesKey("trim_dead_silence")
+    private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_similar")
+    private val KEY_USB_BIT_PERFECT = booleanPreferencesKey("usb_bit_perfect")
+    private val KEY_AUTO_SWITCH_EQ = booleanPreferencesKey("auto_switch_eq_device")
+
+    // Storage & Library
+    private val KEY_OFFLINE_MODE = booleanPreferencesKey("offline_mode")
+    private val KEY_AUTO_DL_LIKED_WIFI = booleanPreferencesKey("auto_download_liked_wifi")
+    private val KEY_CACHE_LIMIT_MB = longPreferencesKey("audio_cache_limit_mb")
+
+    // Appearance & Experience
     private val KEY_ACCENT = stringPreferencesKey("accent_option")
     private val KEY_CHART_REGION = stringPreferencesKey("chart_region")
     private val KEY_HIDE_DJ_REMIXES = booleanPreferencesKey("hide_dj_remixes")
+    private val KEY_LYRICS_TARGET_LANG = stringPreferencesKey("lyrics_target_lang")
+    private val KEY_NEW_YEAR_2027 = booleanPreferencesKey("new_year_2027_edition")
+    private val KEY_MOTION_TILT = booleanPreferencesKey("motion_and_tilt_effects")
+
+    // Sources & Social
+    private val KEY_MUSIC_SOURCE = stringPreferencesKey("music_source_priority")
+    private val KEY_REMOTE_SERVER_URL = stringPreferencesKey("remote_server_url")
+    private val KEY_USER_HANDLE = stringPreferencesKey("user_handle")
+    private val KEY_FRIEND_CODE = stringPreferencesKey("friend_code")
+
+    // Auxiliary
     private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches_json")
     private val KEY_LAST_TRACK_JSON = stringPreferencesKey("last_track_json")
     private val KEY_HAS_REQUESTED_NOTIF = booleanPreferencesKey("post_notifications_requested_compose")
 
     const val MAX_RECENT_SEARCHES = 8
 
+    private fun mapSnapshot(prefs: Preferences): SonoraSettingsSnapshot = SonoraSettingsSnapshot(
+        audioCodec = if (prefs[KEY_AUDIO_CODEC] == "aac") "aac" else "opus",
+        eqPreset = prefs[KEY_EQ_PRESET]?.takeIf { it.isNotBlank() } ?: "Flat",
+        crossfadeSec = (prefs[KEY_CROSSFADE_SEC] ?: 9).coerceIn(0, 12),
+        volumeNormalization = prefs[KEY_NORMALIZATION] ?: false,
+        gaplessPlayback = prefs[KEY_GAPLESS] ?: true,
+        trimDeadSilence = prefs[KEY_TRIM_SILENCE] ?: false,
+        autoplaySimilarTracks = prefs[KEY_AUTOPLAY] ?: true,
+        usbBitPerfectOutput = prefs[KEY_USB_BIT_PERFECT] ?: false,
+        autoSwitchEqByDevice = prefs[KEY_AUTO_SWITCH_EQ] ?: true,
+        offlineMode = prefs[KEY_OFFLINE_MODE] ?: false,
+        autoDownloadLikedWifi = prefs[KEY_AUTO_DL_LIKED_WIFI] ?: true,
+        audioCacheLimitMb = prefs[KEY_CACHE_LIMIT_MB] ?: 2048L,
+        chartRegion = when (val r = prefs[KEY_CHART_REGION]?.lowercase()) {
+            "global", "lk", "in", "gb" -> r
+            else -> "global"
+        },
+        hideDjRemixes = prefs[KEY_HIDE_DJ_REMIXES] ?: true,
+        lyricsTargetLang = prefs[KEY_LYRICS_TARGET_LANG]?.takeIf { it.isNotBlank() } ?: "en",
+        newYear2027Edition = prefs[KEY_NEW_YEAR_2027] ?: false,
+        motionAndTiltEffects = prefs[KEY_MOTION_TILT] ?: true,
+        accentOption = AccentOption.fromKey(prefs[KEY_ACCENT]),
+        musicSource = if (prefs[KEY_MUSIC_SOURCE] == "remote") "remote" else "on_device",
+        remoteServerUrl = prefs[KEY_REMOTE_SERVER_URL].orEmpty(),
+        userHandle = prefs[KEY_USER_HANDLE].orEmpty(),
+        friendCode = prefs[KEY_FRIEND_CODE].orEmpty()
+    )
+
+    fun settingsSnapshot(context: Context): Flow<SonoraSettingsSnapshot> =
+        context.applicationContext.sonoraDataStore.data.map(::mapSnapshot)
+
     fun accentOption(context: Context): Flow<AccentOption> =
-        context.applicationContext.sonoraDataStore.data.map { prefs ->
-            AccentOption.fromKey(prefs[KEY_ACCENT])
-        }
+        settingsSnapshot(context).map { it.accentOption }
 
     fun chartRegion(context: Context): Flow<String> =
-        context.applicationContext.sonoraDataStore.data.map { prefs ->
-            when (val r = prefs[KEY_CHART_REGION]?.lowercase()) {
-                "global", "lk", "in", "gb" -> r
-                else -> "global"
-            }
-        }
+        settingsSnapshot(context).map { it.chartRegion }
 
     fun hideDjRemixes(context: Context): Flow<Boolean> =
-        context.applicationContext.sonoraDataStore.data.map { prefs ->
-            prefs[KEY_HIDE_DJ_REMIXES] ?: true
-        }
+        settingsSnapshot(context).map { it.hideDjRemixes }
+
+    fun lyricsTargetLang(context: Context): Flow<String> =
+        settingsSnapshot(context).map { it.lyricsTargetLang }
 
     fun recentSearches(context: Context): Flow<List<String>> =
         context.applicationContext.sonoraDataStore.data.map { prefs ->
@@ -67,6 +158,108 @@ object SonoraPreferences {
             prefs[KEY_LAST_TRACK_JSON]?.takeIf { it.isNotBlank() }
         }
 
+    /** Seamless one-time migration from legacy SharedPreferences without overwriting user choices. */
+    suspend fun migrateLegacyPrefsIfNeeded(context: Context) {
+        val appCtx = context.applicationContext
+        appCtx.sonoraDataStore.edit { prefs ->
+            if (prefs[KEY_MIGRATED_LEGACY] == true) return@edit
+            val legacyRemote = appCtx.getSharedPreferences("sonora_remote_api_prefs", Context.MODE_PRIVATE)
+            if (legacyRemote.all.isNotEmpty()) {
+                if (legacyRemote.contains("audio_codec_preference")) {
+                    prefs[KEY_AUDIO_CODEC] = RemoteServerPrefs.getCodecPreference(appCtx)
+                }
+                if (legacyRemote.contains("audio_eq_preset_name")) {
+                    prefs[KEY_EQ_PRESET] = RemoteServerPrefs.getEqPresetName(appCtx)
+                }
+                if (legacyRemote.contains("audio_crossfade_ms")) {
+                    prefs[KEY_CROSSFADE_SEC] = (RemoteServerPrefs.getCrossfadeMs(appCtx) / 1000).coerceIn(0, 12)
+                }
+                if (legacyRemote.contains("audio_normalization")) {
+                    prefs[KEY_NORMALIZATION] = RemoteServerPrefs.getNormalizationEnabled(appCtx)
+                }
+                if (legacyRemote.contains("audio_skip_silence")) {
+                    prefs[KEY_TRIM_SILENCE] = RemoteServerPrefs.getSkipSilenceEnabled(appCtx)
+                }
+                if (legacyRemote.contains("audio_autoplay_enabled")) {
+                    prefs[KEY_AUTOPLAY] = RemoteServerPrefs.getAutoplayEnabled(appCtx)
+                }
+                if (legacyRemote.contains("audio_usb_bit_perfect")) {
+                    prefs[KEY_USB_BIT_PERFECT] = RemoteServerPrefs.getUsbBitPerfectEnabled(appCtx)
+                }
+                if (legacyRemote.contains("playback_engine_mode")) {
+                    prefs[KEY_MUSIC_SOURCE] = RemoteServerPrefs.getPlaybackMode(appCtx)
+                }
+                if (legacyRemote.contains("server_base_url")) {
+                    prefs[KEY_REMOTE_SERVER_URL] = RemoteServerPrefs.getServerUrl(appCtx)
+                }
+            }
+            val legacyAudio = appCtx.getSharedPreferences("sonora_audio_prefs", Context.MODE_PRIVATE)
+            if (legacyAudio.contains("audio_cache_cap_mb")) {
+                prefs[KEY_CACHE_LIMIT_MB] = SonoraMediaCache.getCacheCapMb(appCtx)
+            }
+            prefs[KEY_MIGRATED_LEGACY] = true
+        }
+    }
+
+    suspend fun setAudioCodec(context: Context, codec: String) {
+        val clean = if (codec == "aac") "aac" else "opus"
+        RemoteServerPrefs.setCodecPreference(context, clean)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_AUDIO_CODEC] = clean }
+    }
+
+    suspend fun setEqPreset(context: Context, preset: String) {
+        val clean = preset.trim().ifBlank { "Flat" }
+        RemoteServerPrefs.setEqPresetName(context, clean)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_EQ_PRESET] = clean }
+    }
+
+    suspend fun setCrossfadeSec(context: Context, sec: Int) {
+        val clamped = sec.coerceIn(0, 12)
+        RemoteServerPrefs.setCrossfadeMs(context, clamped * 1000)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_CROSSFADE_SEC] = clamped }
+    }
+
+    suspend fun setNormalization(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setNormalizationEnabled(context, enabled)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_NORMALIZATION] = enabled }
+    }
+
+    suspend fun setGapless(context: Context, enabled: Boolean) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_GAPLESS] = enabled }
+    }
+
+    suspend fun setTrimSilence(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setSkipSilenceEnabled(context, enabled)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_TRIM_SILENCE] = enabled }
+    }
+
+    suspend fun setAutoplay(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setAutoplayEnabled(context, enabled)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_AUTOPLAY] = enabled }
+    }
+
+    suspend fun setUsbBitPerfect(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setUsbBitPerfectEnabled(context, enabled)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_USB_BIT_PERFECT] = enabled }
+    }
+
+    suspend fun setAutoSwitchEqByDevice(context: Context, enabled: Boolean) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_AUTO_SWITCH_EQ] = enabled }
+    }
+
+    suspend fun setOfflineMode(context: Context, enabled: Boolean) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_OFFLINE_MODE] = enabled }
+    }
+
+    suspend fun setAutoDownloadLikedWifi(context: Context, enabled: Boolean) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_AUTO_DL_LIKED_WIFI] = enabled }
+    }
+
+    suspend fun setAudioCacheLimitMb(context: Context, mb: Long) {
+        SonoraMediaCache.setCacheCapMb(context, mb)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_CACHE_LIMIT_MB] = mb }
+    }
+
     suspend fun setAccentOption(context: Context, accent: AccentOption) {
         context.applicationContext.sonoraDataStore.edit { it[KEY_ACCENT] = accent.key }
     }
@@ -81,6 +274,36 @@ object SonoraPreferences {
 
     suspend fun setHideDjRemixes(context: Context, hide: Boolean) {
         context.applicationContext.sonoraDataStore.edit { it[KEY_HIDE_DJ_REMIXES] = hide }
+    }
+
+    suspend fun setLyricsTargetLang(context: Context, lang: String) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_LYRICS_TARGET_LANG] = lang.trim().lowercase().ifBlank { "en" } }
+    }
+
+    suspend fun setNewYear2027(context: Context, enabled: Boolean) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_NEW_YEAR_2027] = enabled }
+    }
+
+    suspend fun setMotionAndTilt(context: Context, enabled: Boolean) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_MOTION_TILT] = enabled }
+    }
+
+    suspend fun setMusicSource(context: Context, source: String) {
+        val clean = if (source == "remote") "remote" else "on_device"
+        RemoteServerPrefs.setPlaybackMode(context, clean)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_MUSIC_SOURCE] = clean }
+    }
+
+    suspend fun setRemoteServerUrl(context: Context, url: String) {
+        val normalized = RemoteServerPrefs.setServerUrl(context, url)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_REMOTE_SERVER_URL] = normalized }
+    }
+
+    suspend fun setSocialIdentity(context: Context, handle: String, friendCode: String) {
+        context.applicationContext.sonoraDataStore.edit {
+            it[KEY_USER_HANDLE] = handle.trim().removePrefix("@")
+            it[KEY_FRIEND_CODE] = friendCode.trim().uppercase()
+        }
     }
 
     suspend fun addRecentSearch(context: Context, query: String) {
@@ -128,4 +351,53 @@ object SonoraPreferences {
         context.applicationContext.sonoraDataStore.data.map { prefs ->
             prefs[KEY_HAS_REQUESTED_NOTIF] ?: false
         }
+
+    suspend fun exportSettingsSnapshotJson(context: Context): JSONObject {
+        val snap = settingsSnapshot(context).first()
+        return JSONObject().apply {
+            put("audioCodec", snap.audioCodec)
+            put("eqPreset", snap.eqPreset)
+            put("crossfadeSec", snap.crossfadeSec)
+            put("volumeNormalization", snap.volumeNormalization)
+            put("gaplessPlayback", snap.gaplessPlayback)
+            put("trimDeadSilence", snap.trimDeadSilence)
+            put("autoplaySimilarTracks", snap.autoplaySimilarTracks)
+            put("usbBitPerfectOutput", snap.usbBitPerfectOutput)
+            put("autoSwitchEqByDevice", snap.autoSwitchEqByDevice)
+            put("offlineMode", snap.offlineMode)
+            put("autoDownloadLikedWifi", snap.autoDownloadLikedWifi)
+            put("audioCacheLimitMb", snap.audioCacheLimitMb)
+            put("chartRegion", snap.chartRegion)
+            put("hideDjRemixes", snap.hideDjRemixes)
+            put("lyricsTargetLang", snap.lyricsTargetLang)
+            put("newYear2027Edition", snap.newYear2027Edition)
+            put("motionAndTiltEffects", snap.motionAndTiltEffects)
+            put("accentOption", snap.accentOption.key)
+            put("musicSource", snap.musicSource)
+            put("remoteServerUrl", snap.remoteServerUrl)
+        }
+    }
+
+    suspend fun importSettingsSnapshotJson(context: Context, o: JSONObject) {
+        if (o.has("audioCodec")) setAudioCodec(context, o.optString("audioCodec", "opus"))
+        if (o.has("eqPreset")) setEqPreset(context, o.optString("eqPreset", "Flat"))
+        if (o.has("crossfadeSec")) setCrossfadeSec(context, o.optInt("crossfadeSec", 9))
+        if (o.has("volumeNormalization")) setNormalization(context, o.optBoolean("volumeNormalization", false))
+        if (o.has("gaplessPlayback")) setGapless(context, o.optBoolean("gaplessPlayback", true))
+        if (o.has("trimDeadSilence")) setTrimSilence(context, o.optBoolean("trimDeadSilence", false))
+        if (o.has("autoplaySimilarTracks")) setAutoplay(context, o.optBoolean("autoplaySimilarTracks", true))
+        if (o.has("usbBitPerfectOutput")) setUsbBitPerfect(context, o.optBoolean("usbBitPerfectOutput", false))
+        if (o.has("autoSwitchEqByDevice")) setAutoSwitchEqByDevice(context, o.optBoolean("autoSwitchEqByDevice", true))
+        if (o.has("offlineMode")) setOfflineMode(context, o.optBoolean("offlineMode", false))
+        if (o.has("autoDownloadLikedWifi")) setAutoDownloadLikedWifi(context, o.optBoolean("autoDownloadLikedWifi", true))
+        if (o.has("audioCacheLimitMb")) setAudioCacheLimitMb(context, o.optLong("audioCacheLimitMb", 2048L))
+        if (o.has("chartRegion")) setChartRegion(context, o.optString("chartRegion", "global"))
+        if (o.has("hideDjRemixes")) setHideDjRemixes(context, o.optBoolean("hideDjRemixes", true))
+        if (o.has("lyricsTargetLang")) setLyricsTargetLang(context, o.optString("lyricsTargetLang", "en"))
+        if (o.has("newYear2027Edition")) setNewYear2027(context, o.optBoolean("newYear2027Edition", false))
+        if (o.has("motionAndTiltEffects")) setMotionAndTilt(context, o.optBoolean("motionAndTiltEffects", true))
+        if (o.has("accentOption")) setAccentOption(context, AccentOption.fromKey(o.optString("accentOption")))
+        if (o.has("musicSource")) setMusicSource(context, o.optString("musicSource", "on_device"))
+        if (o.has("remoteServerUrl")) setRemoteServerUrl(context, o.optString("remoteServerUrl", ""))
+    }
 }

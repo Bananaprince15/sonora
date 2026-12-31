@@ -193,22 +193,21 @@ describe('SONORA v0.6.7 Spotify Import, Explore Removal & Fresh-Install Defaults
     expect(importer).toContain('oembed');
     expect(importer).toContain('Semaphore(permits = 3)');
 
-    const bridge = read(
-      'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/SonoraAndroidBridge.kt',
+    const libVm = read(
+      'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/viewmodel/LibraryViewModel.kt',
     );
-    expect(bridge).not.toContain('runBlocking');
+    expect(libVm).not.toContain('runBlocking');
     for (const method of [
       'importSpotifyLink',
-      'pickSpotifyCsvFile',
+      'parseSpotifyCsvUri',
       'parseSpotifyCsvText',
       'saveSpotifyImport',
-      'getNativePlaylistsJson',
-      'getNativePlaylistTracksJson',
-      'createNativePlaylist',
-      'deleteNativePlaylist',
-      'addTrackToNativePlaylist',
+      'createPlaylist',
+      'deletePlaylist',
+      'addTrackToPlaylist',
+      'saveTracksAsPlaylist',
     ]) {
-      expect(bridge).toContain(`fun ${method}`);
+      expect(libVm).toContain(`fun ${method}`);
     }
 
     const playbackSvc = read(

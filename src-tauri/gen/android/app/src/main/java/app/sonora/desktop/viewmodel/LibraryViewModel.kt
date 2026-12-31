@@ -251,6 +251,43 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun saveTracksAsPlaylist(name: String, tracks: List<NativeTrackItem>, onSaved: ((String) -> Unit)? = null) {
+        val clean = name.trim()
+        if (clean.isEmpty() || tracks.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val plId = "pl-$now"
+            db.playlistDao().upsertPlaylist(
+                PlaylistEntity(
+                    id = plId,
+                    name = clean,
+                    description = "Saved from Queue",
+                    artworkUrl = tracks.firstOrNull()?.artworkUrl,
+                    source = "local",
+                    sourceUrl = null,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            db.playlistDao().upsertTracks(
+                tracks.mapIndexed { idx, t ->
+                    PlaylistTrackEntity(
+                        playlistId = plId,
+                        canonicalId = t.canonicalId,
+                        title = t.title,
+                        artist = t.artist,
+                        album = t.album,
+                        artworkUrl = t.artworkUrl,
+                        durationMs = t.durationMs,
+                        position = idx,
+                        addedAt = now + idx
+                    )
+                }
+            )
+            onSaved?.invoke(plId)
+        }
+    }
+
     fun renamePlaylist(playlistId: String, newName: String, newDescription: String = "") {
         val clean = newName.trim()
         if (clean.isEmpty()) return

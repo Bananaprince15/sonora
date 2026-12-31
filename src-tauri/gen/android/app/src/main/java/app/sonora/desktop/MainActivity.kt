@@ -10,7 +10,6 @@ import android.util.Log
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -24,10 +23,9 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
 /**
- * Native Jetpack Compose entry point (Phase 1 of 3).
- * Renders `SonoraApp` directly via `setContent` with ZERO WebView loaded,
- * while keeping SonoraPlaybackService (Media3 Foreground Service) and all
- * backend engines completely intact.
+ * 100% Native Jetpack Compose entry point for SONORA.
+ * Renders `SonoraApp` directly via `setContent` backed by `SonoraPlaybackService`
+ * (Media3 Foreground Service), Room, DataStore, Coil, WorkManager, and NewPipeExtractor.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -36,9 +34,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
-    private lateinit var activityLauncher: ActivityResultLauncher<Intent>
-    private var permissionListener: ((Boolean?) -> Unit)? = null
-    private var activityListener: ((ActivityResult?) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -54,19 +49,12 @@ class MainActivity : AppCompatActivity() {
 
         permissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
-        ) { results ->
-            val allGranted = results.values.all { it }
-            val cb = permissionListener
-            permissionListener = null
-            cb?.invoke(allGranted)
+        ) { _ ->
+            // Playback is never blocked if notification permission is denied.
         }
 
-        activityLauncher = registerForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
-        ) { result ->
-            val cb = activityListener
-            activityListener = null
-            cb?.invoke(result)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { SonoraPreferences.migrateLegacyPrefsIfNeeded(applicationContext) }
         }
 
         try {
@@ -123,21 +111,6 @@ class MainActivity : AppCompatActivity() {
             intent.removeExtra(SonoraWidgetProvider.EXTRA_OPEN_NOW_PLAYING)
             SonoraPlaybackCoordinator.emitOpenNowPlaying()
         }
-    }
-
-    // Compatibility helpers retained so legacy SonoraAndroidBridge.kt continues compiling until Phase 3.
-    fun launchActivityForResult(intent: Intent, callback: (ActivityResult?) -> Unit) {
-        activityListener = callback
-        activityLauncher.launch(intent)
-    }
-
-    fun requestPermissions(permissions: Array<String>, callback: (Boolean?) -> Unit) {
-        permissionListener = callback
-        permissionLauncher.launch(permissions)
-    }
-
-    fun setGyroEnabled(enabled: Boolean) {
-        // Gyro tilt listener arrives natively with full Fluid Mesh Now Playing in Phase 2.
     }
 
     // NEVER pause ExoPlayer or stop SonoraPlaybackService when backgrounded or destroyed.

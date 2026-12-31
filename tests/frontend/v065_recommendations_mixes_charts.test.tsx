@@ -145,12 +145,12 @@ describe('v0.6.5 Recommendations, Multi-Seed Mixes, Charts & Visual Fixes', () =
     expect(engineKt).toContain('searchTrendingMusic');
     expect(engineKt).toContain('fetchGlobalDeezerCharts');
 
-    const bridgeKt = readRepoFile(
-      'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/SonoraAndroidBridge.kt',
+    const catalogKt = readRepoFile(
+      'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/data/NativeCatalogRepository.kt',
     );
-    expect(bridgeKt).toContain('fun getRelatedTracks(');
-    expect(bridgeKt).toContain('fun searchTrendingYouTubeMusic(');
-    expect(bridgeKt).toContain('fun fetchGlobalDeezerCharts(');
+    expect(catalogKt).toContain('SonoraRecommendationEngine');
+    expect(catalogKt).toContain('fetchCharts');
+    expect(catalogKt).toContain('buildMadeFromYourPlays');
 
     const homePage = readRepoFile('src/pages/HomePage.tsx');
     expect(homePage).toContain('fetchMadeFromYourPlays');

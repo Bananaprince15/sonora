@@ -91,12 +91,12 @@ describe('SONORA v0.6.6 Background Playback & 120fps Performance', () => {
     expect(icon).toContain('#FFFFFF');
   });
 
-  it('removes all runBlocking calls from SonoraAndroidBridge, wires tick event, and caps NewPipe to 2 concurrent calls', () => {
-    const bridge = read('src-tauri/gen/android/app/src/main/java/app/sonora/desktop/SonoraAndroidBridge.kt');
-    expect(bridge).not.toContain('runBlocking');
-    expect(bridge).toContain('sonora:android-tick');
-    expect(bridge).toContain('requireForeground = autoPlay');
-    expect(bridge).toContain('requireForeground = true');
+  it('wires native tickFlow without runBlocking on main bridge paths and caps NewPipe to 2 concurrent calls', () => {
+    const vm = read('src-tauri/gen/android/app/src/main/java/app/sonora/desktop/viewmodel/PlaybackViewModel.kt');
+    expect(vm).not.toContain('runBlocking');
+    expect(vm).toContain('tickFlow');
+    expect(vm).toContain('requireForeground = autoPlay');
+    expect(vm).toContain('requireForeground = target');
 
     const extractor = read('src-tauri/gen/android/app/src/main/java/app/sonora/desktop/OnDeviceYouTubeExtractor.kt');
     expect(extractor).toContain('Semaphore(permits = 2)');

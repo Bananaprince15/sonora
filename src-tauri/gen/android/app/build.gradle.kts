@@ -6,11 +6,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("rust")
 }
 
-val tauriProperties = Properties().apply {
-    val propFile = file("tauri.properties")
+val localProperties = Properties().apply {
+    val propFile = rootProject.file("local.properties")
     if (propFile.exists()) {
         propFile.inputStream().use { load(it) }
     }
@@ -22,6 +21,16 @@ val keystoreProperties = Properties().apply {
         propFile.inputStream().use { load(it) }
     }
 }
+
+fun escapeBuildConfigString(raw: String): String =
+    "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val supabaseUrl: String = (System.getenv("SUPABASE_URL")?.takeIf { it.isNotBlank() }
+    ?: localProperties.getProperty("SUPABASE_URL")?.trim()
+    ?: "").trim()
+val supabaseAnonKey: String = (System.getenv("SUPABASE_ANON_KEY")?.takeIf { it.isNotBlank() }
+    ?: localProperties.getProperty("SUPABASE_ANON_KEY")?.trim()
+    ?: "").trim()
 
 val keystorePath: String? = System.getenv("SONORA_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
     ?: keystoreProperties.getProperty("storeFile")?.trim()?.takeIf { it.isNotEmpty() }
@@ -42,8 +51,11 @@ android {
         applicationId = "app.sonora.desktop"
         minSdk = 30
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "700").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.7.0")
+        versionCode = 800
+        versionName = "0.8.0"
+
+        buildConfigField("String", "SUPABASE_URL", escapeBuildConfigString(supabaseUrl))
+        buildConfigField("String", "SUPABASE_ANON_KEY", escapeBuildConfigString(supabaseAnonKey))
     }
 
     signingConfigs {
@@ -65,14 +77,7 @@ android {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
-            isJniDebuggable = true
             isMinifyEnabled = false
-            packaging {
-                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
-                jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86_64/*.so")
-            }
         }
         getByName("release") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -106,16 +111,11 @@ kotlin {
     }
 }
 
-rust {
-    rootDirRel = "../../../"
-}
-
 val media3Version = "1.11.2"
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 
-    implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
@@ -125,7 +125,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Native Jetpack Compose UI Stack (Phase 1 Migration)
+    // 100% Native Jetpack Compose UI Stack
     val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -146,7 +146,7 @@ dependencies {
     // On-device YouTube audio extraction (Java 17 + coreLibraryDesugaring)
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.2")
 
-    // Room local persistence (offline lyrics cache, listening stats / Mini-Wrapped, offline downloads)
+    // Room local persistence (offline lyrics cache, listening stats, playlists, offline downloads)
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
@@ -164,14 +164,3 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
-
-// Optional helper task to rebuild the Vite frontend and verify fresh dist/ output
-// without clobbering Android's tauri.conf.json asset. (Tauri CLI already runs `npm run build` automatically.)
-tasks.register<Exec>("syncWebAssets") {
-    group = "sonora"
-    description = "Rebuilds Vite web frontend bundle (dist/) and verifies no stale legacy strings remain."
-    workingDir = file("../../../..")
-    commandLine("sh", "-c", "npm run build")
-}
-
-apply(from = file("tauri.build.gradle.kts"))

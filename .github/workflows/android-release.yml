@@ -1,4 +1,4 @@
-name: Android ARM64 APK Build (Debug + Signed Release)
+name: Android APK Build (Pure Native Compose Debug + Signed Release)
 
 on:
   workflow_dispatch:
@@ -12,8 +12,8 @@ permissions:
   contents: write
 
 jobs:
-  build-android-arm64:
-    name: Build SONORA Android ARM64 APK (Android 11+)
+  build-android-compose:
+    name: Build SONORA Android Native Compose APK (Android 11+)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout SONORA repository
@@ -31,20 +31,10 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK & NDK 27
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018'
-
-      - name: Setup Rust stable (host + aarch64-linux-android)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Rust Cargo Cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
+          packages: 'platforms;android-36 build-tools;36.0.0'
 
       - name: Gradle Cache
         uses: actions/cache@v4
@@ -56,33 +46,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: TypeScript strict check
-        run: npm run typecheck
-
-      - name: Run frontend test suite (Vitest)
-        run: npm test
-
-      - name: Install Linux Tauri dev libraries for host Rust unit tests
+      - name: Install frontend dependencies & run TypeScript/Vitest checks
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev \
-            libayatana-appindicator3-dev librsvg2-dev libssl-dev
+          npm ci
+          npm run typecheck
+          npm test
 
-      - name: Run Rust backend tests (host Linux)
-        env:
-          SONORA_HEADLESS_AUDIO: '1'
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1 --nocapture
-          # Reclaim disk space on ubuntu-latest before Android NDK linking
-          rm -rf src-tauri/target/debug
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk-bundle /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          df -h
-
-      - name: Prepare Release Keystore (from repo secrets or ephemeral CI test signing key)
+      - name: Prepare Release Keystore (from repo secrets or ephemeral CI signing key)
         id: keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -96,8 +66,6 @@ jobs:
             echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
             echo "signing_mode=production" >> "$GITHUB_OUTPUT"
           else
-            # Generate an ephemeral signing key strictly in runner temp storage (never committed)
-            # so the release APK is directly installable on Android phones while awaiting user keystore secrets.
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_PATH" \
               -storetype PKCS12 \
@@ -110,42 +78,35 @@ jobs:
             echo "signing_mode=ephemeral-ci" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build SONORA Android ARM64 Debug APK
+      - name: Build Pure Native Debug & Signed Release APKs (Gradle)
+        working-directory: src-tauri/gen/android
         env:
           ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
-          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-          CARGO_PROFILE_DEV_DEBUG: '0'
-        run: |
-          npx tauri android build --apk --debug --target aarch64
-          mkdir -p dist-apk
-          cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*debug*.apk' | head -n 1)" dist-apk/SONORA-android-arm64-debug.apk
-          rm -rf src-tauri/target/aarch64-linux-android/debug
-
-      - name: Build SONORA Android ARM64 Signed Release APK
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
-          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-          CARGO_PROFILE_RELEASE_LTO: 'thin'
           SONORA_KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
           SONORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'sonora-ci-ephemeral-pass' }}
           SONORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'sonora-ci-release' }}
           SONORA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'sonora-ci-ephemeral-pass' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || '' }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || '' }}
         run: |
-          npx tauri android build --apk --target aarch64
-          cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -n 1)" dist-apk/SONORA-android-arm64-release.apk
+          chmod +x gradlew
+          ./gradlew clean assembleDebug assembleRelease --no-daemon
 
-      - name: Verify APK signatures, ARM64 native library & package metadata
+      - name: Stage & Verify APKs (Zero WebView / Tauri Bloat)
         run: |
-          test -f dist-apk/SONORA-android-arm64-debug.apk
-          test -f dist-apk/SONORA-android-arm64-release.apk
+          mkdir -p dist-apk
+          cp src-tauri/gen/android/app/build/outputs/apk/debug/app-debug.apk dist-apk/SONORA-android-arm64-debug.apk
+          cp src-tauri/gen/android/app/build/outputs/apk/release/app-release.apk dist-apk/SONORA-android-arm64-release.apk
 
           BUILD_TOOLS="${ANDROID_SDK_ROOT}/build-tools/36.0.0"
           echo "=== Verifying Release APK ==="
           "$BUILD_TOOLS/aapt2" dump badging dist-apk/SONORA-android-arm64-release.apk | head -n 20
           "$BUILD_TOOLS/apksigner" verify --verbose dist-apk/SONORA-android-arm64-release.apk
-          unzip -l dist-apk/SONORA-android-arm64-release.apk | grep "lib/arm64-v8a/libsonora_lib.so"
+          unzip -l dist-apk/SONORA-android-arm64-release.apk | grep -q "classes.dex"
+          if unzip -l dist-apk/SONORA-android-arm64-release.apk | grep -qE "libsonora_lib\.so|assets/index\.html"; then
+            echo "ERROR: Unexpected legacy Tauri/WebView payload found in release APK!"
+            exit 1
+          fi
 
           echo "=== Verifying Debug APK ==="
           "$BUILD_TOOLS/apksigner" verify --verbose dist-apk/SONORA-android-arm64-debug.apk
