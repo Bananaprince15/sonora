@@ -1310,6 +1310,85 @@ class SonoraAndroidBridge(
     }
 
     @JavascriptInterface
+    fun getRelatedTracks(requestId: String, videoIdOrTrackJson: String, limit: Int) {
+        bridgeScope.launch {
+            try {
+                val raw = SonoraRecommendationEngine.getRelatedTracks(
+                    context = activity.applicationContext,
+                    videoIdOrTrackJson = videoIdOrTrackJson,
+                    limit = limit
+                )
+                val obj = JSONObject(raw)
+                obj.put("requestId", requestId)
+                emitEventToWebView("sonora:android-related-tracks", obj.toString())
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "getRelatedTracks failed", err)
+                val fallback = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("tracks", JSONArray())
+                    put("error", err.localizedMessage ?: "Failed to load related tracks.")
+                }.toString()
+                emitEventToWebView("sonora:android-related-tracks", fallback)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun searchTrendingYouTubeMusic(requestId: String, queriesJson: String, limit: Int) {
+        bridgeScope.launch {
+            try {
+                val arr = JSONArray(queriesJson)
+                val queries = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val q = arr.optString(i).trim()
+                    if (q.isNotEmpty()) queries.add(q)
+                }
+                val raw = SonoraRecommendationEngine.searchTrendingMusic(
+                    context = activity.applicationContext,
+                    queries = queries,
+                    limit = limit
+                )
+                val obj = JSONObject(raw)
+                obj.put("requestId", requestId)
+                emitEventToWebView("sonora:android-yt-trending", obj.toString())
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "searchTrendingYouTubeMusic failed", err)
+                val fallback = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("tracks", JSONArray())
+                    put("error", err.localizedMessage ?: "Failed to load trending music.")
+                }.toString()
+                emitEventToWebView("sonora:android-yt-trending", fallback)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun fetchGlobalDeezerCharts(requestId: String) {
+        bridgeScope.launch {
+            try {
+                val raw = SonoraRecommendationEngine.fetchGlobalDeezerCharts()
+                val obj = JSONObject(raw)
+                obj.put("requestId", requestId)
+                emitEventToWebView("sonora:android-deezer-charts", obj.toString())
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "fetchGlobalDeezerCharts failed", err)
+                val fallback = JSONObject().apply {
+                    put("requestId", requestId)
+                    put("ok", false)
+                    put("source", "error")
+                    put("albums", JSONArray())
+                    put("songs", JSONArray())
+                    put("error", err.localizedMessage ?: "Failed to load global charts.")
+                }.toString()
+                emitEventToWebView("sonora:android-deezer-charts", fallback)
+            }
+        }
+    }
+
+    @JavascriptInterface
     fun fetchItunesAlbumLookup(requestId: String, collectionId: String) {
         bridgeScope.launch {
             try {

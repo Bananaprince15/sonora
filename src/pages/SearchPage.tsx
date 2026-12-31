@@ -14,6 +14,7 @@ import {
   Radio,
   RefreshCw,
   Search as SearchIcon,
+  Shuffle,
   User,
   WifiOff,
   X,
@@ -41,6 +42,7 @@ import {
   officialTrackToDomain,
 } from '@/services/remoteApi';
 import { startSongRadio } from '@/services/songRadioService';
+import { buildFreshMixFromSeedPool, CATEGORY_SEED_POOLS } from '@/services/vibeMixes';
 import { useContextPreviewStore } from '@/stores/contextPreviewStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -55,20 +57,70 @@ type SearchFilter = 'all' | 'catalog' | 'tracks' | 'artists' | 'albums';
 const BROWSE_CATEGORIES: {
   label: string;
   bgHex: string;
-  pattern: 'rings' | 'arc' | 'bars';
+  bgGradient: string;
   route?: AppRoute;
-  query?: string;
+  poolKey?: string;
 }[] = [
-  { label: 'Chill', bgHex: '#23498D', pattern: 'rings', query: 'chill acoustic' },
-  { label: 'Commute', bgHex: '#8C7A2B', pattern: 'arc', query: 'pop hits' },
-  { label: 'Workout', bgHex: '#8E6D24', pattern: 'bars', query: 'workout electronic' },
-  { label: 'Party', bgHex: '#1F7A2E', pattern: 'bars', query: 'dance club' },
-  { label: 'Sinhala & South Asian', bgHex: '#7F1D3A', pattern: 'rings', query: 'sinhala' },
-  { label: 'Hindi Hits', bgHex: '#8A3B1E', pattern: 'arc', query: 'hindi' },
-  { label: 'Hip-Hop', bgHex: '#2F3640', pattern: 'rings', query: 'hip hop' },
-  { label: 'Focus', bgHex: '#1D5B6B', pattern: 'arc', query: 'ambient piano' },
-  { label: 'Rock & Indie', bgHex: '#7A2424', pattern: 'bars', query: 'indie rock' },
-  { label: 'On this phone', bgHex: '#27364B', pattern: 'rings', route: 'local-files' },
+  {
+    label: 'Chill',
+    bgHex: '#18335E',
+    bgGradient: 'linear-gradient(135deg, #1E4278 0%, #10203B 100%)',
+    poolKey: 'chill',
+  },
+  {
+    label: 'Commute',
+    bgHex: '#594C1A',
+    bgGradient: 'linear-gradient(135deg, #726122 0%, #342B0E 100%)',
+    poolKey: 'commute',
+  },
+  {
+    label: 'Workout',
+    bgHex: '#5E4716',
+    bgGradient: 'linear-gradient(135deg, #7A5C1C 0%, #36280B 100%)',
+    poolKey: 'workout',
+  },
+  {
+    label: 'Party',
+    bgHex: '#144D22',
+    bgGradient: 'linear-gradient(135deg, #1B692F 0%, #0D2F16 100%)',
+    poolKey: 'party',
+  },
+  {
+    label: 'Sinhala & South Asian',
+    bgHex: '#5C152B',
+    bgGradient: 'linear-gradient(135deg, #7D1C3A 0%, #360B18 100%)',
+    poolKey: 'sinhala-south-asian',
+  },
+  {
+    label: 'Hindi Hits',
+    bgHex: '#612915',
+    bgGradient: 'linear-gradient(135deg, #82371C 0%, #38170B 100%)',
+    poolKey: 'hindi-hits',
+  },
+  {
+    label: 'Hip-Hop',
+    bgHex: '#232830',
+    bgGradient: 'linear-gradient(135deg, #333A46 0%, #16191F 100%)',
+    poolKey: 'hip-hop',
+  },
+  {
+    label: 'Focus',
+    bgHex: '#143F4A',
+    bgGradient: 'linear-gradient(135deg, #1B5666 0%, #0C252C 100%)',
+    poolKey: 'focus',
+  },
+  {
+    label: 'Rock & Indie',
+    bgHex: '#591A1A',
+    bgGradient: 'linear-gradient(135deg, #782323 0%, #330E0E 100%)',
+    poolKey: 'rock-indie',
+  },
+  {
+    label: 'On this phone',
+    bgHex: '#1D2938',
+    bgGradient: 'linear-gradient(135deg, #2A3B52 0%, #121A24 100%)',
+    route: 'local-files',
+  },
 ];
 
 function isDirectUrl(raw: string): boolean {
@@ -114,6 +166,7 @@ export const SearchPage: React.FC = () => {
   const { downloadTrack, isDownloaded, progressById, items: offlineItems } = useOfflineCacheStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const offlineMode = useUiStore((s) => s.offlineMode);
+  const hideDjRemixes = useUiStore((s) => s.hideDjRemixes);
 
   const [inputValue, setInputValue] = useState(query);
   const lastDispatchedRef = useRef(query);
@@ -125,6 +178,7 @@ export const SearchPage: React.FC = () => {
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
+  const [activeCategory, setActiveCategory] = useState<{ label: string; poolKey: string } | null>(null);
 
   const configuredServers = getAllConfiguredServerUrls();
   const hasServer = configuredServers.length > 0;
@@ -246,6 +300,23 @@ export const SearchPage: React.FC = () => {
 
       void (async () => {
         try {
+          if (activeCategory && CATEGORY_SEED_POOLS[activeCategory.poolKey]) {
+            const mixRes = await buildFreshMixFromSeedPool(
+              `cat:${activeCategory.poolKey}`,
+              CATEGORY_SEED_POOLS[activeCategory.poolKey]!,
+              { hideDjRemixes, limit: 24, forceRefresh: retryCounter > 0, signal: controller.signal }
+            );
+            if (controller.signal.aborted) return;
+            if (mixRes.tracks.length > 0) {
+              setCatalogTracks(mixRes.tracks);
+              setCatalogError(null);
+            } else {
+              setCatalogTracks([]);
+              setCatalogError(mixRes.error ?? 'Failed to load category mix.');
+            }
+            return;
+          }
+
           const res = await searchOfficialItunesCatalog(activeQuery, 25, controller.signal);
           if (controller.signal.aborted) return;
           if (res.ok) {
@@ -272,7 +343,7 @@ export const SearchPage: React.FC = () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [activeQuery, inputValue, navigate, offlineMode, runSearch, retryCounter]);
+  }, [activeQuery, activeCategory, hideDjRemixes, inputValue, navigate, offlineMode, runSearch, retryCounter]);
 
   const resolveAndPlayOfficial = async (
     item: OfficialCatalogTrack,
@@ -359,6 +430,7 @@ export const SearchPage: React.FC = () => {
 
   const applyInstantQuery = (nextQuery: string) => {
     androidBridge.haptic();
+    setActiveCategory(null);
     lastDispatchedRef.current = nextQuery;
     setInputValue(nextQuery);
     navigate('search', { query: nextQuery, replace: true });
@@ -402,43 +474,48 @@ export const SearchPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Rounded Dark Frosted Search Input */}
-      <form
-        className="sn-oled-search-box"
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!inputValue.trim()) {
-            androidBridge.triggerHaptic('reject');
-            return;
-          }
-          applyInstantQuery(inputValue);
-        }}
-      >
-        <SearchIcon size={18} className="sn-oled-search-box__icon" />
-        <input
-          type="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-label="Search any song, artist, or album"
-          placeholder="Songs, artists, albums"
-          value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
-          className="sn-oled-search-box__input"
-        />
-        {inputValue && (
-          <button
-            type="button"
-            className="sn-oled-search-box__clear"
-            aria-label="Clear search"
-            onClick={() => applyInstantQuery('')}
-          >
-            <X size={16} />
-          </button>
-        )}
-      </form>
+      {/* Rounded Dark Frosted Search Input pinned cleanly at top */}
+      <div className="sn-oled-search-sticky">
+        <form
+          className="sn-oled-search-box"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!inputValue.trim()) {
+              androidBridge.triggerHaptic('reject');
+              return;
+            }
+            applyInstantQuery(inputValue);
+          }}
+        >
+          <SearchIcon size={18} className="sn-oled-search-box__icon" />
+          <input
+            type="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-label="Search any song, artist, or album"
+            placeholder="Songs, artists, albums"
+            value={inputValue}
+            onChange={(e) => {
+              setActiveCategory(null);
+              setInputValue(e.target.value);
+            }}
+            className="sn-oled-search-box__input"
+          />
+          {inputValue && (
+            <button
+              type="button"
+              className="sn-oled-search-box__clear"
+              aria-label="Clear search"
+              onClick={() => applyInstantQuery('')}
+            >
+              <X size={16} />
+            </button>
+          )}
+        </form>
+      </div>
 
       {/* Clean prompt directing user to Settings when no Server URL is configured */}
       {!hasServer && (
@@ -544,36 +621,24 @@ export const SearchPage: React.FC = () => {
                   key={cat.label}
                   type="button"
                   className="sn-cat-card"
-                  style={{ backgroundColor: cat.bgHex }}
+                  style={{
+                    backgroundColor: cat.bgHex,
+                    backgroundImage: cat.bgGradient,
+                  }}
                   onClick={() => {
                     androidBridge.haptic();
-                    if (cat.route) navigate(cat.route);
-                    else if (cat.query) applyInstantQuery(cat.query);
+                    if (cat.route) {
+                      navigate(cat.route);
+                    } else if (cat.poolKey) {
+                      setActiveCategory({ label: cat.label, poolKey: cat.poolKey });
+                      lastDispatchedRef.current = cat.label;
+                      setInputValue(cat.label);
+                      setFilter('catalog');
+                      setRetryCounter((n) => n + 1);
+                      navigate('search', { query: cat.label, replace: true });
+                    }
                   }}
                 >
-                  <svg
-                    className="sn-cat-card__watermark"
-                    viewBox="0 0 100 100"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    {cat.pattern === 'rings' ? (
-                      <>
-                        <circle cx="84" cy="18" r="22" stroke="rgba(255,255,255,0.24)" strokeWidth="2.5" />
-                        <circle cx="84" cy="18" r="34" stroke="rgba(255,255,255,0.2)" strokeWidth="2.5" />
-                        <circle cx="84" cy="18" r="46" stroke="rgba(255,255,255,0.16)" strokeWidth="2.5" />
-                      </>
-                    ) : cat.pattern === 'arc' ? (
-                      <circle cx="96" cy="24" r="38" stroke="rgba(255,255,255,0.24)" strokeWidth="2.5" />
-                    ) : (
-                      <>
-                        <rect x="52" y="10" width="7" height="28" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
-                        <rect x="64" y="10" width="7" height="38" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
-                        <rect x="76" y="10" width="7" height="34" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
-                        <rect x="88" y="10" width="7" height="26" rx="3.5" stroke="rgba(255,255,255,0.24)" strokeWidth="2" />
-                      </>
-                    )}
-                  </svg>
                   <span className="sn-cat-card__label">{cat.label}</span>
                 </button>
               ))}
@@ -867,14 +932,21 @@ export const SearchPage: React.FC = () => {
                   <div className="sn-oled-section__row">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <Globe size={16} style={{ color: 'var(--accent-primary)' }} />
-                      <h2 className="sn-oled-section__title">Songs</h2>
+                      <h2 className="sn-oled-section__title">
+                        {activeCategory ? activeCategory.label : 'Songs'}
+                      </h2>
                     </div>
                     <button
                       type="button"
                       className="sn-oled-clear-link"
-                      onClick={() => setRetryCounter((n) => n + 1)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      onClick={() => {
+                        androidBridge.haptic();
+                        setRetryCounter((n) => n + 1);
+                      }}
                     >
-                      Refresh
+                      {activeCategory && <Shuffle size={13} />}
+                      <span>{activeCategory ? 'Shuffle Refresh' : 'Refresh'}</span>
                     </button>
                   </div>
 

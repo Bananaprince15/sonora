@@ -1,10 +1,15 @@
 import { androidBridge } from '@/services/androidBridge';
 import type { OfficialCatalogTrack } from '@/services/itunesCatalog';
+import {
+  requestGlobalDeezerCharts,
+  requestNativeRelatedTracks,
+  requestNativeYouTubeTrending,
+} from '@/services/nativeRecommendations';
 import type { ChartRegion } from '@/stores/uiStore';
 
-export const CHART_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const CHART_CACHE_PREFIX = 'sonora.home_charts.v1:';
-const BYP_CACHE_PREFIX = 'sonora.home_byp.v1:';
+export const CHART_CACHE_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours
+const CHART_CACHE_PREFIX = 'sonora.home_charts.v2:';
+const BYP_CACHE_PREFIX = 'sonora.home_byp.v2:';
 
 export const CHART_REGIONS: readonly { value: ChartRegion; label: string }[] = [
   { value: 'lk', label: 'Sri Lanka' },
@@ -339,6 +344,109 @@ function writeCachedCharts(key: string, data: HomeChartsData): void {
   }
 }
 
+const SRI_LANKA_TRENDING_QUERIES = [
+  'Sri Lanka trending music',
+  'top Sinhala songs 2026',
+  'Sri Lanka viral hits',
+];
+
+function mergeWithReciprocalRank<T extends { id: string; title: string; artist: string }>(
+  lists: T[][],
+  k = 5,
+): T[] {
+  const scores = new Map<string, { item: T; score: number }>();
+  for (const list of lists) {
+    list.forEach((item, rank) => {
+      const key = `${normKey(item.title)}::${primaryArtistKey(item.artist)}`;
+      if (!item.title.trim()) return;
+      const contrib = 1 / (rank + k);
+      const existing = scores.get(key);
+      if (existing) {
+        existing.score += contrib;
+      } else {
+        scores.set(key, { item, score: contrib });
+      }
+    });
+  }
+  return Array.from(scores.values())
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.item);
+}
+
+async function fetchDeezerGlobalChartsWeb(
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; source: string; albums: ChartAlbum[]; songs: ChartSong[] }> {
+  try {
+    const [trResp, alResp] = await Promise.all([
+      fetch('https://api.deezer.com/chart/0/tracks?limit=35', { signal }),
+      fetch('https://api.deezer.com/chart/0/albums?limit=25', { signal }),
+    ]);
+    const songs: ChartSong[] = [];
+    const albums: ChartAlbum[] = [];
+
+    if (trResp.ok) {
+      const json = (await trResp.json()) as { data?: Array<Record<string, unknown>> };
+      for (const item of json.data ?? []) {
+        const id = Number(item.id ?? 0);
+        const title = String(item.title ?? '').trim();
+        if (!id || !title) continue;
+        const artistObj = item.artist as { name?: unknown } | undefined;
+        const albumObj = item.album as {
+          id?: unknown;
+          title?: unknown;
+          cover_xl?: unknown;
+          cover_big?: unknown;
+          cover_medium?: unknown;
+        } | undefined;
+        const cover = String(
+          albumObj?.cover_xl ?? albumObj?.cover_big ?? albumObj?.cover_medium ?? '',
+        ).trim();
+        songs.push({
+          id: `deezer:${id}`,
+          collectionId: albumObj?.id ? `dzalb:${String(albumObj.id)}` : null,
+          title,
+          artist: String(artistObj?.name ?? 'Unknown Artist').trim() || 'Unknown Artist',
+          album: String(albumObj?.title ?? title).trim() || title,
+          releaseDate: '',
+          genre: null,
+          artworkUrl: cover || null,
+          durationMs: Math.max(0, Number(item.duration ?? 0) * 1000),
+        });
+      }
+    }
+
+    if (alResp.ok) {
+      const json = (await alResp.json()) as { data?: Array<Record<string, unknown>> };
+      for (const item of json.data ?? []) {
+        const id = Number(item.id ?? 0);
+        const title = String(item.title ?? '').trim();
+        if (!id || !title) continue;
+        const artistObj = item.artist as { name?: unknown } | undefined;
+        const cover = String(item.cover_xl ?? item.cover_big ?? item.cover_medium ?? '').trim();
+        albums.push({
+          id: `dzalb:${id}`,
+          collectionId: `dzalb:${id}`,
+          title,
+          artist: String(artistObj?.name ?? 'Unknown Artist').trim() || 'Unknown Artist',
+          releaseDate: '',
+          genre: null,
+          artworkUrl: cover || null,
+          trackCount: null,
+        });
+      }
+    }
+
+    return {
+      ok: songs.length > 0 || albums.length > 0,
+      source: 'deezer-global-chart',
+      albums,
+      songs,
+    };
+  } catch {
+    return { ok: false, source: 'error', albums: [], songs: [] };
+  }
+}
+
 export async function fetchHomeCharts(
   region: ChartRegion,
   hideDjRemixes: boolean,
@@ -353,31 +461,93 @@ export async function fetchHomeCharts(
     }
   }
 
-  const primary = await fetchRawRegionChart(region, signal);
-  let albums = curateChartList(primary.albums, hideDjRemixes, 2);
-  let songs = curateChartList(primary.songs, hideDjRemixes, 2);
+  let albums: ChartAlbum[] = [];
+  let songs: ChartSong[] = [];
+  let source = 'itunes-rss';
   const blendedWith: ChartRegion[] = [];
 
-  // Thin-Region Smart Blend: supplement regions with fewer than 10 clean albums or songs
-  if (albums.length < 10 || songs.length < 10) {
-    const fallbacks: ChartRegion[] = (['in', 'us'] as ChartRegion[]).filter((cc) => cc !== region);
-    for (const fb of fallbacks) {
-      if (albums.length >= 10 && songs.length >= 10) break;
-      const extra = await fetchRawRegionChart(fb, signal);
-      if (!extra.ok) continue;
-      blendedWith.push(fb);
-      if (albums.length < 10) {
-        albums = curateChartList([...albums, ...extra.albums], hideDjRemixes, 2);
+  if (region === 'us') {
+    // True Global charts: primary Deezer worldwide chart, fallback 4-region Apple RSS RRF blend
+    const dz = androidBridge.isAndroid()
+      ? (await requestGlobalDeezerCharts()) ?? (await fetchDeezerGlobalChartsWeb(signal))
+      : await fetchDeezerGlobalChartsWeb(signal);
+
+    if (dz && dz.ok && (dz.songs.length > 0 || dz.albums.length > 0)) {
+      source = dz.source;
+      albums = curateChartList(dz.albums, hideDjRemixes, 2);
+      songs = curateChartList(dz.songs, hideDjRemixes, 2);
+    }
+
+    if (songs.length < 12 || albums.length < 10) {
+      const regions: ChartRegion[] = ['gb', 'us', 'in'];
+      const rrfRegions = [...regions, 'au' as ChartRegion];
+      const settled = await Promise.allSettled(
+        rrfRegions.map((cc) => fetchRawRegionChart(cc, signal)),
+      );
+      const albumLists: ChartAlbum[][] = [];
+      const songLists: ChartSong[][] = [];
+      settled.forEach((res) => {
+        if (res.status === 'fulfilled' && res.value.ok) {
+          albumLists.push(res.value.albums);
+          songLists.push(res.value.songs);
+        }
+      });
+      if (albums.length < 10 && albumLists.length > 0) {
+        albums = curateChartList([...albums, ...mergeWithReciprocalRank(albumLists)], hideDjRemixes, 2);
+        source = albums.length > 0 && !dz?.ok ? 'global-rrf-blend' : source;
       }
-      if (songs.length < 10) {
-        songs = curateChartList([...songs, ...extra.songs], hideDjRemixes, 2);
+      if (songs.length < 12 && songLists.length > 0) {
+        songs = curateChartList([...songs, ...mergeWithReciprocalRank(songLists)], hideDjRemixes, 2);
+        source = songs.length > 0 && !dz?.ok ? 'global-rrf-blend' : source;
+      }
+    }
+  } else {
+    const primary = await fetchRawRegionChart(region, signal);
+    source = primary.source;
+    albums = curateChartList(primary.albums, hideDjRemixes, 2);
+    songs = curateChartList(primary.songs, hideDjRemixes, 2);
+
+    // Sri Lanka: blend Apple lk feed with live on-device YouTube NewPipeExtractor trending hits
+    if (region === 'lk' && androidBridge.isAndroid()) {
+      const ytTrending = await requestNativeYouTubeTrending(SRI_LANKA_TRENDING_QUERIES, 20);
+      if (ytTrending.length > 0) {
+        const ytSongs: ChartSong[] = ytTrending.map((t) => ({
+          id: t.id,
+          collectionId: null,
+          title: t.title,
+          artist: t.artist,
+          album: t.album || 'Sri Lanka Trending',
+          releaseDate: '',
+          genre: 'Sinhala',
+          artworkUrl: t.artworkUrl,
+          durationMs: t.durationMs,
+        }));
+        songs = curateChartList([...ytSongs, ...songs], hideDjRemixes, 2);
+        source = 'lk-hybrid-yt-apple';
+      }
+    }
+
+    // Thin-Region Smart Blend: supplement regions with fewer than 10 clean albums or songs
+    if (albums.length < 10 || songs.length < 10) {
+      const fallbacks: ChartRegion[] = (['in', 'us', 'gb'] as ChartRegion[]).filter((cc) => cc !== region);
+      for (const fb of fallbacks) {
+        if (albums.length >= 10 && songs.length >= 10) break;
+        const extra = await fetchRawRegionChart(fb, signal);
+        if (!extra.ok) continue;
+        blendedWith.push(fb);
+        if (albums.length < 10) {
+          albums = curateChartList([...albums, ...extra.albums], hideDjRemixes, 2);
+        }
+        if (songs.length < 10) {
+          songs = curateChartList([...songs, ...extra.songs], hideDjRemixes, 2);
+        }
       }
     }
   }
 
   const result: HomeChartsData = {
     region,
-    source: primary.source,
+    source,
     albums: albums.slice(0, 20),
     songs: songs.slice(0, 20),
     fetchedAtMs: Date.now(),
@@ -391,19 +561,226 @@ export async function fetchHomeCharts(
   return result;
 }
 
+export interface PersonalizedSeedTrack {
+  id: string;
+  title: string;
+  artistName: string;
+  artworkUrl?: string | null;
+  durationMs?: number;
+}
+
+export async function fetchMadeFromYourPlays(
+  seedTracks: PersonalizedSeedTrack[],
+  topArtists: string[],
+  hideDjRemixes: boolean,
+  forceRefresh = false,
+  signal?: AbortSignal,
+): Promise<{ subtitle: string; tracks: ChartSong[] }> {
+  const uniqueArtists = Array.from(
+    new Set(
+      [...seedTracks.map((s) => s.artistName), ...topArtists]
+        .map((a) => a.trim())
+        .filter((a) => a && a.toLowerCase() !== 'unknown artist'),
+    ),
+  ).slice(0, 6);
+
+  if (uniqueArtists.length === 0 && seedTracks.length === 0) {
+    return { subtitle: '', tracks: [] };
+  }
+
+  // Pick up to 3 seed tracks from DIFFERENT artists
+  const pickedSeeds: PersonalizedSeedTrack[] = [];
+  const usedArtists = new Set<string>();
+  for (const s of seedTracks) {
+    const aKey = primaryArtistKey(s.artistName);
+    if (!aKey || usedArtists.has(aKey)) continue;
+    usedArtists.add(aKey);
+    pickedSeeds.push(s);
+    if (pickedSeeds.length >= 3) break;
+  }
+
+  const freshPool: ChartSong[] = [];
+  const familiarPool: ChartSong[] = seedTracks.slice(0, 4).map((s) => ({
+    id: s.id,
+    collectionId: null,
+    title: s.title,
+    artist: s.artistName,
+    album: s.artistName,
+    releaseDate: '',
+    genre: null,
+    artworkUrl: s.artworkUrl ?? null,
+    durationMs: s.durationMs ?? 0,
+  }));
+
+  // 1. Expand via native YouTube relatedItems graph when on Android
+  if (androidBridge.isAndroid() && pickedSeeds.length > 0) {
+    const relSettled = await Promise.allSettled(
+      pickedSeeds.map((seed) =>
+        requestNativeRelatedTracks(
+          { id: seed.id, title: seed.title, artistName: seed.artistName, durationMs: seed.durationMs },
+          10,
+        ),
+      ),
+    );
+    for (const res of relSettled) {
+      if (res.status === 'fulfilled') {
+        for (const item of res.value) {
+          freshPool.push({
+            id: item.id,
+            collectionId: null,
+            title: item.title,
+            artist: item.artist,
+            album: item.album || 'Recommended',
+            releaseDate: '',
+            genre: null,
+            artworkUrl: item.artworkUrl,
+            durationMs: item.durationMs,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Supplement via iTunes artist discovery across multiple distinct artists
+  if (freshPool.length < 12) {
+    const artistQueries = uniqueArtists.slice(0, 4);
+    const cacheBypass = forceRefresh ? `&cb=${Date.now()}` : '';
+    const settled = await Promise.allSettled(
+      artistQueries.map(async (artist) => {
+        const resp = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(artist)}&entity=song&limit=8${cacheBypass}`,
+          { signal },
+        );
+        if (!resp.ok) return [] as ChartSong[];
+        const json = (await resp.json()) as { results?: Record<string, unknown>[] };
+        return (json.results ?? [])
+          .map((item): ChartSong | null => {
+            const tid = String(item.trackId ?? '').trim();
+            const title = String(item.trackName ?? '').trim();
+            if (!tid || !title) return null;
+            return {
+              id: `itunes:${tid}`,
+              collectionId: item.collectionId ? String(item.collectionId) : null,
+              title,
+              artist: String(item.artistName ?? artist).trim(),
+              album: String(item.collectionName ?? title).trim(),
+              releaseDate: String(item.releaseDate ?? ''),
+              genre: typeof item.primaryGenreName === 'string' ? item.primaryGenreName : null,
+              artworkUrl: upgradeAppleArtwork600(
+                typeof item.artworkUrl100 === 'string' ? item.artworkUrl100 : null,
+              ),
+              durationMs: Math.max(0, Number(item.trackTimeMillis ?? 0)),
+            };
+          })
+          .filter((x): x is ChartSong => x !== null);
+      }),
+    );
+    for (const r of settled) {
+      if (r.status === 'fulfilled') freshPool.push(...r.value);
+    }
+  }
+
+  // Blend ~75% fresh related + ~25% familiar favorites, capped at 2 per artist
+  const familiarIds = new Set(familiarPool.map((t) => t.id));
+  const uniqueFresh = curateChartList(
+    freshPool.filter((t) => !familiarIds.has(t.id)),
+    hideDjRemixes,
+    2,
+  );
+  const shuffledFresh = [...uniqueFresh].sort(() => Math.random() - 0.5);
+  const targetFresh = shuffledFresh.slice(0, 12);
+  const targetFamiliar = familiarPool.slice(0, Math.max(1, Math.round(targetFresh.length / 3)));
+
+  const blended = curateChartList([...targetFresh, ...targetFamiliar], hideDjRemixes, 2)
+    .slice(0, 14);
+
+  const labelArtists = uniqueArtists.slice(0, 2);
+  const subtitle =
+    labelArtists.length >= 2
+      ? `Inspired by ${labelArtists[0]}, ${labelArtists[1]} & more`
+      : labelArtists.length === 1
+        ? `Inspired by ${labelArtists[0]} & similar artists`
+        : 'Tailored from your listening';
+
+  return { subtitle, tracks: blended };
+}
+
+export async function fetchMoreLikeTrack(
+  seed: PersonalizedSeedTrack,
+  hideDjRemixes: boolean,
+  limit = 10,
+): Promise<ChartSong[]> {
+  if (androidBridge.isAndroid()) {
+    const related = await requestNativeRelatedTracks(
+      { id: seed.id, title: seed.title, artistName: seed.artistName, durationMs: seed.durationMs },
+      limit + 4,
+    );
+    if (related.length > 0) {
+      return curateChartList(
+        related.map((t) => ({
+          id: t.id,
+          collectionId: null,
+          title: t.title,
+          artist: t.artist,
+          album: t.album || `More like ${seed.title}`,
+          releaseDate: '',
+          genre: null,
+          artworkUrl: t.artworkUrl,
+          durationMs: t.durationMs,
+        })),
+        hideDjRemixes,
+        2,
+      ).slice(0, limit);
+    }
+  }
+
+  try {
+    const resp = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(seed.artistName)}&entity=song&limit=15`,
+    );
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as { results?: Record<string, unknown>[] };
+    const songs = (json.results ?? [])
+      .map((item): ChartSong | null => {
+        const tid = String(item.trackId ?? '').trim();
+        const title = String(item.trackName ?? '').trim();
+        if (!tid || !title) return null;
+        if (`itunes:${tid}` === seed.id || normKey(title) === normKey(seed.title)) return null;
+        return {
+          id: `itunes:${tid}`,
+          collectionId: item.collectionId ? String(item.collectionId) : null,
+          title,
+          artist: String(item.artistName ?? seed.artistName).trim(),
+          album: String(item.collectionName ?? title).trim(),
+          releaseDate: String(item.releaseDate ?? ''),
+          genre: typeof item.primaryGenreName === 'string' ? item.primaryGenreName : null,
+          artworkUrl: upgradeAppleArtwork600(
+            typeof item.artworkUrl100 === 'string' ? item.artworkUrl100 : null,
+          ),
+          durationMs: Math.max(0, Number(item.trackTimeMillis ?? 0)),
+        };
+      })
+      .filter((x): x is ChartSong => x !== null);
+    return curateChartList(songs, hideDjRemixes, 2).slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchBecauseYouPlayed(
   topArtists: string[],
   hideDjRemixes: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  forceRefresh = false,
 ): Promise<ChartAlbum[]> {
   const cleanArtists = topArtists
     .map((a) => a.trim())
     .filter((a) => a && a.toLowerCase() !== 'unknown artist')
-    .slice(0, 3);
+    .slice(0, 5);
   if (cleanArtists.length === 0) return [];
 
   const cacheKey = `${BYP_CACHE_PREFIX}${normKey(cleanArtists.join('|'))}:${hideDjRemixes ? 'clean' : 'all'}`;
-  if (typeof window !== 'undefined') {
+  if (!forceRefresh && typeof window !== 'undefined') {
     try {
       const raw = window.localStorage.getItem(cacheKey);
       if (raw) {

@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Shuffle,
   Clock,
   Trophy,
   Zap,
@@ -34,10 +35,13 @@ import {
   CHART_REGIONS,
   fetchBecauseYouPlayed,
   fetchHomeCharts,
+  fetchMadeFromYourPlays,
+  fetchMoreLikeTrack,
   fetchOfficialAlbumDetail,
   type ChartAlbum,
   type ChartSong,
   type HomeChartsData,
+  type PersonalizedSeedTrack,
 } from '@/services/homeCharts';
 import {
   getAllConfiguredServerUrls,
@@ -140,6 +144,13 @@ export const HomePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [bypAlbums, setBypAlbums] = useState<ChartAlbum[]>([]);
+  const [madeForYou, setMadeForYou] = useState<{ subtitle: string; tracks: ChartSong[] }>({
+    subtitle: '',
+    tracks: [],
+  });
+  const [moreLikeSeed, setMoreLikeSeed] = useState<PersonalizedSeedTrack | null>(null);
+  const [moreLikeTracks, setMoreLikeTracks] = useState<ChartSong[]>([]);
+  const [refreshSeq, setRefreshSeq] = useState(0);
   const [selectedAlbum, setSelectedAlbum] = useState<ChartAlbum | null>(null);
   const [contextTarget, setContextTarget] = useState<HomeContextTarget | null>(null);
   const [resolvingSongId, setResolvingSongId] = useState<string | null>(null);
@@ -243,6 +254,7 @@ export const HomePage: React.FC = () => {
   useEffect(() => {
     const onPullRefresh = () => {
       hydrateStats();
+      setRefreshSeq((n) => n + 1);
       void loadCharts(chartRegion, hideDjRemixes, true);
     };
     window.addEventListener('sonora:pull-refresh', onPullRefresh);
@@ -252,25 +264,96 @@ export const HomePage: React.FC = () => {
   const topArtistNames = useMemo(() => {
     const recentArtistList = recentEvents.map((e) => e.artistName);
     const rankedArtistList = topArtists.map((a) => a.artistName);
-    return Array.from(new Set([...recentArtistList, ...rankedArtistList])).filter(Boolean).slice(0, 3);
-  }, [recentEvents, topArtists]);
+    const likedArtistList = likedSongs.map((s) => s.artistName);
+    return Array.from(new Set([...recentArtistList, ...rankedArtistList, ...likedArtistList]))
+      .map((a) => a.trim())
+      .filter((a) => a && a.toLowerCase() !== 'unknown artist')
+      .slice(0, 6);
+  }, [recentEvents, topArtists, likedSongs]);
+
+  const seedTracks = useMemo<PersonalizedSeedTrack[]>(() => {
+    const seen = new Set<string>();
+    const out: PersonalizedSeedTrack[] = [];
+    for (const ev of recentEvents) {
+      if (!ev.trackId || seen.has(ev.trackId)) continue;
+      seen.add(ev.trackId);
+      out.push({
+        id: ev.trackId,
+        title: ev.title,
+        artistName: ev.artistName,
+        artworkUrl: ev.artworkUrl ?? null,
+        durationMs: ev.durationListenedMs || 0,
+      });
+      if (out.length >= 10) break;
+    }
+    for (const ls of likedSongs) {
+      if (!ls.id || seen.has(ls.id)) continue;
+      seen.add(ls.id);
+      out.push({
+        id: ls.id,
+        title: ls.title,
+        artistName: ls.artistName,
+        artworkUrl: ls.artworkPath ?? null,
+        durationMs: ls.durationMs || 0,
+      });
+      if (out.length >= 12) break;
+    }
+    return out;
+  }, [recentEvents, likedSongs]);
 
   const topArtistsKey = topArtistNames.join('|');
+  const seedKey = seedTracks.slice(0, 6).map((s) => s.id).join('|');
 
   useEffect(() => {
-    if (!topArtistsKey) {
+    if (offlineMode || (!topArtistsKey && !seedKey)) {
       setBypAlbums([]);
+      setMadeForYou({ subtitle: '', tracks: [] });
+      setMoreLikeSeed(null);
+      setMoreLikeTracks([]);
       return;
     }
     let active = true;
-    void fetchBecauseYouPlayed(topArtistNames, hideDjRemixes).then((items) => {
+    const forceRefresh = refreshSeq > 0;
+
+    void fetchBecauseYouPlayed(topArtistNames, hideDjRemixes, undefined, forceRefresh).then((items) => {
       if (active) setBypAlbums(items);
     });
+
+    if (seedTracks.length >= 3 || topArtistNames.length >= 2) {
+      void fetchMadeFromYourPlays(seedTracks, topArtistNames, hideDjRemixes, forceRefresh).then(
+        (res) => {
+          if (active) setMadeForYou(res);
+        }
+      );
+
+      const recentPool = seedTracks.slice(0, 5);
+      if (recentPool.length > 0) {
+        let nextIdx = 0;
+        try {
+          const storageKey = 'sonora.more_like_idx.v1';
+          const prev = Number(window.localStorage.getItem(storageKey) ?? '-1');
+          nextIdx = ((Number.isFinite(prev) ? prev : -1) + 1) % recentPool.length;
+          window.localStorage.setItem(storageKey, String(nextIdx));
+        } catch {
+          nextIdx = refreshSeq % recentPool.length;
+        }
+        const chosenSeed = recentPool[nextIdx]!;
+        setMoreLikeSeed(chosenSeed);
+        void fetchMoreLikeTrack(chosenSeed, hideDjRemixes, 10).then((items) => {
+          if (active) setMoreLikeTracks(items);
+        });
+      }
+    } else {
+      setMadeForYou({ subtitle: '', tracks: [] });
+      setMoreLikeSeed(null);
+      setMoreLikeTracks([]);
+    }
+
     return () => {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topArtistsKey, hideDjRemixes]);
+  }, [topArtistsKey, seedKey, hideDjRemixes, offlineMode, refreshSeq]);
 
   const topAlbums = useMemo(() => charts?.albums.slice(0, 12) ?? [], [charts]);
   const popularReleases = useMemo(() => {
@@ -379,7 +462,14 @@ export const HomePage: React.FC = () => {
       description: 'Curating official tracks…',
     });
     try {
-      const { tracks, error: vibeErr } = await fetchVibeMixTracks(vibeId, hideDjRemixes);
+      const extraUserSeed =
+        topArtistNames.length > 0
+          ? topArtistNames[Math.floor(Math.random() * topArtistNames.length)]
+          : null;
+      const { tracks, error: vibeErr } = await fetchVibeMixTracks(vibeId, hideDjRemixes, {
+        extraUserSeed,
+        forceRefresh: true,
+      });
       if (vibeErr || tracks.length === 0) {
         pushToast({
           tone: 'warning',
@@ -1077,32 +1167,263 @@ export const HomePage: React.FC = () => {
             )}
           </section>
 
-          {/* Personalized Because You Played */}
-          {bypAlbums.length > 0 && (
+          {/* Personalized Made From Your Plays (Multi-Artist Tracks + Albums) */}
+          {(madeForYou.tracks.length > 0 || bypAlbums.length > 0) && (
             <section className="sn-oled-section" aria-label="Because You Played">
               <div className="sn-oled-section__row">
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <h2 className="sn-oled-section__title" style={{ fontSize: 20, letterSpacing: '-0.03em' }}>
                     Made From Your Plays
                   </h2>
                   <p className="sn-oled-section__eyebrow">
-                    {topArtistNames.join(' · ')}
+                    {madeForYou.subtitle || topArtistNames.join(' · ')}
                   </p>
                 </div>
                 <button
                   type="button"
                   className="sn-home-see-all"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}
                   onClick={() => {
-                    androidBridge.haptic();
-                    navigate('discover', { entityId: 'ranks' });
+                    triggerLightHaptic();
+                    setRefreshSeq((n) => n + 1);
                   }}
                 >
-                  See All
+                  <Shuffle size={13} />
+                  <span>Shuffle Refresh</span>
                 </button>
               </div>
-              <DepthCarousel className="sn-oled-rail" ariaLabel="Made From Your Plays">
-                {bypAlbums.map((album, idx) => renderAlbumCard(album, idx, false, 'byp'))}
-              </DepthCarousel>
+
+              {madeForYou.tracks.length > 0 && (
+                <div className="sn-song-mix-rail" data-made-for-you-rail="true">
+                  {Array.from({ length: Math.ceil(madeForYou.tracks.length / 4) }).map((_, cIdx) => {
+                    const colSongs = madeForYou.tracks.slice(cIdx * 4, cIdx * 4 + 4);
+                    return (
+                      <div key={cIdx} className="sn-song-mix-col">
+                        {colSongs.map((song) => {
+                          const isActive = currentTrack?.id === song.id;
+                          const isBusy = resolvingSongId === song.id;
+                          return (
+                            <SwipeableTrackRow
+                              key={`mfy-${song.id}`}
+                              onPlayNext={() => {
+                                playNextInQueue(chartSongToPreviewDomain(song));
+                                pushToast({
+                                  tone: 'info',
+                                  iconKind: 'next',
+                                  artworkUrl: song.artworkUrl,
+                                  title: 'Playing Next',
+                                  description: song.title,
+                                });
+                              }}
+                              onAddToQueue={() => {
+                                addToQueue(chartSongToPreviewDomain(song));
+                                pushToast({
+                                  tone: 'info',
+                                  iconKind: 'queue',
+                                  artworkUrl: song.artworkUrl,
+                                  title: 'Added to Queue',
+                                  description: song.title,
+                                });
+                              }}
+                              onLongPress={(rect) => {
+                                useContextPreviewStore.getState().openPreview({
+                                  kind: 'song',
+                                  id: song.id,
+                                  title: song.title,
+                                  subtitle: song.artist,
+                                  artworkUrl: song.artworkUrl,
+                                  track: chartSongToPreviewDomain(song),
+                                  anchorRect: rect,
+                                });
+                              }}
+                            >
+                              <div
+                                className={`sn-song-mix-row sn-tactile-row ${isActive ? 'sn-song-mix-row--active' : ''}`.trim()}
+                              >
+                                <button
+                                  type="button"
+                                  className="sn-song-mix-row__main"
+                                  disabled={resolvingSongId !== null}
+                                  onClick={() => {
+                                    void handlePlayChartSong(song);
+                                  }}
+                                >
+                                  <Artwork src={song.artworkUrl} alt={song.title} size={52} />
+                                  <div className="sn-song-mix-row__meta">
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                      {isBusy ? (
+                                        <Loader2 size={13} className="sn-spin" />
+                                      ) : isActive ? (
+                                        <ActiveLevelBars playing={status === 'playing'} />
+                                      ) : null}
+                                      <span className="sn-song-mix-row__title">{song.title}</span>
+                                    </div>
+                                    <span className="sn-song-mix-row__artist">{song.artist}</span>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sn-more-pill"
+                                  aria-label={`Queue ${song.title}`}
+                                  onClick={() => {
+                                    androidBridge.triggerHaptic('confirm');
+                                    addToQueue(chartSongToPreviewDomain(song));
+                                    pushToast({
+                                      tone: 'info',
+                                      iconKind: 'queue',
+                                      artworkUrl: song.artworkUrl,
+                                      title: 'Added to queue',
+                                      description: song.title,
+                                    });
+                                  }}
+                                >
+                                  <Plus size={16} />
+                                </button>
+                              </div>
+                            </SwipeableTrackRow>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {bypAlbums.length > 0 && (
+                <DepthCarousel className="sn-oled-rail" ariaLabel="Made From Your Plays Albums">
+                  {bypAlbums.map((album, idx) => renderAlbumCard(album, idx, false, 'byp'))}
+                </DepthCarousel>
+              )}
+            </section>
+          )}
+
+          {/* Rotating "More Like {Recent Track}" Rail */}
+          {moreLikeSeed && moreLikeTracks.length > 0 && (
+            <section className="sn-oled-section" aria-label={`More Like ${moreLikeSeed.title}`}>
+              <div className="sn-oled-section__row">
+                <div style={{ minWidth: 0 }}>
+                  <h2
+                    className="sn-oled-section__title"
+                    style={{
+                      fontSize: 20,
+                      letterSpacing: '-0.03em',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    More Like {moreLikeSeed.title}
+                  </h2>
+                  <p className="sn-oled-section__eyebrow">
+                    Related to {moreLikeSeed.artistName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="sn-home-see-all"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setRefreshSeq((n) => n + 1);
+                  }}
+                >
+                  <Shuffle size={13} />
+                  <span>Shuffle Refresh</span>
+                </button>
+              </div>
+              <div className="sn-song-mix-rail" data-more-like-rail="true">
+                {Array.from({ length: Math.ceil(moreLikeTracks.length / 4) }).map((_, cIdx) => {
+                  const colSongs = moreLikeTracks.slice(cIdx * 4, cIdx * 4 + 4);
+                  return (
+                    <div key={cIdx} className="sn-song-mix-col">
+                      {colSongs.map((song) => {
+                        const isActive = currentTrack?.id === song.id;
+                        const isBusy = resolvingSongId === song.id;
+                        return (
+                          <SwipeableTrackRow
+                            key={`ml-${song.id}`}
+                            onPlayNext={() => {
+                              playNextInQueue(chartSongToPreviewDomain(song));
+                              pushToast({
+                                tone: 'info',
+                                iconKind: 'next',
+                                artworkUrl: song.artworkUrl,
+                                title: 'Playing Next',
+                                description: song.title,
+                              });
+                            }}
+                            onAddToQueue={() => {
+                              addToQueue(chartSongToPreviewDomain(song));
+                              pushToast({
+                                tone: 'info',
+                                iconKind: 'queue',
+                                artworkUrl: song.artworkUrl,
+                                title: 'Added to Queue',
+                                description: song.title,
+                              });
+                            }}
+                            onLongPress={(rect) => {
+                              useContextPreviewStore.getState().openPreview({
+                                kind: 'song',
+                                id: song.id,
+                                title: song.title,
+                                subtitle: song.artist,
+                                artworkUrl: song.artworkUrl,
+                                track: chartSongToPreviewDomain(song),
+                                anchorRect: rect,
+                              });
+                            }}
+                          >
+                            <div
+                              className={`sn-song-mix-row sn-tactile-row ${isActive ? 'sn-song-mix-row--active' : ''}`.trim()}
+                            >
+                              <button
+                                type="button"
+                                className="sn-song-mix-row__main"
+                                disabled={resolvingSongId !== null}
+                                onClick={() => {
+                                  void handlePlayChartSong(song);
+                                }}
+                              >
+                                <Artwork src={song.artworkUrl} alt={song.title} size={52} />
+                                <div className="sn-song-mix-row__meta">
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                    {isBusy ? (
+                                      <Loader2 size={13} className="sn-spin" />
+                                    ) : isActive ? (
+                                      <ActiveLevelBars playing={status === 'playing'} />
+                                    ) : null}
+                                    <span className="sn-song-mix-row__title">{song.title}</span>
+                                  </div>
+                                  <span className="sn-song-mix-row__artist">{song.artist}</span>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                className="sn-more-pill"
+                                aria-label={`Queue ${song.title}`}
+                                onClick={() => {
+                                  androidBridge.triggerHaptic('confirm');
+                                  addToQueue(chartSongToPreviewDomain(song));
+                                  pushToast({
+                                    tone: 'info',
+                                    iconKind: 'queue',
+                                    artworkUrl: song.artworkUrl,
+                                    title: 'Added to queue',
+                                    description: song.title,
+                                  });
+                                }}
+                              >
+                                <Plus size={16} />
+                              </button>
+                            </div>
+                          </SwipeableTrackRow>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
             </section>
           )}
 

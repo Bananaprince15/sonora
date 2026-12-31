@@ -65,12 +65,19 @@ export function useAudioSync(): void {
     lastAutoplaySeedRef.current = currentTrack.id;
     let active = true;
     const player = usePlayerStore.getState();
+    const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
+    const recentIds = useListeningStatsStore
+      .getState()
+      .recentEvents.filter((e) => (e.playedAtMs || 0) >= twoHoursAgo)
+      .map((e) => e.trackId);
     const exclude = new Set<string>([
       ...player.queue.map((t) => t.id),
       ...player.history.slice(0, 20).map((t) => t.id),
+      ...recentIds,
     ]);
+    const extraSeeds = player.history.filter((t) => t.id !== currentTrack.id).slice(0, 2);
     player.setAutoplayLoading(true);
-    void fetchAutoplaySimilarTracks(currentTrack, exclude, hideDjRemixes, 5)
+    void fetchAutoplaySimilarTracks(currentTrack, exclude, hideDjRemixes, 5, extraSeeds)
       .then((similar) => {
         if (!active || similar.length === 0) return;
         const latest = usePlayerStore.getState();

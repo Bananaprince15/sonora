@@ -186,6 +186,9 @@ interface NativeAndroidInterface {
   getListeningStatsJson?: () => string;
   recordListeningEvent?: (eventJson: string) => void;
   fetchAppleCharts?: (requestId: string, regionCode: string) => void;
+  getRelatedTracks?: (requestId: string, videoIdOrTrackJson: string, limit: number) => void;
+  searchTrendingYouTubeMusic?: (requestId: string, queriesJson: string, limit: number) => void;
+  fetchGlobalDeezerCharts?: (requestId: string) => void;
   fetchItunesAlbumLookup?: (requestId: string, collectionId: string) => void;
   getCacheSummaryJson?: () => string;
   clearAppCache?: () => string;
@@ -992,6 +995,30 @@ export const androidBridge = {
 
   fetchAppleCharts(requestId: string, regionCode: string): boolean {
     return invokeNative('fetchAppleCharts', requestId, regionCode).called;
+  },
+
+  getRelatedTracks(requestId: string, videoIdOrTrackJson: string, limit: number): boolean {
+    try {
+      return invokeNative('getRelatedTracks', requestId, videoIdOrTrackJson, Math.max(1, Math.round(limit))).called;
+    } catch {
+      return false;
+    }
+  },
+
+  searchTrendingYouTubeMusic(requestId: string, queriesJson: string, limit: number): boolean {
+    try {
+      return invokeNative('searchTrendingYouTubeMusic', requestId, queriesJson, Math.max(1, Math.round(limit))).called;
+    } catch {
+      return false;
+    }
+  },
+
+  fetchGlobalDeezerCharts(requestId: string): boolean {
+    try {
+      return invokeNative('fetchGlobalDeezerCharts', requestId).called;
+    } catch {
+      return false;
+    }
   },
 
   fetchItunesAlbumLookup(requestId: string, collectionId: string): boolean {

@@ -338,6 +338,7 @@ object OnDeviceYouTubeExtractor {
                 candidatesTried += 1
                 try {
                     val info = StreamInfo.getInfo(ServiceList.YouTube, item.url)
+                    SonoraRecommendationEngine.cacheStreamInfo(videoId, info)
                     val streams = collectPlayableStreams(info, codecPref)
                     if (streams.isNotEmpty()) {
                         val top = streams.first()
