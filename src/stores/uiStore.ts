@@ -16,7 +16,7 @@ export interface ToastItem {
   onAction?: () => void;
 }
 
-export type ChartRegion = 'lk' | 'in' | 'us' | 'gb';
+export type ChartRegion = 'global' | 'lk' | 'in' | 'gb' | 'us';
 export type LiquidGlassStyle = 'clear' | 'balanced' | 'frosted';
 
 export const SONORA_ACCENT_SWATCHES: { hex: string; label: string }[] = [
@@ -74,17 +74,17 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   lyricsTranslateEnabled: false,
   lyricsPronunciationEnabled: false,
   lyricsTargetLang: 'en',
-  newYear2027Enabled: null,
+  newYear2027Enabled: false,
   autoplaySimilar: true,
   skipSilence: false,
   autoUpdate: true,
-  chartRegion: 'lk',
+  chartRegion: 'global',
   hideDjRemixes: true,
   gyroTiltEnabled: true,
   offlineMode: false,
-  autoDownloadLikedWifi: false,
+  autoDownloadLikedWifi: true,
   deviceEqAutoSwitch: true,
-  liquidGlassStyle: 'balanced',
+  liquidGlassStyle: 'frosted',
 };
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -106,7 +106,7 @@ export function applyUiPrefsToDom(
   root.style.setProperty('--accent-coral', prefs.accentHex);
   root.style.setProperty('--accent-soft', hexToRgba(prefs.accentHex, 0.16));
   root.style.setProperty('--accent-soft-hover', hexToRgba(prefs.accentHex, 0.24));
-  root.setAttribute('data-glass-style', prefs.liquidGlassStyle || 'balanced');
+  root.setAttribute('data-glass-style', prefs.liquidGlassStyle || 'frosted');
   if (prefs.liteMode) {
     root.setAttribute('data-lite-mode', 'true');
   } else {
@@ -120,7 +120,9 @@ function loadSavedPrefs(): PersistedUiPrefs {
     const raw = window.localStorage.getItem(UI_PREFS_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<PersistedUiPrefs>;
-    return { ...DEFAULT_PREFS, ...parsed };
+    const merged = { ...DEFAULT_PREFS, ...parsed };
+    if (merged.chartRegion === 'us') merged.chartRegion = 'global';
+    return merged;
   } catch {
     return DEFAULT_PREFS;
   }

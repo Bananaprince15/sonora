@@ -32,6 +32,8 @@ object RemoteServerPrefs {
     private const val KEY_SKIP_SILENCE = "audio_skip_silence"
     private const val KEY_USB_BIT_PERFECT = "audio_usb_bit_perfect"
     private const val KEY_NORMALIZATION = "audio_normalization"
+    private const val KEY_CROSSFADE_MS = "audio_crossfade_ms"
+    const val DEFAULT_CROSSFADE_MS = 9_000
     private const val KEY_EQ_STATE_JSON = "audio_eq_state_json"
     private const val KEY_AUTOPLAY_ENABLED = "audio_autoplay_enabled"
     private const val KEY_EQ_PRESET_NAME = "audio_eq_preset_name"
@@ -132,9 +134,26 @@ object RemoteServerPrefs {
     fun getNormalizationEnabled(context: Context): Boolean {
         return try {
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_NORMALIZATION, true)
+                .getBoolean(KEY_NORMALIZATION, false)
         } catch (_: Throwable) {
-            true
+            false
+        }
+    }
+
+    fun getCrossfadeMs(context: Context): Int {
+        return try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_CROSSFADE_MS, DEFAULT_CROSSFADE_MS).coerceIn(0, 12_000)
+        } catch (_: Throwable) {
+            DEFAULT_CROSSFADE_MS
+        }
+    }
+
+    fun setCrossfadeMs(context: Context, ms: Int) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putInt(KEY_CROSSFADE_MS, ms.coerceIn(0, 12_000)).apply()
+        } catch (_: Throwable) {
         }
     }
 
@@ -1268,7 +1287,7 @@ class RemoteAudioSourceRepository(
             val mode = RemoteServerPrefs.getPlaybackMode(context)
             val codecPref = RemoteServerPrefs.getCodecPreference(context)
             val servers = RemoteServerPrefs.getAllConfiguredServers(context)
-            val vidId = track.matchedRemoteId?.takeIf { it.isNotBlank() && !it.startsWith("itunes:") }
+            val vidId = track.matchedRemoteId?.takeIf { it.isNotBlank() && !it.startsWith("itunes:") && !it.startsWith("sp:") }
 
             // 2) Fast path: re-extract fresh 48 kHz Opus (or preferred codec) directly by videoId
             if (mode == RemoteServerPrefs.MODE_ON_DEVICE && vidId != null) {

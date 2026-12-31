@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { androidBridge } from '@/services/androidBridge';
+import { WEB_PLAYLISTS_KEY } from '@/services/spotifyImport';
 import { tauriClient } from '@/services/tauriClient';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -204,6 +205,18 @@ interface LibraryState {
 
   hydrateAll: () => Promise<void>;
   hydrateLikedSongs: () => void;
+  applyNativePlaylists: (
+    items: {
+      id: string;
+      name: string;
+      description?: string;
+      artworkPath?: string | null;
+      trackCount?: number;
+      totalDurationMs?: number;
+      createdAt?: number | string;
+      updatedAt?: number | string;
+    }[]
+  ) => void;
   applyNativeLikedSongs: (
     items: {
       canonicalId: string;
@@ -315,6 +328,24 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     syncPlayerLikedState(likedIds);
   },
 
+  applyNativePlaylists: (items) => {
+    const mapped: PlaylistRecordIpc[] = items.map((pl) => ({
+      id: String(pl.id),
+      name: String(pl.name || 'Playlist'),
+      description: String(pl.description ?? ''),
+      artworkPath: typeof pl.artworkPath === 'string' ? pl.artworkPath : null,
+      isPublic: false,
+      isCollaborative: false,
+      isSmart: false,
+      smartMatchAll: true,
+      trackCount: Number(pl.trackCount ?? 0),
+      totalDurationMs: Number(pl.totalDurationMs ?? 0),
+      createdAt: typeof pl.createdAt === 'number' ? new Date(pl.createdAt).toISOString() : String(pl.createdAt ?? new Date().toISOString()),
+      updatedAt: typeof pl.updatedAt === 'number' ? new Date(pl.updatedAt).toISOString() : String(pl.updatedAt ?? new Date().toISOString()),
+    }));
+    set({ playlists: mapped });
+  },
+
   applyNativeLikedSongs: (items) => {
     const records = items.map(likedPayloadToRecord);
     const likedIds = new Set(records.map((t) => String(t.id)));
@@ -329,6 +360,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   hydrateAll: async () => {
     if (!tauriClient.isDesktop()) {
       get().hydrateLikedSongs();
+      void get().refreshPlaylists();
       return;
     }
     set({ loading: true });
@@ -399,7 +431,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   refreshPlaylists: async () => {
-    if (!tauriClient.isDesktop()) return;
+    if (androidBridge.isAndroid()) {
+      get().applyNativePlaylists(androidBridge.getNativePlaylists());
+      return;
+    }
+    if (!tauriClient.isDesktop()) {
+      try {
+        const raw = window.localStorage.getItem(WEB_PLAYLISTS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as PlaylistRecordIpc[];
+          if (Array.isArray(parsed)) set({ playlists: parsed });
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
     const res = await tauriClient.playlistList();
     if (res.ok) set({ playlists: res.data });
   },
@@ -580,6 +627,25 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   createPlaylist: async (args) => {
+    if (androidBridge.isAndroid()) {
+      const createdNative = androidBridge.createNativePlaylist(args.name, args.description ?? '');
+      const nowIso = new Date().toISOString();
+      const created: PlaylistRecordIpc = {
+        id: String(createdNative?.id ?? `pl-${Date.now()}`),
+        name: args.name,
+        description: args.description ?? '',
+        isPublic: false,
+        isCollaborative: false,
+        isSmart: false,
+        smartMatchAll: true,
+        trackCount: 0,
+        totalDurationMs: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      set((s) => ({ playlists: [created, ...s.playlists] }));
+      return created;
+    }
     if (tauriClient.isDesktop()) {
       const res = await tauriClient.playlistCreate(args);
       if (!res.ok) throw new Error(res.error.message);
@@ -604,6 +670,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   deletePlaylist: async (playlistId) => {
+    if (androidBridge.isAndroid()) {
+      androidBridge.deleteNativePlaylist(playlistId);
+      set((s) => ({ playlists: s.playlists.filter((p) => p.id !== playlistId) }));
+      return;
+    }
     if (tauriClient.isDesktop()) {
       await tauriClient.playlistDelete(playlistId);
       await get().refreshPlaylists();
@@ -620,6 +691,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   addTrackToPlaylist: async (playlistId, trackId) => {
+    if (androidBridge.isAndroid()) {
+      const found =
+        get().tracks.find((t) => String(t.id) === String(trackId)) ??
+        get().likedSongs.find((t) => String(t.id) === String(trackId));
+      if (found) {
+        androidBridge.addTrackToNativePlaylist(playlistId, {
+          id: found.id,
+          title: found.title,
+          artistName: found.artistName,
+          albumTitle: found.albumTitle,
+          artworkPath: found.artworkPath,
+          durationMs: found.durationMs,
+        });
+      }
+      return;
+    }
     if (tauriClient.isDesktop()) {
       await tauriClient.playlistAddTrack(playlistId, trackId);
       await get().refreshPlaylists();

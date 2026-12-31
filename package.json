@@ -1,7 +1,7 @@
 {
   "name": "sonora",
   "private": true,
-  "version": "0.6.6",
+  "version": "0.6.7",
   "description": "SONORA — Audiophile Desktop Music Streaming & Library Application",
   "type": "module",
   "scripts": {

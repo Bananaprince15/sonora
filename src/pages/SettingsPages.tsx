@@ -18,6 +18,7 @@ import {
   Infinity as InfinityIcon,
   Languages,
   Link2,
+  ListMusic,
   LogIn,
   LogOut,
   RefreshCw,
@@ -38,6 +39,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { SpotifyImportModal } from "@/components/library/SpotifyImportModal";
 import { BACK_PRIORITY, useBackHandler } from "@/utils/backHandler";
 import { AboutSonoraCard } from "@/components/settings/AboutSonoraCard";
 import {
@@ -320,8 +322,11 @@ export const GeneralSettingsPage: React.FC = () => {
   const [remotePanelOpen, setRemotePanelOpen] = useState(false);
   const [langPanelOpen, setLangPanelOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [spotifyImportOpen, setSpotifyImportOpen] = useState(false);
+  const [clearAllConfirmOpen, setClearAllConfirmOpen] = useState(false);
 
   useBackHandler(BACK_PRIORITY.MODAL, inspectorOpen, () => setInspectorOpen(false));
+  useBackHandler(BACK_PRIORITY.MODAL, clearAllConfirmOpen, () => setClearAllConfirmOpen(false));
   useBackHandler(BACK_PRIORITY.SUBSCREEN, advancedOpen, () => setAdvancedOpen(false));
   const [inspectorLogs, setInspectorLogs] = useState<
     ReturnType<typeof androidBridge.getPlaybackLogs>
@@ -347,7 +352,7 @@ export const GeneralSettingsPage: React.FC = () => {
   const [lyricsCacheBytes, setLyricsCacheBytes] = useState(0);
   const [nativeOfflineCount, setNativeOfflineCount] = useState(0);
   const [cacheCapMb, setCacheCapMb] = useState<number>(() =>
-    androidBridge.isAndroid() ? androidBridge.getAudioCacheCapMb() : 1024,
+    androidBridge.isAndroid() ? androidBridge.getAudioCacheCapMb() : 2048,
   );
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -388,7 +393,7 @@ export const GeneralSettingsPage: React.FC = () => {
       setLyricsCacheBytes(native.lyricsBytes + chartBytes);
       setNativeOfflineCount(native.offlineCount);
       setCacheBytes(total);
-      setCacheCapMb(native.cacheCapMb > 0 ? native.cacheCapMb : 1024);
+      setCacheCapMb(native.cacheCapMb > 0 ? native.cacheCapMb : 2048);
     } else {
       setStreamCacheBytes(0);
       setOfflineCacheBytes(offlineStoreBytes);
@@ -1313,16 +1318,33 @@ export const GeneralSettingsPage: React.FC = () => {
                 <Trash2 size={15} />
               </span>
               <div className="sn-ios-row__body">
-                <span className="sn-ios-row__title">Clear Audio Cache</span>
-                <span className="sn-ios-row__desc sn-tabular">
+                <span
+                  className="sn-ios-row__title"
+                  style={{
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  Clear Audio Cache
+                </span>
+                <span
+                  className="sn-ios-row__desc sn-tabular"
+                  style={{
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
                   {formatBytesMb(streamCacheBytes)} stream buffer · keeps
                   downloads &amp; library
                 </span>
               </div>
-              <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+              <div style={{ flexShrink: 0 }}>
                 <TactileButton
                   variant={clearStreamPhase === "cleared" ? "success" : "glass"}
                   loading={clearStreamPhase === "clearing"}
+                  style={{ borderRadius: 10 }}
                   leftIcon={
                     clearStreamPhase === "cleared" ? (
                       <AnimatedCheckSvg size={13} />
@@ -1330,17 +1352,57 @@ export const GeneralSettingsPage: React.FC = () => {
                   }
                   onClick={handleClearStreamCache}
                 >
-                  {clearStreamPhase === "cleared"
-                    ? "Cleared"
-                    : "Clear Audio Cache"}
+                  {clearStreamPhase === "cleared" ? "Cleared" : "Clear"}
                 </TactileButton>
+              </div>
+            </div>
+
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-neutral sn-settings-badge--sm">
+                <RefreshCw size={15} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Clear All Cache</span>
+                <span className="sn-ios-row__desc">
+                  Clears stream buffer, charts &amp; cached images
+                </span>
+              </div>
+              <div style={{ flexShrink: 0 }}>
                 <TactileButton
                   variant={clearCachePhase === "cleared" ? "success" : "ghost"}
                   loading={clearCachePhase === "clearing"}
-                  aria-label="Clear app and chart cache"
-                  onClick={handleClearCache}
+                  style={{ borderRadius: 10 }}
+                  aria-label="Clear all app and chart cache"
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setClearAllConfirmOpen(true);
+                  }}
                 >
-                  {clearCachePhase === "cleared" ? "Done" : "All"}
+                  {clearCachePhase === "cleared" ? "Done" : "Clear All"}
+                </TactileButton>
+              </div>
+            </div>
+
+            <div className="sn-ios-row">
+              <span className="sn-settings-badge-blue sn-settings-badge--sm">
+                <ListMusic size={15} />
+              </span>
+              <div className="sn-ios-row__body">
+                <span className="sn-ios-row__title">Import from Spotify</span>
+                <span className="sn-ios-row__desc">
+                  Paste link, CSV file, or track list
+                </span>
+              </div>
+              <div style={{ flexShrink: 0 }}>
+                <TactileButton
+                  variant="glass"
+                  style={{ borderRadius: 10 }}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setSpotifyImportOpen(true);
+                  }}
+                >
+                  Import
                 </TactileButton>
               </div>
             </div>
@@ -2455,6 +2517,98 @@ export const GeneralSettingsPage: React.FC = () => {
           </AnimatePresence>,
           document.body,
         )}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {clearAllConfirmOpen && (
+              <motion.div
+                key="clear-all-cache-backdrop"
+                className="sn-home-ctx-backdrop"
+                initial={motionSafe ? { opacity: 0 } : undefined}
+                animate={{ opacity: 1 }}
+                exit={motionSafe ? { opacity: 0 } : undefined}
+                transition={{ duration: 0.16 }}
+                onClick={() => setClearAllConfirmOpen(false)}
+              >
+                <motion.div
+                  role="dialog"
+                  aria-label="Clear All Cache"
+                  aria-modal="true"
+                  className="sn-diag-sheet"
+                  style={{ maxWidth: 420 }}
+                  initial={motionSafe ? { y: 24, opacity: 0 } : undefined}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={motionSafe ? { y: 24, opacity: 0 } : undefined}
+                  transition={SONORA_SPRING_SHEET}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="sn-diag-sheet__header">
+                    <h2
+                      style={{
+                        fontSize: 18,
+                        fontWeight: 700,
+                        color: "#FFFFFF",
+                        letterSpacing: "-0.02em",
+                      }}
+                    >
+                      Clear All Cache?
+                    </h2>
+                    <button
+                      type="button"
+                      className="sn-home-ctx-close"
+                      aria-label="Cancel clearing cache"
+                      onClick={() => setClearAllConfirmOpen(false)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <p
+                    style={{
+                      fontSize: 14,
+                      lineHeight: 1.45,
+                      color: "rgba(255, 255, 255, 0.72)",
+                      margin: "0 0 18px",
+                    }}
+                  >
+                    This removes cached audio streams, chart feeds, and cached
+                    images. Your Liked Songs, playlists, and offline downloads
+                    will not be deleted.
+                  </p>
+                  <div style={{ display: "flex", gap: 10 }}>
+                    <TactileButton
+                      variant="glass"
+                      style={{ flex: 1, borderRadius: 12 }}
+                      onClick={() => setClearAllConfirmOpen(false)}
+                    >
+                      Cancel
+                    </TactileButton>
+                    <TactileButton
+                      variant="primary"
+                      style={{
+                        flex: 1,
+                        borderRadius: 12,
+                        background: "#FF453A",
+                        borderColor: "transparent",
+                        color: "#FFFFFF",
+                      }}
+                      onClick={() => {
+                        setClearAllConfirmOpen(false);
+                        handleClearCache();
+                      }}
+                    >
+                      Clear All
+                    </TactileButton>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
+      <SpotifyImportModal
+        open={spotifyImportOpen}
+        onClose={() => setSpotifyImportOpen(false)}
+      />
     </div>
   );
 };

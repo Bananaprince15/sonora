@@ -27,7 +27,7 @@ class SonoraAudioEffectsController {
     private var bandsDb: FloatArray = FloatArray(5) { 0f }
     private var bassBoostDb: Float = 0f
     private var trebleBoostDb: Float = 0f
-    private var normalizationEnabled: Boolean = true
+    private var normalizationEnabled: Boolean = false
     private var preampDb: Float = 0f
 
     @Synchronized

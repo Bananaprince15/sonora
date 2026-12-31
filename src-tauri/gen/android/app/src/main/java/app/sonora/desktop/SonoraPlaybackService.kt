@@ -305,7 +305,7 @@ class SonoraPlaybackService : MediaSessionService() {
     private val handler = Handler(Looper.getMainLooper())
 
     private var queueTracks: MutableList<AndroidQueueTrack> = mutableListOf()
-    private var crossfadeMs: Int = 0
+    private var crossfadeMs: Int = RemoteServerPrefs.DEFAULT_CROSSFADE_MS
     private var userVolume: Float = 0.85f
     private var isMuted: Boolean = false
     private var sleepTimerEndOfTrack: Boolean = false
@@ -832,6 +832,7 @@ class SonoraPlaybackService : MediaSessionService() {
         skipSilenceEnabled = RemoteServerPrefs.getSkipSilenceEnabled(this)
         usbBitPerfectEnabled = RemoteServerPrefs.getUsbBitPerfectEnabled(this)
         currentNormalizationEnabled = RemoteServerPrefs.getNormalizationEnabled(this)
+        crossfadeMs = RemoteServerPrefs.getCrossfadeMs(this)
         autoplayEnabled = RemoteServerPrefs.getAutoplayEnabled(this)
         activeEqPresetName = RemoteServerPrefs.getEqPresetName(this)
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -1420,7 +1421,7 @@ class SonoraPlaybackService : MediaSessionService() {
 
         serviceScope.launch(Dispatchers.IO) {
             val repo = RemoteAudioSourceRepository(applicationContext)
-            val resolved = if (track.id.startsWith("itunes:")) {
+            val resolved = if (track.id.startsWith("itunes:") || track.id.startsWith("sp:")) {
                 repo.matchAndResolveOfficialTrackDetailed(
                     officialTrackId = track.id,
                     title = track.title,
@@ -1474,7 +1475,8 @@ class SonoraPlaybackService : MediaSessionService() {
     private fun isPendingTrack(track: AndroidQueueTrack): Boolean {
         return track.sourceUri.isBlank() ||
             track.sourceUri.startsWith(PENDING_SCHEME_PREFIX) ||
-            track.sourceUri.startsWith("itunes:")
+            track.sourceUri.startsWith("itunes:") ||
+            track.sourceUri.startsWith("sp:")
     }
 
     private fun prefetchUpcomingPendingTrack() {
@@ -1929,7 +1931,7 @@ class SonoraPlaybackService : MediaSessionService() {
     private var currentBalance: Float = 0f
     private var currentMonoDownmix: Boolean = false
     private var currentPreampDb: Float = 0f
-    private var currentNormalizationEnabled: Boolean = true
+    private var currentNormalizationEnabled: Boolean = false
 
     private val usbDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -2079,9 +2081,10 @@ class SonoraPlaybackService : MediaSessionService() {
             val trebleDb = dspJson.optDouble("trebleBoostDb", 0.0).toFloat()
             val balance = dspJson.optDouble("balance", 0.0).toFloat()
             val mono = dspJson.optBoolean("monoDownmix", false)
-            val norm = dspJson.optBoolean("normalizationEnabled", true)
+            val norm = dspJson.optBoolean("normalizationEnabled", false)
             val replayGain = dspJson.optDouble("replaygainDb", 0.0).toFloat()
-            crossfadeMs = dspJson.optInt("crossfadeMs", 0).coerceIn(0, 12000)
+            crossfadeMs = dspJson.optInt("crossfadeMs", RemoteServerPrefs.DEFAULT_CROSSFADE_MS).coerceIn(0, 12000)
+            RemoteServerPrefs.setCrossfadeMs(applicationContext, crossfadeMs)
 
             val presetName = dspJson.optString("presetName", dspJson.optString("eqPresetName", "")).trim()
             if (presetName.isNotEmpty()) {

@@ -779,7 +779,7 @@ export const HomePage: React.FC = React.memo(() => {
             title="Ranks"
             onClick={() => {
               androidBridge.triggerHaptic('tick');
-              navigate('discover', { entityId: 'ranks' });
+              navigate('ranks');
             }}
           >
             <Trophy size={16} />
@@ -980,16 +980,6 @@ export const HomePage: React.FC = React.memo(() => {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 {loading && <Loader2 size={15} className="sn-spin" color="#0A84FF" />}
-                <button
-                  type="button"
-                  className="sn-home-see-all"
-                  onClick={() => {
-                    androidBridge.haptic();
-                    navigate('discover', { entityId: 'explore' });
-                  }}
-                >
-                  See All
-                </button>
               </div>
             </div>
 
@@ -1082,7 +1072,7 @@ export const HomePage: React.FC = React.memo(() => {
                 className="sn-home-see-all"
                 onClick={() => {
                   androidBridge.haptic();
-                  navigate('discover', { entityId: 'ranks' });
+                  navigate('ranks');
                 }}
               >
                 See All
@@ -1486,16 +1476,6 @@ export const HomePage: React.FC = React.memo(() => {
                     Trending Across {regionLabel}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="sn-home-see-all"
-                  onClick={() => {
-                    androidBridge.haptic();
-                    navigate('discover', { entityId: 'explore' });
-                  }}
-                >
-                  See All
-                </button>
               </div>
               <DepthCarousel className="sn-oled-rail" ariaLabel="Popular Releases">
                 {popularReleases.map((album, idx) => renderAlbumCard(album, idx, false, 'pop'))}

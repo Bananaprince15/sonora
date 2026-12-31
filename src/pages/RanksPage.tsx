@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Disc3, Flame, Play, Clock, TrendingUp, Trophy, User } from 'lucide-react';
+import { Clock, Disc3, Flame, Play, TrendingUp, Trophy, User } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { SegmentedControl, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { Button, EmptyState, Skeleton, Tabs } from '@/components/ui';
@@ -10,7 +10,6 @@ import { androidBridge } from '@/services/androidBridge';
 import {
   CHART_REGIONS,
   chartSongToDomain,
-  fetchFullLengthChart,
   fetchTop100Songs,
   fetchTopAlbums,
   type ChartAlbum,
@@ -22,31 +21,39 @@ import { useListeningStatsStore } from '@/stores/listeningStatsStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useNewYearStore } from '@/stores/newYearStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import type { Track } from '@/types/domain';
 import { formatDuration } from '@/utils/format';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
 
-type ChartTab = 'top100' | 'albums' | 'wrapped';
+type RanksTab = 'wrapped' | 'top100' | 'albums';
 
-export const DiscoverPage: React.FC = () => {
-  const current = useNavigationStore((s) => s.current);
+/** Personal listening Ranks & Wrapped screen (Explore DJ/remix feed removed in v0.6.7). */
+export const RanksPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { tracks, recentlyPlayed } = useLibraryStore();
-  const stats = useListeningStatsStore();
+  const { tracks, recentlyPlayed } = useLibraryStore(
+    useShallow((s) => ({ tracks: s.tracks, recentlyPlayed: s.recentlyPlayed })),
+  );
+  const stats = useListeningStatsStore(
+    useShallow((s) => ({
+      windowDays: s.windowDays,
+      totalPlays: s.totalPlays,
+      totalListenedMs: s.totalListenedMs,
+      streakDays: s.streakDays,
+      topTracks: s.topTracks,
+      topArtists: s.topArtists,
+      hydrate: s.hydrate,
+      setWindowDays: s.setWindowDays,
+    })),
+  );
   const { currentTrack, status, setQueue } = usePlayerStore(
-    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, setQueue: s.setQueue }))
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, setQueue: s.setQueue })),
   );
   const motionSafe = useMotionSafe();
 
-  const isRanksMode = current.entityId === 'ranks';
-
   const [region, setRegion] = useState<ChartRegion>('lk');
-  const [tab, setTab] = useState<ChartTab>(isRanksMode ? 'wrapped' : 'top100');
-
+  const [tab, setTab] = useState<RanksTab>('wrapped');
   const [topSongs, setTopSongs] = useState<ChartSong[]>([]);
   const [topAlbums, setTopAlbums] = useState<ChartAlbum[]>([]);
-  const [fullTracks, setFullTracks] = useState<Track[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     stats.hydrate();
@@ -54,22 +61,17 @@ export const DiscoverPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    setTab(isRanksMode ? 'wrapped' : 'top100');
-  }, [isRanksMode]);
-
-  useEffect(() => {
+    if (tab === 'wrapped') return;
     let active = true;
     setLoading(true);
     void Promise.all([
       fetchTop100Songs(region, 60),
       fetchTopAlbums(region, 40),
-      fetchFullLengthChart('', 24),
     ])
-      .then(([songs, albums, full]) => {
+      .then(([songs, albums]) => {
         if (!active) return;
         setTopSongs(songs);
         setTopAlbums(albums);
-        setFullTracks(full);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -77,7 +79,7 @@ export const DiscoverPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [region]);
+  }, [region, tab]);
 
   const wrappedStats = useMemo(() => {
     const dbPlays = stats.totalPlays;
@@ -104,10 +106,9 @@ export const DiscoverPage: React.FC = () => {
 
   return (
     <div className="sn-oled-page">
-      {/* Large OLED Title + Profile Avatar */}
       <div className="sn-oled-hero-header">
         <div className="sn-oled-hero-header__left">
-          <h1 className="sn-oled-display-title">{isRanksMode ? 'Ranks' : 'Explore'}</h1>
+          <h1 className="sn-oled-display-title">Ranks</h1>
         </div>
         <button
           type="button"
@@ -122,102 +123,55 @@ export const DiscoverPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Wrapped Summary Card when in Ranks / Wrapped view */}
-      {isRanksMode && (
-        <section className="sn-oled-banner-card">
-          <div className="sn-oled-banner-card__top">
-            <span className="sn-oled-banner-card__badge" aria-hidden="true">
-              <span className="sn-oled-banner-card__badge-inner">
-                <Trophy size={15} />
-              </span>
+      <section className="sn-oled-banner-card">
+        <div className="sn-oled-banner-card__top">
+          <span className="sn-oled-banner-card__badge" aria-hidden="true">
+            <span className="sn-oled-banner-card__badge-inner">
+              <Trophy size={15} />
             </span>
-            <div className="sn-oled-banner-card__text">
-              <div className="sn-oled-banner-card__title">Your SONORA Wrapped &amp; Ranks</div>
-              <div className="sn-oled-banner-card__desc">
-                Top artist: <strong style={{ color: '#FFFFFF' }}>{wrappedStats.topArtist}</strong> ·{' '}
-                {wrappedStats.totalPlays} plays · {wrappedStats.likedCount} liked · {wrappedStats.deviceSongs} on phone
-              </div>
+          </span>
+          <div className="sn-oled-banner-card__text">
+            <div className="sn-oled-banner-card__title">Your SONORA Wrapped &amp; Ranks</div>
+            <div className="sn-oled-banner-card__desc">
+              Top artist: <strong style={{ color: '#FFFFFF' }}>{wrappedStats.topArtist}</strong> ·{' '}
+              {wrappedStats.totalPlays} plays · {wrappedStats.likedCount} liked · {wrappedStats.deviceSongs} on phone
             </div>
           </div>
-          <div className="sn-oled-banner-card__actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {topSongs.length > 0 && (
-              <button
-                type="button"
-                className="sn-oled-white-pill"
-                onClick={() => handlePlayTop100(0)}
-              >
-                Play Top Chart
-              </button>
-            )}
+        </div>
+        <div className="sn-oled-banner-card__actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {topSongs.length > 0 && (
             <button
               type="button"
-              className="sn-ny-btn sn-ny-btn--gold"
-              onClick={() => {
-                androidBridge.haptic();
-                useNewYearStore.getState().openReplayDeck();
-              }}
+              className="sn-oled-white-pill"
+              onClick={() => handlePlayTop100(0)}
             >
-              <Clock size={14} />
-              <span>2026 Replay</span>
+              Play Top Chart
             </button>
-          </div>
-        </section>
-      )}
-
-      {/* Explore Genre Moods Rail when in Explore mode */}
-      {!isRanksMode && fullTracks.length > 0 && (
-        <section className="sn-oled-section">
-          <div>
-            <h2 className="sn-oled-section__title">Trending Worldwide</h2>
-            <p className="sn-oled-section__eyebrow">100% FULL-LENGTH · ZERO PREVIEWS</p>
-          </div>
-          <div className="sn-oled-rail">
-            {fullTracks.slice(0, 10).map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                className="sn-oled-square-card"
-                onClick={() => {
-                  androidBridge.haptic();
-                  setQueue(fullTracks, idx, true);
-                }}
-              >
-                <div className="sn-oled-square-card__art">
-                  <Artwork src={item.artworkPath} alt={item.title} size={168} />
-                </div>
-                <span className="sn-oled-square-caption">{item.title}</span>
-                <span className="sn-oled-square-sub">{item.artistName}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Region Selector Strip (Defaults to Sri Lanka + Global + India + UK + Japan + Korea) */}
-      <div className="sn-chip-rail" role="group" aria-label="Chart region">
-        {CHART_REGIONS.map((r) => (
+          )}
           <button
-            key={r.id}
             type="button"
-            className={`sn-chip ${region === r.id ? 'sn-chip--active' : ''}`.trim()}
-            onClick={() => setRegion(r.id)}
+            className="sn-ny-btn sn-ny-btn--gold"
+            onClick={() => {
+              androidBridge.haptic();
+              useNewYearStore.getState().openReplayDeck();
+            }}
           >
-            {r.label}
+            <Clock size={14} />
+            <span>2026 Replay</span>
           </button>
-        ))}
-      </div>
+        </div>
+      </section>
 
-      {/* View Switcher */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <Tabs<ChartTab>
-          layoutId="charts-view-tabs"
+        <Tabs<RanksTab>
+          layoutId="ranks-view-tabs"
           value={tab}
           onChange={setTab}
-          ariaLabel="Chart sections"
+          ariaLabel="Ranks sections"
           options={[
+            { id: 'wrapped', label: 'Your Stats' },
             { id: 'top100', label: `Top Songs${topSongs.length ? ` (${topSongs.length})` : ''}` },
             { id: 'albums', label: `Albums${topAlbums.length ? ` (${topAlbums.length})` : ''}` },
-            { id: 'wrapped', label: 'Your Stats' },
           ]}
         />
         {tab === 'top100' && topSongs.length > 0 && (
@@ -232,7 +186,21 @@ export const DiscoverPage: React.FC = () => {
         )}
       </div>
 
-      {/* Ranked Full-Length Songs Leaderboard */}
+      {tab !== 'wrapped' && (
+        <div className="sn-chip-rail" role="group" aria-label="Chart region">
+          {CHART_REGIONS.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className={`sn-chip ${region === r.id ? 'sn-chip--active' : ''}`.trim()}
+              onClick={() => setRegion(r.id)}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {tab === 'top100' && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {loading && topSongs.length === 0 ? (
@@ -270,12 +238,7 @@ export const DiscoverPage: React.FC = () => {
                   <span className={`sn-chart-row__rank ${isTop3 ? 'sn-chart-row__rank--top' : ''}`.trim()}>
                     {String(song.rank).padStart(2, '0')}
                   </span>
-                  <Artwork
-                    src={song.artworkThumb}
-                    alt={song.title}
-                    size={50}
-                    eager={idx < 10}
-                  />
+                  <Artwork src={song.artworkThumb} alt={song.title} size={50} eager={idx < 10} />
                   <div className="sn-chart-row__meta">
                     <span className="sn-chart-row__title">{song.title}</span>
                     <span className="sn-chart-row__sub">
@@ -298,42 +261,22 @@ export const DiscoverPage: React.FC = () => {
         </section>
       )}
 
-      {/* Top Albums */}
       {tab === 'albums' && (
-        <section>
-          {topAlbums.length === 0 && !loading ? (
-            <EmptyState
-              icon={<Disc3 size={28} />}
-              title="No albums loaded"
-              description="Switch region or search for any album."
-            />
-          ) : (
-            <div className="sn-cat-cards-grid">
-              {topAlbums.map((al) => (
-                <button
-                  key={al.id}
-                  type="button"
-                  className="sn-oled-square-card"
-                  style={{ width: '100%' }}
-                  onClick={() => navigate('search', { query: `${al.title} ${al.artistName}` })}
-                >
-                  <div className="sn-oled-square-card__art" style={{ width: '100%', height: 'auto', aspectRatio: '1 / 1' }}>
-                    <Artwork src={al.artworkLarge ?? al.artworkThumb} alt={al.title} size={168} />
-                  </div>
-                  <span className="sn-oled-square-caption">
-                    #{al.rank} {al.title}
-                  </span>
-                  <span className="sn-oled-square-sub">{al.artistName}</span>
-                </button>
-              ))}
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 14 }}>
+          {topAlbums.map((al) => (
+            <div key={al.id} className="sn-oled-square-card">
+              <div className="sn-oled-square-card__art">
+                <Artwork src={al.artworkLarge ?? al.artworkThumb} alt={al.title} size="100%" />
+              </div>
+              <span className="sn-oled-square-caption">{al.title}</span>
+              <span className="sn-oled-square-sub">{al.artistName}</span>
             </div>
-          )}
+          ))}
         </section>
       )}
 
-      {/* Listening Insights (Mini-Wrapped) Dashboard backed by Room DB */}
       {tab === 'wrapped' && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 16 }} aria-label="Listening Insights">
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <SegmentedControl<'7' | '30' | '0'>
             ariaLabel="Stats timeframe"
             options={[

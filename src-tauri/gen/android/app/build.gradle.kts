@@ -41,8 +41,8 @@ android {
         applicationId = "app.sonora.desktop"
         minSdk = 30
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "606").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.6.6")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "607").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.6.7")
     }
 
     signingConfigs {

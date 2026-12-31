@@ -12,7 +12,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
 
 /**
- * Strict singleton wrapper around Media3 `SimpleCache` (default 1 GB, configurable 500MB–4GB).
+ * Strict singleton wrapper around Media3 `SimpleCache` (default 2 GB, configurable 500MB–4GB).
  * Guarantees at most one `SimpleCache` instance ever opens `cacheDir/sonora_audio_cache`.
  */
 @OptIn(UnstableApi::class)
@@ -21,7 +21,7 @@ object SonoraMediaCache {
     private const val CACHE_DIR_NAME = "sonora_audio_cache"
     private const val PREFS_NAME = "sonora_audio_prefs"
     private const val KEY_CACHE_CAP_MB = "audio_cache_cap_mb"
-    const val DEFAULT_CACHE_CAP_MB = 1024L
+    const val DEFAULT_CACHE_CAP_MB = 2048L
 
     private val ALLOWED_CAPS_MB = setOf(500L, 1024L, 2048L, 4096L)
 

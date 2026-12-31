@@ -445,7 +445,25 @@ export function useAudioSync(): void {
     window.addEventListener('sonora:android-full-snapshot', onAndroidFullSnapshot);
     window.addEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
     window.addEventListener('sonora:android-scan-result', onAndroidScan);
+    const onAndroidPlaylists = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ items?: Array<Record<string, unknown>> }>).detail;
+      if (!detail || !Array.isArray(detail.items)) return;
+      useLibraryStore.getState().applyNativePlaylists(
+        detail.items.map((p) => ({
+          id: String(p.id ?? ''),
+          name: String(p.name ?? 'Playlist'),
+          description: typeof p.description === 'string' ? p.description : '',
+          artworkPath: typeof p.artworkPath === 'string' ? p.artworkPath : null,
+          trackCount: Number(p.trackCount ?? 0),
+          totalDurationMs: Number(p.totalDurationMs ?? 0),
+          createdAt: typeof p.createdAt === 'number' ? p.createdAt : undefined,
+          updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : undefined,
+        }))
+      );
+    };
+
     window.addEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
+    window.addEventListener('sonora:android-playlists', onAndroidPlaylists);
     window.addEventListener('sonora:android-pinned-items', onAndroidPinnedItems);
     window.addEventListener('sonora:android-restore-result', onAndroidRestore);
 
@@ -472,6 +490,7 @@ export function useAudioSync(): void {
       window.removeEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
       window.removeEventListener('sonora:android-scan-result', onAndroidScan);
       window.removeEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
+      window.removeEventListener('sonora:android-playlists', onAndroidPlaylists);
       window.removeEventListener('sonora:android-pinned-items', onAndroidPinnedItems);
       window.removeEventListener('sonora:android-restore-result', onAndroidRestore);
     };

@@ -198,7 +198,7 @@ describe('SONORA v0.5.4 Apple Liquid Glass & Motion overhaul', () => {
     expect(seekSpy).toHaveBeenCalledWith(18000);
   });
 
-  it('renders edge-to-edge Liquid Glass bottom dock with 5 tabs and 2px mini-player progress hairline', () => {
+  it('renders edge-to-edge Liquid Glass bottom dock with 4 tabs and 2px mini-player progress hairline', () => {
     usePlayerStore.setState({
       currentTrack: SAMPLE_TRACK,
       queue: [SAMPLE_TRACK],
@@ -213,12 +213,11 @@ describe('SONORA v0.5.4 Apple Liquid Glass & Motion overhaul', () => {
     const navButtons = within(nav).getAllByRole('button');
     expect(navButtons.map((b) => b.textContent?.trim())).toEqual([
       'Home',
-      'Explore',
       'Library',
       'Friends',
       'Search',
     ]);
-    expect(container.querySelector('.sn-lg-edge-dock__slider')).toBeInTheDocument();
+    expect(container.querySelector('.sn-lg-edge-dock__slider')).not.toBeInTheDocument();
 
     const mini = screen.getByRole('region', { name: 'Mini player' });
     const progress = mini.querySelector('[data-mini-progress="true"]');

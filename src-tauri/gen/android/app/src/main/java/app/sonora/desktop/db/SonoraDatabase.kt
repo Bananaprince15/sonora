@@ -279,6 +279,12 @@ interface LikedSongDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: LikedSongEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<LikedSongEntity>)
+
+    @Query("UPDATE liked_songs SET artworkUrl = :artworkUrl WHERE canonicalId = :canonicalId")
+    suspend fun updateArtwork(canonicalId: String, artworkUrl: String)
+
     @Query("DELETE FROM liked_songs WHERE canonicalId = :canonicalId")
     suspend fun deleteById(canonicalId: String)
 
@@ -382,6 +388,77 @@ interface LyricsOffsetDao {
     suspend fun getAll(): List<LyricsOffsetEntity>
 }
 
+
+@Entity(tableName = "playlists")
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String,
+    val artworkUrl: String?,
+    val source: String,
+    val sourceUrl: String?,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "playlist_tracks",
+    primaryKeys = ["playlistId", "canonicalId"]
+)
+data class PlaylistTrackEntity(
+    val playlistId: String,
+    val canonicalId: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artworkUrl: String?,
+    val durationMs: Long,
+    val position: Int,
+    val addedAt: Long
+)
+
+data class PlaylistTrackCountRow(
+    val playlistId: String,
+    val trackCount: Int,
+    val totalDurationMs: Long
+)
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY updatedAt DESC")
+    suspend fun getAllPlaylists(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    suspend fun getPlaylistById(id: String): PlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylist(entity: PlaylistEntity)
+
+    @Query("UPDATE playlists SET name = :name, description = :description, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updatePlaylistMeta(id: String, name: String, description: String, updatedAt: Long)
+
+    @Query("UPDATE playlists SET artworkUrl = :artworkUrl, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updatePlaylistArtwork(id: String, artworkUrl: String, updatedAt: Long)
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun deletePlaylistById(id: String)
+
+    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
+    suspend fun getTracksForPlaylist(playlistId: String): List<PlaylistTrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTracks(tracks: List<PlaylistTrackEntity>)
+
+    @Query("UPDATE playlist_tracks SET artworkUrl = :artworkUrl WHERE playlistId = :playlistId AND canonicalId = :canonicalId")
+    suspend fun updateTrackArtwork(playlistId: String, canonicalId: String, artworkUrl: String)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun deleteTracksForPlaylist(playlistId: String)
+
+    @Query("SELECT playlistId, COUNT(*) AS trackCount, COALESCE(SUM(durationMs), 0) AS totalDurationMs FROM playlist_tracks GROUP BY playlistId")
+    suspend fun getTrackCounts(): List<PlaylistTrackCountRow>
+}
+
 @Database(
     entities = [
         CachedLyricsEntity::class,
@@ -392,9 +469,11 @@ interface LyricsOffsetDao {
         LyricsTranslationEntity::class,
         PlayHistoryEntity::class,
         DownloadedTrackEntity::class,
-        LyricsOffsetEntity::class
+        LyricsOffsetEntity::class,
+        PlaylistEntity::class,
+        PlaylistTrackEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
@@ -407,6 +486,7 @@ abstract class SonoraDatabase : RoomDatabase() {
     abstract fun playHistoryDao(): PlayHistoryDao
     abstract fun downloadedTrackDao(): DownloadedTrackDao
     abstract fun lyricsOffsetDao(): LyricsOffsetDao
+    abstract fun playlistDao(): PlaylistDao
 
     companion object {
         @Volatile
@@ -532,6 +612,41 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS playlists (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        source TEXT NOT NULL,
+                        sourceUrl TEXT,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS playlist_tracks (
+                        playlistId TEXT NOT NULL,
+                        canonicalId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        durationMs INTEGER NOT NULL,
+                        position INTEGER NOT NULL,
+                        addedAt INTEGER NOT NULL,
+                        PRIMARY KEY(playlistId, canonicalId)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -539,7 +654,7 @@ abstract class SonoraDatabase : RoomDatabase() {
                     SonoraDatabase::class.java,
                     "sonora_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }

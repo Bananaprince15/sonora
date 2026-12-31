@@ -193,12 +193,20 @@ object OfflineDownloadManager {
 
         val needsResolution = resolvedUrl.isEmpty() ||
             resolvedUrl.startsWith("itunes:") ||
+            resolvedUrl.startsWith("sp:") ||
+            resolvedUrl.startsWith("sonora://pending/") ||
             resolvedUrl.startsWith("remote:") ||
             (!resolvedUrl.startsWith("http://") && !resolvedUrl.startsWith("https://"))
 
         if (needsResolution) {
             val repo = RemoteAudioSourceRepository(context.applicationContext)
-            val resolvedResult = if (trackId.startsWith("itunes:") || resolvedUrl.startsWith("itunes:")) {
+            val resolvedResult = if (
+                trackId.startsWith("itunes:") ||
+                trackId.startsWith("sp:") ||
+                resolvedUrl.startsWith("itunes:") ||
+                resolvedUrl.startsWith("sp:") ||
+                resolvedUrl.startsWith("sonora://pending/")
+            ) {
                 repo.matchAndResolveOfficialTrack(
                     officialTrackId = trackId,
                     title = reqTrack.title,

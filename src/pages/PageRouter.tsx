@@ -2,7 +2,7 @@ import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useNavigationStore } from '@/stores/navigationStore';
 import type { AppRoute } from '@/types/domain';
-import { DiscoverPage } from './DiscoverPage';
+import { RanksPage } from './RanksPage';
 import { HomePage } from './HomePage';
 import { SearchPage } from './SearchPage';
 import {
@@ -39,7 +39,7 @@ import {
 const ROUTE_COMPONENTS: Record<AppRoute, React.FC> = {
   home: HomePage,
   search: SearchPage,
-  discover: DiscoverPage,
+  ranks: RanksPage,
   library: LibraryPage,
   'liked-songs': LikedSongsPage,
   'recently-played': RecentlyPlayedPage,

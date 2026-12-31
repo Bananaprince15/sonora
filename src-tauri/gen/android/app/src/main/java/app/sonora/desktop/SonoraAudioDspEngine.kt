@@ -34,7 +34,7 @@ class SonoraAudioDspEngine {
     private var bandsDb: FloatArray = FloatArray(10) { 0f }
     private var bassBoostDb: Float = 0f
     private var trebleBoostDb: Float = 0f
-    private var normalizationEnabled: Boolean = true
+    private var normalizationEnabled: Boolean = false
     private var preampDb: Float = 0f
     @Volatile
     private var limiterActiveFlag: Boolean = false

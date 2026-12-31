@@ -26,6 +26,8 @@ import androidx.core.content.FileProvider
 import app.sonora.desktop.db.LikedSongEntity
 import app.sonora.desktop.db.ListeningEventEntity
 import app.sonora.desktop.db.PinnedItemEntity
+import app.sonora.desktop.db.PlaylistEntity
+import app.sonora.desktop.db.PlaylistTrackEntity
 import app.sonora.desktop.db.SonoraDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,10 +58,12 @@ class SonoraAndroidBridge(
         """{"totalPlays":0,"totalListenedMs":0,"topTracks":[],"topArtists":[],"recentEvents":[]}"""
     private val cachedListeningStatsWindowMap = ConcurrentHashMap<Int, String>()
     @Volatile private var cachedCacheSummaryJson: String =
-        """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0,"streamCacheBytes":0,"cacheCapMb":500}"""
+        """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0,"streamCacheBytes":0,"cacheCapMb":2048}"""
     @Volatile private var cachedOfflineDownloadsJson: String = """{"items":[],"totalBytes":0}"""
     private val cachedOfflinePaths = ConcurrentHashMap<String, String>()
     private val cachedLyricsOffsets = ConcurrentHashMap<String, Long>()
+    @Volatile private var cachedPlaylistsJson: String = """{"ok":true,"items":[]}"""
+    private val cachedPlaylistTracksMap = ConcurrentHashMap<String, String>()
 
     private val audioRouteMonitor = SonoraAudioRouteMonitor(activity) { payload ->
         emitEventToWebView("sonora:android-audio-route", payload.toString())
@@ -100,6 +104,7 @@ class SonoraAndroidBridge(
             refreshOfflineDownloadsCacheAsync()
             refreshListeningStatsCacheAsync(emit = false)
             refreshCacheSummaryCacheAsync(emit = false)
+            refreshPlaylistsCacheAsync(emit = true)
             runCatching {
                 val offsets = SonoraDatabase.getInstance(activity.applicationContext).lyricsOffsetDao().getAll()
                 for (row in offsets) {
@@ -1638,7 +1643,7 @@ class SonoraAndroidBridge(
         cachedOfflinePaths.clear()
         cachedOfflineDownloadsJson = """{"items":[],"totalBytes":0}"""
         cachedCacheSummaryJson =
-            """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0,"streamCacheBytes":0,"cacheCapMb":500}"""
+            """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0,"streamCacheBytes":0,"cacheCapMb":2048}"""
         bridgeScope.launch(Dispatchers.IO) {
             try {
                 val ctx = activity.applicationContext
@@ -2106,7 +2111,7 @@ class SonoraAndroidBridge(
             }.toString()
         } catch (err: Throwable) {
             Log.e("SonoraBridge", "getAudioAdvancedPrefsJson failed", err)
-            """{"codecPref":"opus","skipSilenceEnabled":false,"usbBitPerfectEnabled":false,"normalizationEnabled":true,"cacheCapMb":1024,"sdkInt":${Build.VERSION.SDK_INT}}"""
+            """{"codecPref":"opus","skipSilenceEnabled":false,"usbBitPerfectEnabled":false,"normalizationEnabled":false,"cacheCapMb":2048,"sdkInt":${Build.VERSION.SDK_INT}}"""
         }
     }
 
@@ -2151,7 +2156,7 @@ class SonoraAndroidBridge(
             SonoraMediaCache.getCacheCapMb(activity.applicationContext)
         } catch (err: Throwable) {
             Log.e("SonoraBridge", "getAudioCacheCapMb failed", err)
-            1024L
+            2048L
         }
     }
 
@@ -2599,7 +2604,7 @@ class SonoraAndroidBridge(
                                     if (p.has("skipSilenceEnabled")) RemoteServerPrefs.setSkipSilenceEnabled(ctx, p.optBoolean("skipSilenceEnabled"))
                                     if (p.has("usbBitPerfectEnabled")) RemoteServerPrefs.setUsbBitPerfectEnabled(ctx, p.optBoolean("usbBitPerfectEnabled"))
                                     if (p.has("normalizationEnabled")) RemoteServerPrefs.setNormalizationEnabled(ctx, p.optBoolean("normalizationEnabled"))
-                                    if (p.has("cacheCapMb")) SonoraMediaCache.setCacheCapMb(ctx, p.optLong("cacheCapMb", 1024L))
+                                    if (p.has("cacheCapMb")) SonoraMediaCache.setCacheCapMb(ctx, p.optLong("cacheCapMb", 2048L))
                                     if (p.has("playbackMode")) RemoteServerPrefs.setPlaybackMode(ctx, p.optString("playbackMode"))
                                 }
 
@@ -2742,6 +2747,402 @@ class SonoraAndroidBridge(
                         put("error", err.localizedMessage ?: "Share failed")
                     }.toString()
                 )
+            }
+        }
+    }
+
+    private suspend fun buildPlaylistsJson(): String {
+        val dao = SonoraDatabase.getInstance(activity.applicationContext).playlistDao()
+        val lists = dao.getAllPlaylists()
+        val counts = dao.getTrackCounts().associateBy { it.playlistId }
+        val arr = JSONArray()
+        for (pl in lists) {
+            val stats = counts[pl.id]
+            arr.put(JSONObject().apply {
+                put("id", pl.id)
+                put("name", pl.name)
+                put("description", pl.description)
+                put("artworkPath", pl.artworkUrl ?: JSONObject.NULL)
+                put("source", pl.source)
+                put("sourceUrl", pl.sourceUrl ?: JSONObject.NULL)
+                put("trackCount", stats?.trackCount ?: 0)
+                put("totalDurationMs", stats?.totalDurationMs ?: 0L)
+                put("createdAt", pl.createdAt)
+                put("updatedAt", pl.updatedAt)
+            })
+        }
+        return JSONObject().apply {
+            put("ok", true)
+            put("items", arr)
+        }.toString()
+    }
+
+    private suspend fun buildPlaylistTracksJson(playlistId: String): String {
+        val rows = SonoraDatabase.getInstance(activity.applicationContext).playlistDao().getTracksForPlaylist(playlistId)
+        val arr = JSONArray()
+        for (r in rows) {
+            arr.put(JSONObject().apply {
+                put("id", r.canonicalId)
+                put("title", r.title)
+                put("artistName", r.artist)
+                put("albumTitle", r.album)
+                put("artworkPath", r.artworkUrl ?: JSONObject.NULL)
+                put("durationMs", r.durationMs)
+                put("position", r.position)
+                put("addedAt", r.addedAt)
+                put("sourceUri", "sonora://pending/${r.canonicalId}")
+                put("providerId", if (r.canonicalId.startsWith("sp:")) "spotify_import" else "remote_api")
+            })
+        }
+        return JSONObject().apply {
+            put("ok", true)
+            put("playlistId", playlistId)
+            put("items", arr)
+        }.toString()
+    }
+
+    private fun refreshPlaylistsCacheAsync(emit: Boolean) {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val fresh = buildPlaylistsJson()
+                val changed = fresh != cachedPlaylistsJson
+                cachedPlaylistsJson = fresh
+                if (emit && changed) {
+                    emitEventToWebView("sonora:android-playlists", fresh)
+                }
+            }
+        }
+    }
+
+    private fun refreshPlaylistTracksCacheAsync(playlistId: String, emit: Boolean) {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val fresh = buildPlaylistTracksJson(playlistId)
+                val prev = cachedPlaylistTracksMap.put(playlistId, fresh)
+                if (emit && prev != fresh) {
+                    emitEventToWebView("sonora:android-playlist-tracks", fresh)
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Keyless Spotify Importer & Native Room Playlists (v0.6.7)
+    // =========================================================================
+
+    @JavascriptInterface
+    fun importSpotifyLink(requestId: String, url: String) {
+        bridgeScope.launch(Dispatchers.IO) {
+            try {
+                val preview = SpotifyImporter.importFromLink(url)
+                emitEventToWebView("sonora:android-spotify-preview", preview.toJson(requestId))
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "importSpotifyLink failed", err)
+                emitEventToWebView(
+                    "sonora:android-spotify-preview",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", false)
+                        put("error", err.localizedMessage ?: "Failed to import Spotify link")
+                        put("tracks", JSONArray())
+                    }.toString()
+                )
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun pickSpotifyCsvFile(requestId: String) {
+        try {
+            activity.runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain")
+                        )
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.launchActivityForResult(intent) { result ->
+                        val uri = if (result?.resultCode == Activity.RESULT_OK) result.data?.data else null
+                        if (uri == null) {
+                            emitEventToWebView(
+                                "sonora:android-spotify-preview",
+                                JSONObject().apply {
+                                    put("requestId", requestId)
+                                    put("ok", false)
+                                    put("cancelled", true)
+                                    put("tracks", JSONArray())
+                                }.toString()
+                            )
+                            return@launchActivityForResult
+                        }
+                        bridgeScope.launch(Dispatchers.IO) {
+                            try {
+                                val fileName = runCatching {
+                                    activity.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                                        if (c.moveToFirst()) c.getString(0) else null
+                                    }
+                                }.getOrNull() ?: "Imported Playlist"
+                                val rawText = activity.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                                val preview = SpotifyImporter.parseCsvOrText(rawText, fileName)
+                                emitEventToWebView("sonora:android-spotify-preview", preview.toJson(requestId))
+                            } catch (err: Throwable) {
+                                Log.e("SonoraBridge", "pickSpotifyCsvFile parse failed", err)
+                                emitEventToWebView(
+                                    "sonora:android-spotify-preview",
+                                    JSONObject().apply {
+                                        put("requestId", requestId)
+                                        put("ok", false)
+                                        put("error", err.localizedMessage ?: "Failed to read file")
+                                        put("tracks", JSONArray())
+                                    }.toString()
+                                )
+                            }
+                        }
+                    }
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "pickSpotifyCsvFile launch failed", err)
+                    emitEventToWebView(
+                        "sonora:android-spotify-preview",
+                        JSONObject().apply {
+                            put("requestId", requestId)
+                            put("ok", false)
+                            put("error", err.localizedMessage ?: "Could not open file picker")
+                            put("tracks", JSONArray())
+                        }.toString()
+                    )
+                }
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "pickSpotifyCsvFile failed", err)
+        }
+    }
+
+    @JavascriptInterface
+    fun parseSpotifyCsvText(requestId: String, suggestedName: String, rawText: String) {
+        bridgeScope.launch(Dispatchers.IO) {
+            try {
+                val preview = SpotifyImporter.parseCsvOrText(rawText, suggestedName)
+                emitEventToWebView("sonora:android-spotify-preview", preview.toJson(requestId))
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "parseSpotifyCsvText failed", err)
+                emitEventToWebView(
+                    "sonora:android-spotify-preview",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", false)
+                        put("error", err.localizedMessage ?: "Failed to parse track list")
+                        put("tracks", JSONArray())
+                    }.toString()
+                )
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun saveSpotifyImport(requestId: String, payloadJson: String) {
+        bridgeScope.launch(Dispatchers.IO) {
+            try {
+                val obj = JSONObject(payloadJson)
+                val destination = obj.optString("destination", "playlist").ifBlank { "playlist" }
+                val name = obj.optString("name", "Imported Playlist").ifBlank { "Imported Playlist" }
+                val artworkUrl = obj.optString("artworkUrl", "").takeIf { it.isNotBlank() && it != "null" }
+                val sourceUrl = obj.optString("sourceUrl", "").takeIf { it.isNotBlank() && it != "null" }
+                val arr = obj.optJSONArray("tracks") ?: JSONArray()
+                val tracks = mutableListOf<SpotifyParsedTrack>()
+                for (i in 0 until arr.length()) {
+                    val t = arr.optJSONObject(i) ?: continue
+                    val title = t.optString("title", "").trim()
+                    if (title.isEmpty()) continue
+                    val cid = t.optString("canonicalId", "").trim().ifBlank { "sp:${title.hashCode()}" }
+                    tracks.add(
+                        SpotifyParsedTrack(
+                            canonicalId = cid,
+                            spotifyTrackId = t.optString("spotifyTrackId", "").takeIf { it.isNotBlank() && it != "null" },
+                            title = title,
+                            artist = t.optString("artist", "Unknown Artist").ifBlank { "Unknown Artist" },
+                            album = t.optString("album", "Single").ifBlank { "Single" },
+                            durationMs = t.optLong("durationMs", 0L).coerceAtLeast(0L),
+                            artworkUrl = t.optString("artworkUrl", "").takeIf { it.isNotBlank() && it != "null" }
+                        )
+                    )
+                }
+
+                val (playlistId, savedCount) = SpotifyImporter.saveImportedToLibrary(
+                    context = activity.applicationContext,
+                    destination = destination,
+                    playlistName = name,
+                    playlistArtworkUrl = artworkUrl,
+                    sourceUrl = sourceUrl,
+                    tracks = tracks
+                ) { saved, total ->
+                    emitEventToWebView(
+                        "sonora:android-spotify-save-progress",
+                        JSONObject().apply {
+                            put("requestId", requestId)
+                            put("saved", saved)
+                            put("total", total)
+                        }.toString()
+                    )
+                }
+
+                if (destination == "liked") {
+                    refreshLikedSongsCacheAsync(emit = true)
+                } else {
+                    if (!playlistId.isNullOrBlank()) {
+                        cachedPlaylistTracksMap[playlistId] = buildPlaylistTracksJson(playlistId)
+                    }
+                    val freshPl = buildPlaylistsJson()
+                    cachedPlaylistsJson = freshPl
+                    emitEventToWebView("sonora:android-playlists", freshPl)
+                }
+
+                emitEventToWebView(
+                    "sonora:android-spotify-save-result",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", true)
+                        put("destination", destination)
+                        put("playlistId", playlistId ?: JSONObject.NULL)
+                        put("savedCount", savedCount)
+                        put("name", name)
+                    }.toString()
+                )
+
+                // Non-blocking background artwork enrichment (max 3 concurrent iTunes queries)
+                SpotifyImporter.enrichImportedArtwork(
+                    context = activity.applicationContext,
+                    playlistId = playlistId,
+                    destination = destination,
+                    tracks = tracks
+                ) {
+                    if (destination == "liked") {
+                        refreshLikedSongsCacheAsync(emit = true)
+                    } else {
+                        refreshPlaylistsCacheAsync(emit = true)
+                        if (!playlistId.isNullOrBlank()) {
+                            refreshPlaylistTracksCacheAsync(playlistId, emit = true)
+                        }
+                    }
+                }
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "saveSpotifyImport failed", err)
+                emitEventToWebView(
+                    "sonora:android-spotify-save-result",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", false)
+                        put("error", err.localizedMessage ?: "Failed to save imported tracks")
+                    }.toString()
+                )
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun getNativePlaylistsJson(): String {
+        refreshPlaylistsCacheAsync(emit = true)
+        return cachedPlaylistsJson
+    }
+
+    @JavascriptInterface
+    fun getNativePlaylistTracksJson(playlistId: String): String {
+        val cleanId = playlistId.trim()
+        if (cleanId.isEmpty()) return """{"ok":true,"playlistId":"","items":[]}"""
+        refreshPlaylistTracksCacheAsync(cleanId, emit = true)
+        return cachedPlaylistTracksMap[cleanId]
+            ?: JSONObject().apply {
+                put("ok", true)
+                put("playlistId", cleanId)
+                put("items", JSONArray())
+            }.toString()
+    }
+
+    @JavascriptInterface
+    fun createNativePlaylist(name: String, description: String): String {
+        val cleanName = name.trim().ifBlank { "New Playlist" }
+        val id = "pl-${System.currentTimeMillis()}"
+        val now = System.currentTimeMillis()
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).playlistDao()
+                dao.upsertPlaylist(
+                    PlaylistEntity(
+                        id = id,
+                        name = cleanName,
+                        description = description.trim(),
+                        artworkUrl = null,
+                        source = "local",
+                        sourceUrl = null,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+                val fresh = buildPlaylistsJson()
+                cachedPlaylistsJson = fresh
+                emitEventToWebView("sonora:android-playlists", fresh)
+            }
+        }
+        return JSONObject().apply {
+            put("id", id)
+            put("name", cleanName)
+            put("description", description.trim())
+            put("trackCount", 0)
+            put("totalDurationMs", 0L)
+            put("createdAt", now)
+            put("updatedAt", now)
+        }.toString()
+    }
+
+    @JavascriptInterface
+    fun deleteNativePlaylist(playlistId: String) {
+        val cleanId = playlistId.trim()
+        if (cleanId.isEmpty()) return
+        cachedPlaylistTracksMap.remove(cleanId)
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).playlistDao()
+                dao.deleteTracksForPlaylist(cleanId)
+                dao.deletePlaylistById(cleanId)
+                val fresh = buildPlaylistsJson()
+                cachedPlaylistsJson = fresh
+                emitEventToWebView("sonora:android-playlists", fresh)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun addTrackToNativePlaylist(playlistId: String, trackJson: String) {
+        val cleanId = playlistId.trim()
+        if (cleanId.isEmpty()) return
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val o = JSONObject(trackJson)
+                val canonicalId = o.optString("id", "").trim()
+                if (canonicalId.isEmpty()) return@runCatching
+                val dao = SonoraDatabase.getInstance(activity.applicationContext).playlistDao()
+                val existing = dao.getTracksForPlaylist(cleanId)
+                val now = System.currentTimeMillis()
+                dao.upsertTracks(
+                    listOf(
+                        PlaylistTrackEntity(
+                            playlistId = cleanId,
+                            canonicalId = canonicalId,
+                            title = o.optString("title", "Untitled").ifBlank { "Untitled" },
+                            artist = o.optString("artistName", "Unknown Artist").ifBlank { "Unknown Artist" },
+                            album = o.optString("albumTitle", "Single").ifBlank { "Single" },
+                            artworkUrl = o.optString("artworkPath").takeIf { it.isNotBlank() && it != "null" },
+                            durationMs = o.optLong("durationMs", 0L).coerceAtLeast(0L),
+                            position = existing.size,
+                            addedAt = now
+                        )
+                    )
+                )
+                refreshPlaylistsCacheAsync(emit = true)
+                refreshPlaylistTracksCacheAsync(cleanId, emit = true)
             }
         }
     }

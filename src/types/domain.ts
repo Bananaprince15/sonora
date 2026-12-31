@@ -135,4 +135,4 @@ export type AppRoute =
   | 'settings-account'
   | 'about'
   | 'update-center'
-  | 'discover';
+  | 'ranks';

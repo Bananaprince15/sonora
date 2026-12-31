@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MobileNowPlayingSheet } from '@/components/mobile/MobileNowPlayingSheet';
-import { DiscoverPage } from '@/pages/DiscoverPage';
+import { RanksPage } from '@/pages/RanksPage';
 import { GeneralSettingsPage } from '@/pages/SettingsPages';
 import { prioritizeCompatibleJsStreams } from '@/services/remoteApi';
 import { useListeningStatsStore } from '@/stores/listeningStatsStore';
@@ -117,7 +117,8 @@ describe('SONORA v0.5.6 Audiophile Overhaul', () => {
     expect(screen.getByRole('tab', { name: '4 GB' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export JSON' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Import JSON' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Clear Audio Cache' })).toBeInTheDocument();
+    expect(screen.getByText('Clear Audio Cache')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Advanced'));
     fireEvent.click(screen.getByText('Diagnostics & Playback Inspector'));
@@ -163,10 +164,10 @@ describe('SONORA v0.5.6 Audiophile Overhaul', () => {
     });
 
     useNavigationStore.setState({
-      current: { route: 'discover', entityId: 'ranks' },
+      current: { route: 'ranks' },
     });
 
-    render(<DiscoverPage />);
+    render(<RanksPage />);
     expect(screen.getByText('Listening Streak')).toBeInTheDocument();
     const bars = document.querySelectorAll('[data-play-share-bar="true"]');
     expect(bars.length).toBe(2);

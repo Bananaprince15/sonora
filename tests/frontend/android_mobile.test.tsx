@@ -59,7 +59,7 @@ describe('SONORA Android Mobile & Global Streaming', () => {
     expect(screen.getByText(/Creator & Lead Developer/i)).toBeInTheDocument();
   });
 
-  it('renders OLED Liquid Glass 5-tab dock with Ranks moved to Home top bar', async () => {
+  it('renders OLED Liquid Glass 4-tab dock with Ranks moved to Home top bar', async () => {
     mockAndroidBridge();
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
 
@@ -67,7 +67,7 @@ describe('SONORA Android Mobile & Global Streaming', () => {
 
     expect(screen.getByRole('navigation', { name: /Mobile navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Explore' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Explore' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Library' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Friends' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
@@ -294,7 +294,7 @@ describe('SONORA Android Mobile & Global Streaming', () => {
       lyricsBytes: 256,
       lyricsCount: 2,
       streamCacheBytes: 0,
-      cacheCapMb: 1024,
+      cacheCapMb: 2048,
     });
     expect(androidBridge.clearAppCache()).toBe(true);
 

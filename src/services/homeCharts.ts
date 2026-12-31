@@ -12,9 +12,9 @@ const CHART_CACHE_PREFIX = 'sonora.home_charts.v2:';
 const BYP_CACHE_PREFIX = 'sonora.home_byp.v2:';
 
 export const CHART_REGIONS: readonly { value: ChartRegion; label: string }[] = [
+  { value: 'global', label: 'Global' },
   { value: 'lk', label: 'Sri Lanka' },
   { value: 'in', label: 'India' },
-  { value: 'us', label: 'Global' },
   { value: 'gb', label: 'UK' },
 ];
 
@@ -325,7 +325,8 @@ export function getCachedHomeCharts(
   region: ChartRegion,
   hideDjRemixes: boolean
 ): HomeChartsData | null {
-  const cacheKey = `${CHART_CACHE_PREFIX}${region}:${hideDjRemixes ? 'clean' : 'all'}`;
+  const normalizedRegion: ChartRegion = region === 'us' ? 'global' : region;
+  const cacheKey = `${CHART_CACHE_PREFIX}${normalizedRegion}:${hideDjRemixes ? 'clean' : 'all'}`;
   return readCachedCharts(cacheKey);
 }
 
@@ -461,7 +462,8 @@ export async function fetchHomeCharts(
   forceRefresh = false,
   signal?: AbortSignal
 ): Promise<HomeChartsData> {
-  const cacheKey = `${CHART_CACHE_PREFIX}${region}:${hideDjRemixes ? 'clean' : 'all'}`;
+  const normalizedRegion: ChartRegion = region === 'us' ? 'global' : region;
+  const cacheKey = `${CHART_CACHE_PREFIX}${normalizedRegion}:${hideDjRemixes ? 'clean' : 'all'}`;
   if (!forceRefresh) {
     const cached = readCachedCharts(cacheKey);
     if (cached && (cached.albums.length > 0 || cached.songs.length > 0)) {
@@ -474,7 +476,7 @@ export async function fetchHomeCharts(
   let source = 'itunes-rss';
   const blendedWith: ChartRegion[] = [];
 
-  if (region === 'us') {
+  if (normalizedRegion === 'global') {
     // True Global charts: primary Deezer worldwide chart, fallback 4-region Apple RSS RRF blend
     const dz = androidBridge.isAndroid()
       ? (await requestGlobalDeezerCharts()) ?? (await fetchDeezerGlobalChartsWeb(signal))
@@ -537,7 +539,7 @@ export async function fetchHomeCharts(
 
     // Thin-Region Smart Blend: supplement regions with fewer than 10 clean albums or songs
     if (albums.length < 10 || songs.length < 10) {
-      const fallbacks: ChartRegion[] = (['in', 'us', 'gb'] as ChartRegion[]).filter((cc) => cc !== region);
+      const fallbacks: ChartRegion[] = (['in', 'us', 'gb'] as ChartRegion[]).filter((cc) => cc !== normalizedRegion);
       for (const fb of fallbacks) {
         if (albums.length >= 10 && songs.length >= 10) break;
         const extra = await fetchRawRegionChart(fb, signal);

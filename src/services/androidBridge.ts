@@ -219,6 +219,15 @@ interface NativeAndroidInterface {
   setDeviceEqAutoSwitch?: (enabled: boolean) => string;
   saveDeviceEqProfile?: (routeKey: string, profileJson: string) => string;
   shareImageBase64?: (requestId: string, base64Png: string, title: string) => void;
+  importSpotifyLink?: (requestId: string, url: string) => void;
+  pickSpotifyCsvFile?: (requestId: string) => void;
+  parseSpotifyCsvText?: (requestId: string, suggestedName: string, rawText: string) => void;
+  saveSpotifyImport?: (requestId: string, payloadJson: string) => void;
+  getNativePlaylistsJson?: () => string;
+  getNativePlaylistTracksJson?: (playlistId: string) => string;
+  createNativePlaylist?: (name: string, description: string) => string;
+  deleteNativePlaylist?: (playlistId: string) => void;
+  addTrackToNativePlaylist?: (playlistId: string, trackJson: string) => void;
 }
 
 export type AudioOutputRouteKey = 'speaker' | 'bluetooth' | 'wired' | 'usb_dac';
@@ -1043,7 +1052,7 @@ export const androidBridge = {
         lyricsBytes: Number(parsed.lyricsBytes ?? 0),
         lyricsCount: Number(parsed.lyricsCount ?? 0),
         streamCacheBytes: Number(parsed.streamCacheBytes ?? 0),
-        cacheCapMb: Number(parsed.cacheCapMb ?? 1024),
+        cacheCapMb: Number(parsed.cacheCapMb ?? 2048),
       };
     } catch {
       return null;
@@ -1107,8 +1116,8 @@ export const androidBridge = {
         codecPref: p.codecPref === 'aac' ? 'aac' : 'opus',
         skipSilenceEnabled: Boolean(p.skipSilenceEnabled),
         usbBitPerfectEnabled: Boolean(p.usbBitPerfectEnabled),
-        normalizationEnabled: p.normalizationEnabled !== false,
-        cacheCapMb: Number(p.cacheCapMb ?? 1024),
+        normalizationEnabled: p.normalizationEnabled === true,
+        cacheCapMb: Number(p.cacheCapMb ?? 2048),
         sdkInt: Number(p.sdkInt ?? 0),
       };
     } catch {
@@ -1143,9 +1152,9 @@ export const androidBridge = {
   getAudioCacheCapMb(): number {
     try {
       const res = invokeNative('getAudioCacheCapMb');
-      return res.called && typeof res.value === 'number' && res.value > 0 ? res.value : 1024;
+      return res.called && typeof res.value === 'number' && res.value > 0 ? res.value : 2048;
     } catch {
-      return 1024;
+      return 2048;
     }
   },
 
@@ -1520,6 +1529,112 @@ export const androidBridge = {
   shareImageBase64(requestId: string, base64Png: string, title: string): boolean {
     try {
       return invokeNative('shareImageBase64', requestId, base64Png, title).called;
+    } catch {
+      return false;
+    }
+  },
+
+  importSpotifyLink(requestId: string, url: string): boolean {
+    try {
+      return invokeNative('importSpotifyLink', requestId, url).called;
+    } catch {
+      return false;
+    }
+  },
+
+  pickSpotifyCsvFile(requestId: string): boolean {
+    try {
+      return invokeNative('pickSpotifyCsvFile', requestId).called;
+    } catch {
+      return false;
+    }
+  },
+
+  parseSpotifyCsvText(requestId: string, suggestedName: string, rawText: string): boolean {
+    try {
+      return invokeNative('parseSpotifyCsvText', requestId, suggestedName, rawText).called;
+    } catch {
+      return false;
+    }
+  },
+
+  saveSpotifyImport(requestId: string, payload: Record<string, unknown>): boolean {
+    try {
+      return invokeNative('saveSpotifyImport', requestId, JSON.stringify(payload)).called;
+    } catch {
+      return false;
+    }
+  },
+
+  getNativePlaylists(): Array<{
+    id: string;
+    name: string;
+    description: string;
+    artworkPath?: string | null;
+    trackCount: number;
+    totalDurationMs: number;
+    createdAt: number;
+    updatedAt: number;
+  }> {
+    try {
+      const res = invokeNative('getNativePlaylistsJson');
+      if (res.called && res.value) {
+        const parsed = JSON.parse(res.value) as { items?: Array<Record<string, unknown>> };
+        if (Array.isArray(parsed.items)) {
+          return parsed.items.map((p) => ({
+            id: String(p.id ?? ''),
+            name: String(p.name ?? 'Playlist'),
+            description: String(p.description ?? ''),
+            artworkPath: typeof p.artworkPath === 'string' ? p.artworkPath : null,
+            trackCount: Number(p.trackCount ?? 0),
+            totalDurationMs: Number(p.totalDurationMs ?? 0),
+            createdAt: Number(p.createdAt ?? Date.now()),
+            updatedAt: Number(p.updatedAt ?? Date.now()),
+          }));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  },
+
+  getNativePlaylistTracks(playlistId: string): Array<Record<string, unknown>> {
+    try {
+      const res = invokeNative('getNativePlaylistTracksJson', playlistId);
+      if (res.called && res.value) {
+        const parsed = JSON.parse(res.value) as { items?: Array<Record<string, unknown>> };
+        return Array.isArray(parsed.items) ? parsed.items : [];
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  },
+
+  createNativePlaylist(name: string, description = ''): Record<string, unknown> | null {
+    try {
+      const res = invokeNative('createNativePlaylist', name, description);
+      if (res.called && res.value) {
+        return JSON.parse(res.value) as Record<string, unknown>;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  },
+
+  deleteNativePlaylist(playlistId: string): boolean {
+    try {
+      return invokeNative('deleteNativePlaylist', playlistId).called;
+    } catch {
+      return false;
+    }
+  },
+
+  addTrackToNativePlaylist(playlistId: string, track: Record<string, unknown>): boolean {
+    try {
+      return invokeNative('addTrackToNativePlaylist', playlistId, JSON.stringify(track)).called;
     } catch {
       return false;
     }

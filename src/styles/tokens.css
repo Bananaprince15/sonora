@@ -29,11 +29,11 @@
   --border-strong: rgba(255, 255, 255, 0.2);
   --glass-surface: rgba(255, 255, 255, 0.08);
   --glass-surface-strong: rgba(255, 255, 255, 0.12);
-  --glass-bg: rgba(18, 18, 22, 0.62);
-  --glass-dock-bg: rgba(18, 18, 22, 0.72);
-  --glass-blur: blur(12px) saturate(155%);
+  --glass-bg: rgba(16, 16, 20, 0.88);
+  --glass-dock-bg: rgba(14, 14, 18, 0.92);
+  --glass-blur: blur(10px) saturate(140%);
   --glass-player-card: rgba(255, 255, 255, 0.08);
-  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-border: rgba(255, 255, 255, 0.14);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 
   /* Crisp Pure White & Cool Secondary Typography */

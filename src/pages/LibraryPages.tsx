@@ -28,6 +28,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { AlbumDetailSheet } from '@/components/home/AlbumDetailSheet';
+import { SpotifyImportModal } from '@/components/library/SpotifyImportModal';
 import { EditorialDetailHeader } from '@/components/media/EditorialDetailHeader';
 import {
   Artwork,
@@ -75,6 +76,7 @@ export const LibraryPage: React.FC = React.memo(() => {
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudOpen, setCloudOpen] = useState(false);
+  const [spotifyImportOpen, setSpotifyImportOpen] = useState(false);
 
   const cloudEnabled = Boolean(
     androidBridge.isAndroid() && androidBridge.getOpenSubsonicConfig()?.enabled
@@ -371,12 +373,12 @@ export const LibraryPage: React.FC = React.memo(() => {
     {
       label: 'Wrapped',
       icon: <Clock size={21} />,
-      onClick: () => navigate('discover', { entityId: 'ranks' }),
+      onClick: () => navigate('ranks'),
     },
     {
-      label: 'Import playlist or Cloud',
+      label: 'Import from Spotify',
       icon: <ListPlus size={21} />,
-      onClick: () => navigate('settings-general'),
+      onClick: () => setSpotifyImportOpen(true),
     },
   ];
 
@@ -385,17 +387,31 @@ export const LibraryPage: React.FC = React.memo(() => {
       {/* Large Library Header + Profile Avatar */}
       <div className="sn-oled-hero-header">
         <h1 className="sn-oled-display-title">Library</h1>
-        <button
-          type="button"
-          className="sn-oled-avatar-btn"
-          aria-label="Open Settings"
-          onClick={() => {
-            androidBridge.haptic();
-            navigate('settings-general');
-          }}
-        >
-          <User size={19} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="sn-oled-avatar-btn"
+            aria-label="Import from Spotify"
+            title="Import from Spotify"
+            onClick={() => {
+              androidBridge.triggerHaptic('tick');
+              setSpotifyImportOpen(true);
+            }}
+          >
+            <Plus size={19} />
+          </button>
+          <button
+            type="button"
+            className="sn-oled-avatar-btn"
+            aria-label="Open Settings"
+            onClick={() => {
+              androidBridge.haptic();
+              navigate('settings-general');
+            }}
+          >
+            <User size={19} />
+          </button>
+        </div>
       </div>
 
       {/* Quick Offline Mode Toggle */}
@@ -948,6 +964,11 @@ export const LibraryPage: React.FC = React.memo(() => {
           {tab === 'playlists' && <PlaylistsSection viewMode={viewMode} filterQuery={filterQuery} showCreateButton={false} />}
         </section>
       )}
+
+      <SpotifyImportModal
+        open={spotifyImportOpen}
+        onClose={() => setSpotifyImportOpen(false)}
+      />
     </div>
   );
 });

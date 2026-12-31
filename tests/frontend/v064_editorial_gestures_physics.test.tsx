@@ -272,7 +272,7 @@ describe('SONORA v0.6.4 — Editorial Content, Gestures, Physics & Haptics', () 
     expect(useLibraryStore.getState().searchHistory.length).toBeLessThanOrEqual(8);
   });
 
-  it('renders 5-tab condensing dock, browse stage, and supports Mini-Player horizontal swipe-to-skip', () => {
+  it('renders 4-tab condensing dock, browse stage, and supports Mini-Player horizontal swipe-to-skip', () => {
     const { bridge } = installMockHapticBridge();
     const { container } = render(<MobileLayout />);
 
@@ -280,7 +280,6 @@ describe('SONORA v0.6.4 — Editorial Content, Gestures, Physics & Haptics', () 
     const tabs = within(nav).getAllByRole('button');
     expect(tabs.map((b) => b.textContent?.trim())).toEqual([
       'Home',
-      'Explore',
       'Library',
       'Friends',
       'Search',

@@ -14,7 +14,6 @@ import {
   ChevronLeft,
   FastForward,
   Home,
-  LayoutGrid,
   ListMusic,
   RefreshCw,
   Search,
@@ -44,7 +43,6 @@ import { SONORA_SPRING, SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motio
 
 const ROOT_DOCK_ROUTES = new Set<AppRoute>([
   'home',
-  'discover',
   'library',
   'friends-activity',
   'search',
@@ -350,15 +348,11 @@ export const MobileLayout: React.FC = () => {
         ? 'Library'
         : current.route === 'search'
           ? 'Search'
-          : current.route === 'discover'
-            ? current.entityId === 'ranks'
-              ? 'Ranks'
-              : 'Explore'
+          : current.route === 'ranks'
+            ? 'Ranks'
             : current.route === 'friends-activity'
               ? 'Friends'
               : SUBPAGE_TITLES[current.route] ?? 'SONORA';
-
-  const isExploreActive = current.route === 'discover' && current.entityId !== 'ranks';
 
   const dockTabs = useMemo(
     () => [
@@ -368,13 +362,6 @@ export const MobileLayout: React.FC = () => {
         active: current.route === 'home',
         icon: <Home size={20} fill={current.route === 'home' ? 'currentColor' : 'none'} />,
         onSelect: () => navigate('home'),
-      },
-      {
-        id: 'explore',
-        label: 'Explore',
-        active: isExploreActive,
-        icon: <LayoutGrid size={20} fill={isExploreActive ? 'currentColor' : 'none'} />,
-        onSelect: () => navigate('discover', { entityId: 'explore' }),
       },
       {
         id: 'library',
@@ -398,14 +385,8 @@ export const MobileLayout: React.FC = () => {
         onSelect: () => navigate('search'),
       },
     ],
-    [current.route, isExploreActive, navigate]
+    [current.route, navigate]
   );
-
-  const activeTabIndex = Math.max(
-    0,
-    dockTabs.findIndex((t) => t.active)
-  );
-  const hasActiveDockTab = dockTabs.some((t) => t.active);
 
   return (
     <LayoutGroup id="sonora-player-morph">
@@ -607,18 +588,6 @@ export const MobileLayout: React.FC = () => {
             aria-label="Mobile navigation"
           >
             <div className="sn-lg-edge-dock__track">
-              {hasActiveDockTab && (
-                <div
-                  className="sn-lg-edge-dock__slider"
-                  aria-hidden="true"
-                  style={{
-                    transform: `translateX(${activeTabIndex * 100}%)`,
-                  }}
-                >
-                  <div className="sn-lg-edge-dock__slider-inner" />
-                </div>
-              )}
-
               {dockTabs.map((tab) => (
                 <button
                   key={tab.id}

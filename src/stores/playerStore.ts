@@ -292,6 +292,8 @@ function loadSavedEqDsp(): {
   trebleBoostDb?: number;
   normalizationEnabled?: boolean;
   skipSilenceEnabled?: boolean;
+  crossfadeMs?: number;
+  gaplessEnabled?: boolean;
 } {
   if (typeof window === 'undefined') return {};
   try {
@@ -312,6 +314,9 @@ function loadSavedEqDsp(): {
         typeof parsed.normalizationEnabled === 'boolean' ? parsed.normalizationEnabled : undefined,
       skipSilenceEnabled:
         typeof parsed.skipSilenceEnabled === 'boolean' ? parsed.skipSilenceEnabled : undefined,
+      crossfadeMs: typeof parsed.crossfadeMs === 'number' ? parsed.crossfadeMs : undefined,
+      gaplessEnabled:
+        typeof parsed.gaplessEnabled === 'boolean' ? parsed.gaplessEnabled : undefined,
     };
   } catch {
     return {};
@@ -336,6 +341,8 @@ function pushDspToBackend(get: () => PlayerState): void {
           trebleBoostDb: s.trebleBoostDb,
           normalizationEnabled: s.normalizationEnabled,
           skipSilenceEnabled: s.skipSilenceEnabled,
+          crossfadeMs: s.crossfadeMs,
+          gaplessEnabled: s.gaplessEnabled,
         })
       );
     } catch {
@@ -454,9 +461,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   eqPreampDb: initialEqDsp.eqPreampDb ?? 0,
   bassBoostDb: initialEqDsp.bassBoostDb ?? 0,
   trebleBoostDb: initialEqDsp.trebleBoostDb ?? 0,
-  crossfadeMs: 0,
-  gaplessEnabled: true,
-  normalizationEnabled: true,
+  crossfadeMs: initialEqDsp.crossfadeMs ?? 9000,
+  gaplessEnabled: initialEqDsp.gaplessEnabled ?? true,
+  normalizationEnabled: initialEqDsp.normalizationEnabled ?? false,
   monoAudio: false,
   balance: 0,
   outputDevices: [{ id: 'default', name: 'System Default Output', isDefault: true }],

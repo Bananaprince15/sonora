@@ -25,6 +25,8 @@ import {
 } from '@/components/media/MediaPrimitives';
 import { TrackList } from '@/components/media/TrackList';
 import { Button, EmptyState, Input, Modal, Switch } from '@/components/ui';
+import { androidBridge } from '@/services/androidBridge';
+import { WEB_IMPORTED_TRACKS_PREFIX } from '@/services/spotifyImport';
 import { tauriClient } from '@/services/tauriClient';
 import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
@@ -81,6 +83,41 @@ export const PlaylistDetailPage: React.FC = () => {
     setEditName(playlist.name);
     setEditDesc(playlist.description);
     setEditPublic(playlist.isPublic);
+    const mapRaw = (items: Array<Record<string, unknown>>): TrackRecordIpc[] =>
+      items.map((raw) => ({
+        id: String(raw.id ?? ''),
+        sourcePath: String(raw.sourceUri ?? `sonora://pending/${String(raw.id ?? '')}`),
+        title: String(raw.title ?? 'Untitled'),
+        artistName: String(raw.artistName ?? 'Unknown Artist'),
+        albumTitle: String(raw.albumTitle ?? 'Single'),
+        artworkPath: typeof raw.artworkPath === 'string' ? raw.artworkPath : null,
+        durationMs: Number(raw.durationMs ?? 0),
+        bitrateKbps: null,
+        sampleRateHz: null,
+        bitDepth: null,
+        codec: 'opus',
+        fileFormat: 'opus',
+        fileSizeBytes: 0,
+        playCount: 0,
+        liked: false,
+        dateAdded: new Date().toISOString(),
+        explicit: false,
+        albumId: '',
+        artistId: '',
+      })) as unknown as TrackRecordIpc[];
+
+    if (androidBridge.isAndroid()) {
+      const initial = androidBridge.getNativePlaylistTracks(playlist.id);
+      if (initial.length > 0) setTracks(mapRaw(initial));
+      const onPlTracks = (evt: Event) => {
+        const d = (evt as CustomEvent<{ playlistId?: string; items?: Array<Record<string, unknown>> }>).detail;
+        if (!d || d.playlistId !== playlist.id || !Array.isArray(d.items)) return;
+        setTracks(mapRaw(d.items));
+      };
+      window.addEventListener('sonora:android-playlist-tracks', onPlTracks);
+      return () => window.removeEventListener('sonora:android-playlist-tracks', onPlTracks);
+    }
+
     if (tauriClient.isDesktop()) {
       void tauriClient.playlistGetTracks(playlist.id).then((r) => {
         if (r.ok) setTracks(r.data);
@@ -90,6 +127,17 @@ export const PlaylistDetailPage: React.FC = () => {
           if (r.ok) setRules(r.data);
         });
       }
+      return;
+    }
+
+    try {
+      const raw = window.localStorage.getItem(`${WEB_IMPORTED_TRACKS_PREFIX}${playlist.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
+        if (Array.isArray(parsed)) setTracks(mapRaw(parsed));
+      }
+    } catch {
+      // ignore
     }
   }, [playlist]);
 
