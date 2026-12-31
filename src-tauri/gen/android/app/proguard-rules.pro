@@ -46,3 +46,7 @@
 -dontwarn com.google.protobuf.**
 -dontwarn javax.script.**
 -dontwarn javax.annotation.**
+
+# Coil & WorkManager (Phase 1 Native Compose)
+-dontwarn coil.**
+-dontwarn androidx.work.**

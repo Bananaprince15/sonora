@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "liked_songs")
 data class LikedSongEntity(
@@ -182,6 +183,9 @@ interface PinnedItemDao {
     @Query("SELECT * FROM pinned_items ORDER BY position ASC, pinnedAt ASC")
     suspend fun getAll(): List<PinnedItemEntity>
 
+    @Query("SELECT * FROM pinned_items ORDER BY position ASC, pinnedAt ASC")
+    fun observeAll(): Flow<List<PinnedItemEntity>>
+
     @Query("SELECT COUNT(*) FROM pinned_items")
     suspend fun countAll(): Int
 
@@ -252,6 +256,9 @@ interface OfflineDownloadDao {
     @Query("SELECT * FROM offline_downloads ORDER BY downloadedAtMs DESC")
     suspend fun getAll(): List<OfflineDownloadEntity>
 
+    @Query("SELECT * FROM offline_downloads ORDER BY downloadedAtMs DESC")
+    fun observeAll(): Flow<List<OfflineDownloadEntity>>
+
     @Query("SELECT * FROM offline_downloads WHERE trackId = :trackId LIMIT 1")
     suspend fun getByTrackId(trackId: String): OfflineDownloadEntity?
 
@@ -272,6 +279,9 @@ interface OfflineDownloadDao {
 interface LikedSongDao {
     @Query("SELECT * FROM liked_songs ORDER BY likedAt DESC")
     suspend fun getAll(): List<LikedSongEntity>
+
+    @Query("SELECT * FROM liked_songs ORDER BY likedAt DESC")
+    fun observeAll(): Flow<List<LikedSongEntity>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM liked_songs WHERE canonicalId = :canonicalId)")
     suspend fun isLiked(canonicalId: String): Boolean
@@ -345,6 +355,9 @@ interface PlayHistoryDao {
     @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT 500")
     suspend fun getAllForBackup(): List<PlayHistoryEntity>
 
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 100): Flow<List<PlayHistoryEntity>>
+
     @Query("SELECT playedAt FROM play_history ORDER BY playedAt DESC LIMIT 1000")
     suspend fun getAllPlayedAtDesc(): List<Long>
 
@@ -356,6 +369,9 @@ interface PlayHistoryDao {
 interface DownloadedTrackDao {
     @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
     suspend fun getAll(): List<DownloadedTrackEntity>
+
+    @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
+    fun observeAll(): Flow<List<DownloadedTrackEntity>>
 
     @Query("SELECT * FROM downloaded_tracks WHERE canonicalId = :canonicalId LIMIT 1")
     suspend fun getById(canonicalId: String): DownloadedTrackEntity?
@@ -428,6 +444,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists ORDER BY updatedAt DESC")
     suspend fun getAllPlaylists(): List<PlaylistEntity>
 
+    @Query("SELECT * FROM playlists ORDER BY updatedAt DESC")
+    fun observeAllPlaylists(): Flow<List<PlaylistEntity>>
+
     @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
     suspend fun getPlaylistById(id: String): PlaylistEntity?
 
@@ -446,6 +465,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
     suspend fun getTracksForPlaylist(playlistId: String): List<PlaylistTrackEntity>
 
+    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
+    fun observeTracksForPlaylist(playlistId: String): Flow<List<PlaylistTrackEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<PlaylistTrackEntity>)
 
@@ -455,8 +477,14 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun deleteTracksForPlaylist(playlistId: String)
 
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND canonicalId = :canonicalId")
+    suspend fun deleteTrackFromPlaylist(playlistId: String, canonicalId: String)
+
     @Query("SELECT playlistId, COUNT(*) AS trackCount, COALESCE(SUM(durationMs), 0) AS totalDurationMs FROM playlist_tracks GROUP BY playlistId")
     suspend fun getTrackCounts(): List<PlaylistTrackCountRow>
+
+    @Query("SELECT playlistId, COUNT(*) AS trackCount, COALESCE(SUM(durationMs), 0) AS totalDurationMs FROM playlist_tracks GROUP BY playlistId")
+    fun observeTrackCounts(): Flow<List<PlaylistTrackCountRow>>
 }
 
 @Database(

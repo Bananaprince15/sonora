@@ -272,7 +272,10 @@ describe('v0.6.3 Production Hardening, Lifecycle Rehydration & R8 Safety', () =>
     expect(manifest).toContain('foregroundServiceType="mediaPlayback"');
 
     const mainActivity = fs.readFileSync(path.join(ANDROID_KT, 'MainActivity.kt'), 'utf8');
-    expect(mainActivity).toContain('onRenderProcessGone');
+    expect(mainActivity).toContain('enableEdgeToEdge');
+    expect(mainActivity).toContain('setContent');
+    expect(mainActivity).not.toContain('import android.webkit.WebView');
+    expect(mainActivity).not.toContain('TauriActivity');
 
     const widgetKt = fs.readFileSync(path.join(ANDROID_KT, 'SonoraWidgetProvider.kt'), 'utf8');
     const compactWidgetKt = fs.readFileSync(path.join(ANDROID_KT, 'SonoraCompactWidgetProvider.kt'), 'utf8');

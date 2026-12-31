@@ -1,0 +1,458 @@
+package app.sonora.desktop.viewmodel
+
+import android.app.Application
+import android.content.ComponentName
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import app.sonora.desktop.AndroidQueueTrack
+import app.sonora.desktop.OfflineDownloadManager
+import app.sonora.desktop.SonoraPlaybackCoordinator
+import app.sonora.desktop.SonoraPlaybackService
+import app.sonora.desktop.data.NativeTrackItem
+import app.sonora.desktop.data.SonoraPreferences
+import app.sonora.desktop.data.TrackDownloadWorker
+import app.sonora.desktop.db.LikedSongEntity
+import app.sonora.desktop.db.PinnedItemEntity
+import app.sonora.desktop.db.SonoraDatabase
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class SonoraRepeatMode(val wireName: String) {
+    OFF("off"),
+    ALL("all"),
+    ONE("one");
+
+    fun next(): SonoraRepeatMode = when (this) {
+        OFF -> ALL
+        ALL -> ONE
+        ONE -> OFF
+    }
+
+    companion object {
+        fun fromWire(raw: String?): SonoraRepeatMode = when (raw?.lowercase()) {
+            "all" -> ALL
+            "one" -> ONE
+            else -> OFF
+        }
+    }
+}
+
+/**
+ * Static/rare playback state. NEVER holds high-frequency `positionMs` so Home,
+ * Search, and Library experience 0 recompositions while music plays.
+ */
+data class PlaybackUiState(
+    val currentTrack: NativeTrackItem? = null,
+    val queue: List<NativeTrackItem> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: SonoraRepeatMode = SonoraRepeatMode.OFF,
+    val isLiked: Boolean = false,
+    val likedIds: Set<String> = emptySet(),
+    val pinnedIds: Set<String> = emptySet(),
+    val audioFormatSpec: String? = null,
+    val durationMs: Long = 0L,
+    val playbackError: String? = null,
+    val lastPlayedTrack: NativeTrackItem? = null
+)
+
+class PlaybackViewModel(application: Application) : AndroidViewModel(application) {
+    private val appCtx = application.applicationContext
+    private val db = SonoraDatabase.getInstance(appCtx)
+
+    private val _uiState = MutableStateFlow(PlaybackUiState())
+    val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    /** Strictly separated high-frequency position flow collected only inside leaf scrubbers/timers. */
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private val _openNowPlayingEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val openNowPlayingEvents: SharedFlow<Unit> = _openNowPlayingEvents.asSharedFlow()
+
+    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var tickerJob: Job? = null
+    private var lastPersistedTrackId: String? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _uiState.update { it.copy(isPlaying = isPlaying) }
+            updatePositionTicker(isPlaying)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val buffering = playbackState == Player.STATE_BUFFERING
+            _uiState.update { it.copy(isBuffering = buffering) }
+        }
+    }
+
+    init {
+        connectMediaController()
+        observeCoordinatorFlows()
+        observeLikedAndPinnedIds()
+        loadLastPlayedTrack()
+    }
+
+    private fun connectMediaController() {
+        try {
+            val token = SessionToken(appCtx, ComponentName(appCtx, SonoraPlaybackService::class.java))
+            val future = MediaController.Builder(appCtx, token).buildAsync()
+            controllerFuture = future
+            future.addListener({
+                val ctrl = runCatching { future.get() }.getOrNull() ?: return@addListener
+                mediaController = ctrl
+                ctrl.addListener(playerListener)
+                _positionMs.value = ctrl.currentPosition.coerceAtLeast(0L)
+                updatePositionTicker(ctrl.isPlaying)
+            }, ContextCompat.getMainExecutor(appCtx))
+        } catch (_: Throwable) {
+            controllerFuture = null
+        }
+    }
+
+    private fun loadLastPlayedTrack() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = SonoraPreferences.lastTrackJson(appCtx).firstOrNull() ?: return@launch
+            val track = NativeTrackItem.fromJsonString(raw) ?: return@launch
+            _uiState.update { it.copy(lastPlayedTrack = track) }
+        }
+    }
+
+    private fun observeLikedAndPinnedIds() {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.likedSongDao().observeAll().collect { rows ->
+                val ids = rows.map { it.canonicalId }.toSet()
+                _uiState.update { state ->
+                    val activeLiked = state.currentTrack?.canonicalId?.let { it in ids } ?: false
+                    state.copy(likedIds = ids, isLiked = activeLiked)
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.pinnedItemDao().observeAll().collect { rows ->
+                _uiState.update { it.copy(pinnedIds = rows.map { p -> p.itemId }.toSet()) }
+            }
+        }
+    }
+
+    private fun observeCoordinatorFlows() {
+        viewModelScope.launch(Dispatchers.IO) {
+            SonoraPlaybackCoordinator.fullSnapshotFlow.collect { raw ->
+                applyFullSnapshotJson(raw)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            SonoraPlaybackCoordinator.tickFlow.collect { raw ->
+                if (raw.isBlank()) return@collect
+                runCatching {
+                    val o = JSONObject(raw)
+                    val pos = o.optLong("p", 0L).coerceAtLeast(0L)
+                    val dur = o.optLong("t", 0L).coerceAtLeast(0L)
+                    val buf = o.optBoolean("buf", false)
+                    _positionMs.value = pos
+                    _uiState.update { state ->
+                        if (state.durationMs == dur && state.isBuffering == buf) state
+                        else state.copy(
+                            durationMs = if (dur > 0L) dur else state.durationMs,
+                            isBuffering = buf
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            SonoraPlaybackCoordinator.openNowPlayingFlow.collect {
+                _openNowPlayingEvents.tryEmit(Unit)
+            }
+        }
+    }
+
+    private fun applyFullSnapshotJson(raw: String) {
+        if (raw.isBlank()) return
+        runCatching {
+            val o = JSONObject(raw)
+            val currentObj = o.optJSONObject("currentTrack")
+            val currentTrack = currentObj?.let { parseTrackJson(it) }
+            val queueArr = o.optJSONArray("queue") ?: JSONArray()
+            val queue = buildList {
+                for (i in 0 until queueArr.length()) {
+                    val item = queueArr.optJSONObject(i) ?: continue
+                    parseTrackJson(item)?.let(::add)
+                }
+            }
+            val idx = o.optInt("currentIndex", o.optInt("queueIndex", -1))
+            val isPlaying = o.optBoolean("isPlaying", false) || o.optString("status") == "playing"
+            val isBuffering = o.optBoolean("isBuffering", false) || o.optString("status") == "buffering"
+            val shuffle = o.optBoolean("shuffleMode", o.optBoolean("shuffle", false))
+            val repeat = SonoraRepeatMode.fromWire(o.optString("repeatMode", "off"))
+            val dur = o.optLong("durationMs", currentTrack?.durationMs ?: 0L).coerceAtLeast(0L)
+            val pos = o.optLong("positionMs", 0L).coerceAtLeast(0L)
+            val formatSpec = o.optString("audioFormatSpec")
+                .ifBlank { o.optString("audioQualityLabel") }
+                .takeIf { it.isNotBlank() && it != "null" }
+            val err = o.optString("error").takeIf { it.isNotBlank() && it != "null" }
+
+            _positionMs.value = pos
+            _uiState.update { prev ->
+                val likedNow = currentTrack?.canonicalId?.let { it in prev.likedIds }
+                    ?: o.optBoolean("isLiked", false)
+                prev.copy(
+                    currentTrack = currentTrack,
+                    queue = queue,
+                    currentIndex = idx,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                    shuffleEnabled = shuffle,
+                    repeatMode = repeat,
+                    isLiked = likedNow,
+                    audioFormatSpec = formatSpec,
+                    durationMs = dur,
+                    playbackError = err,
+                    lastPlayedTrack = currentTrack ?: prev.lastPlayedTrack
+                )
+            }
+            updatePositionTicker(isPlaying)
+            if (currentTrack != null && currentTrack.canonicalId != lastPersistedTrackId) {
+                lastPersistedTrackId = currentTrack.canonicalId
+                viewModelScope.launch(Dispatchers.IO) {
+                    SonoraPreferences.saveLastTrack(appCtx, currentTrack.toJsonString())
+                }
+            }
+        }
+    }
+
+    private fun parseTrackJson(o: JSONObject): NativeTrackItem? {
+        val id = o.optString("id").ifBlank { o.optString("canonicalId") }.trim()
+        if (id.isEmpty()) return null
+        return NativeTrackItem(
+            canonicalId = id,
+            title = o.optString("title").ifBlank { "Untitled" },
+            artist = o.optString("artistName").ifBlank { o.optString("artist", "Unknown Artist") },
+            album = o.optString("albumTitle").ifBlank { o.optString("album", "Single") },
+            artworkUrl = o.optString("artworkPath").ifBlank { o.optString("artworkUrl") }
+                .takeIf { it.isNotBlank() && it != "null" },
+            durationMs = o.optLong("durationMs", 0L).coerceAtLeast(0L),
+            sourceType = o.optString("providerId", "catalog"),
+            streamRef = o.optString("sourceUri").takeIf { it.isNotBlank() && it != "null" }
+        )
+    }
+
+    private fun updatePositionTicker(isPlaying: Boolean) {
+        if (!isPlaying) {
+            tickerJob?.cancel()
+            tickerJob = null
+            return
+        }
+        if (tickerJob?.isActive == true) return
+        tickerJob = viewModelScope.launch {
+            while (isActive) {
+                val ctrl = mediaController
+                if (ctrl != null && ctrl.isPlaying) {
+                    _positionMs.value = ctrl.currentPosition.coerceAtLeast(0L)
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private suspend fun toQueueTrackWithOffline(track: NativeTrackItem): AndroidQueueTrack {
+        val offlineUri = runCatching { OfflineDownloadManager.getLocalAudioUri(appCtx, track.canonicalId) }.getOrNull()
+        return track.toAndroidQueueTrack(offlinePath = offlineUri)
+    }
+
+    fun playQueue(tracks: List<NativeTrackItem>, startIndex: Int = 0, autoPlay: Boolean = true) {
+        if (tracks.isEmpty()) return
+        val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
+        viewModelScope.launch(Dispatchers.IO) {
+            val queue = tracks.mapIndexed { idx, item ->
+                if (idx == safeIdx || idx == safeIdx + 1) toQueueTrackWithOffline(item)
+                else item.toAndroidQueueTrack()
+            }
+            SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = autoPlay) { svc ->
+                svc.loadQueueAndPlay(queue, safeIdx, autoPlay)
+            }
+        }
+    }
+
+    fun playTrack(track: NativeTrackItem) {
+        playQueue(listOf(track), 0, autoPlay = true)
+    }
+
+    fun playNext(track: NativeTrackItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val qTrack = toQueueTrackWithOffline(track)
+            SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+                svc.playNextInQueueInPlace(qTrack)
+            }
+            _toastEvents.tryEmit("Playing Next: ${track.title}")
+        }
+    }
+
+    fun addToQueue(track: NativeTrackItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val qTrack = toQueueTrackWithOffline(track)
+            SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+                svc.addTrackToQueueInPlace(qTrack)
+            }
+            _toastEvents.tryEmit("Added to Queue: ${track.title}")
+        }
+    }
+
+    fun removeFromQueue(index: Int) {
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.removeQueueItemInPlace(index)
+        }
+    }
+
+    fun togglePlayPause() {
+        val state = _uiState.value
+        if (state.currentTrack == null) {
+            resumeLastPlayed()
+            return
+        }
+        val target = !state.isPlaying
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = target) { svc ->
+            svc.playPause(target)
+        }
+    }
+
+    fun resumeLastPlayed() {
+        val last = _uiState.value.lastPlayedTrack ?: return
+        playTrack(last)
+    }
+
+    fun skipNext() {
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.skipNext()
+        }
+    }
+
+    fun skipPrevious() {
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.skipPrevious()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        _positionMs.value = clamped
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.seekToMs(clamped)
+        }
+    }
+
+    fun toggleShuffle() {
+        val next = !_uiState.value.shuffleEnabled
+        val repeat = _uiState.value.repeatMode
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setShuffleAndRepeat(next, repeat.wireName)
+        }
+    }
+
+    fun cycleRepeat() {
+        val next = _uiState.value.repeatMode.next()
+        val shuffle = _uiState.value.shuffleEnabled
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setShuffleAndRepeat(shuffle, next.wireName)
+        }
+    }
+
+    fun toggleLike(track: NativeTrackItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = db.likedSongDao()
+            val currentlyLiked = dao.isLiked(track.canonicalId)
+            val nextLiked = !currentlyLiked
+            if (nextLiked) {
+                dao.upsert(
+                    LikedSongEntity(
+                        canonicalId = track.canonicalId,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        artworkUrl = track.artworkUrl,
+                        durationMs = track.durationMs,
+                        collectionId = track.collectionId,
+                        sourceType = track.sourceType,
+                        streamRef = track.streamRef ?: "sonora://pending/${track.canonicalId}",
+                        likedAt = System.currentTimeMillis()
+                    )
+                )
+                _toastEvents.tryEmit("Saved to Liked Songs")
+            } else {
+                dao.deleteById(track.canonicalId)
+                _toastEvents.tryEmit("Removed from Liked Songs")
+            }
+            SonoraPlaybackCoordinator.service?.syncLikeStatusFromBridge(track.canonicalId, nextLiked)
+        }
+    }
+
+    fun togglePin(track: NativeTrackItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = db.pinnedItemDao()
+            val pinId = "track:${track.canonicalId}"
+            val existing = dao.getById(pinId)
+            if (existing != null) {
+                dao.deleteById(pinId)
+                _toastEvents.tryEmit("Unpinned ${track.title}")
+            } else {
+                val count = dao.countAll()
+                if (count >= 6) {
+                    _toastEvents.tryEmit("Pin limit reached (6 max)")
+                    return@launch
+                }
+                dao.upsert(
+                    PinnedItemEntity(
+                        pinId = pinId,
+                        itemType = "track",
+                        itemId = track.canonicalId,
+                        title = track.title,
+                        subtitle = track.artist,
+                        artworkUrl = track.artworkUrl,
+                        collectionId = track.collectionId,
+                        position = count,
+                        pinnedAt = System.currentTimeMillis()
+                    )
+                )
+                _toastEvents.tryEmit("Pinned to Library")
+            }
+        }
+    }
+
+    fun downloadTrack(track: NativeTrackItem) {
+        TrackDownloadWorker.enqueue(appCtx, track)
+        _toastEvents.tryEmit("Downloading ${track.title}")
+    }
+
+    override fun onCleared() {
+        tickerJob?.cancel()
+        mediaController?.removeListener(playerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        mediaController = null
+        controllerFuture = null
+        super.onCleared()
+    }
+}

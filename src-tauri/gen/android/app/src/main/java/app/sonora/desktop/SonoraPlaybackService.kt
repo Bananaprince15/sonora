@@ -64,6 +64,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -152,6 +154,11 @@ object SonoraPlaybackCoordinator {
         put("muted", false)
         put("error", JSONObject.NULL)
     }.toString()
+
+    /** Additive reactive flows for the native Jetpack Compose UI layer. */
+    val fullSnapshotFlow = MutableStateFlow(latestFullSnapshotJson)
+    val tickFlow = MutableStateFlow("")
+    val openNowPlayingFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
     fun getAdjustedFullSnapshotJson(): String {
         return try {
@@ -250,12 +257,14 @@ object SonoraPlaybackCoordinator {
     }
 
     fun emitTick(json: String) {
+        tickFlow.value = json
         tickListener?.invoke(json)
     }
 
     fun emitFullSnapshot(compactJson: String, fullJson: String) {
         latestSnapshotJson = compactJson
         latestFullSnapshotJson = fullJson
+        fullSnapshotFlow.value = fullJson
         snapshotListener?.invoke(compactJson)
         fullSnapshotListener?.invoke(fullJson)
     }
@@ -269,6 +278,7 @@ object SonoraPlaybackCoordinator {
     }
 
     fun emitOpenNowPlaying() {
+        openNowPlayingFlow.tryEmit(Unit)
         openNowPlayingListener?.invoke()
     }
 }

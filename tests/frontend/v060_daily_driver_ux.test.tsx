@@ -240,8 +240,13 @@ describe('SONORA v0.6.0 Daily-Driver UX & Ecosystem Upgrade (Phases 1–4)', () 
       path.join(androidRoot, 'java/app/sonora/desktop/MainActivity.kt'),
       'utf8',
     );
-    expect(mainAct).toContain('override val handleBackNavigation: Boolean = false');
-    expect(mainAct).toContain('window.__sonoraHandleBack');
+    expect(mainAct).toContain('setContent');
+    expect(mainAct).toContain('SonoraApp');
+    const sonoraApp = fs.readFileSync(
+      path.join(androidRoot, 'java/app/sonora/desktop/ui/SonoraApp.kt'),
+      'utf8',
+    );
+    expect(sonoraApp).toContain('BackHandler');
 
     const routeMon = fs.readFileSync(
       path.join(androidRoot, 'java/app/sonora/desktop/SonoraAudioRouteMonitor.kt'),

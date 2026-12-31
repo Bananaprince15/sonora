@@ -53,15 +53,16 @@ describe('SONORA v0.6.6 Background Playback & 120fps Performance', () => {
     expect(svc).toContain('put("buf",');
   });
 
-  it('wires MainActivity MediaController, hardware layer, debug-gated WebView debugging, and no stop/pause on background', () => {
+  it('wires PlaybackViewModel MediaController and ensures Compose MainActivity never pauses/stops service on background', () => {
     const act = read('src-tauri/gen/android/app/src/main/java/app/sonora/desktop/MainActivity.kt');
-    expect(act).toContain('MediaController.Builder(');
-    expect(act).toContain('SessionToken(');
-    expect(act).toContain('SonoraPlaybackService::class.java');
-    expect(act).toContain('LAYER_TYPE_HARDWARE');
-    expect(act).toContain('WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)');
+    const vm = read('src-tauri/gen/android/app/src/main/java/app/sonora/desktop/viewmodel/PlaybackViewModel.kt');
+    expect(vm).toContain('MediaController.Builder(');
+    expect(vm).toContain('SessionToken(');
+    expect(vm).toContain('SonoraPlaybackService::class.java');
+    expect(act).toContain('setContent');
+    expect(act).not.toContain('import android.webkit.WebView');
 
-    const onStopBody = act.slice(act.indexOf('override fun onStop()'), act.indexOf('fun setGyroEnabled'));
+    const onStopBody = act.slice(act.indexOf('override fun onStop()'), act.indexOf('override fun onDestroy()'));
     expect(onStopBody).not.toContain('pause(');
     expect(onStopBody).not.toContain('stopService');
 
