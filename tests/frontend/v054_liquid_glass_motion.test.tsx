@@ -189,7 +189,8 @@ describe('SONORA v0.5.4 Apple Liquid Glass & Motion overhaul', () => {
     const lines = screen.getAllByRole('listitem');
     expect(lines[0]).toHaveAttribute('aria-current', 'true');
     expect(lines[2]).toHaveAttribute('data-distance', '2');
-    expect(lines[2]?.getAttribute('style')).toContain('blur(1.8px)');
+    expect(lines[2]?.getAttribute('style')).toContain('filter: none');
+    expect(lines[2]?.getAttribute('style')).toContain('scale(0.975)');
     expect(container.querySelector('[data-interlude-dots="true"]')).toBeInTheDocument();
 
     // Tap-to-seek jumps immediately

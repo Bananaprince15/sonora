@@ -34,7 +34,7 @@ const OVERSCAN = 8;
  * Virtualized Spotify-style TrackList supporting tens of thousands of tracks,
  * drag-and-drop reordering, double-click/button playback, and right-click context menus.
  */
-export const TrackList: React.FC<TrackListProps> = ({
+export const TrackList: React.FC<TrackListProps> = React.memo(({
   tracks,
   draggable = false,
   showHeader = true,
@@ -399,4 +399,5 @@ export const TrackList: React.FC<TrackListProps> = ({
       )}
     </div>
   );
-};
+});
+TrackList.displayName = 'TrackList';

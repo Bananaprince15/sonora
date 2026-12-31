@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useState } from 'react';
 import {
   GripVertical,
@@ -35,15 +36,9 @@ export const EQ_PRESETS: Record<string, number[]> = {
 };
 
 export const QueuePage: React.FC = () => {
-  const {
-    queue,
-    queueIndex,
-    currentTrack,
-    setQueue,
-    removeFromQueue,
-    reorderQueue,
-    clearQueue,
-  } = usePlayerStore();
+  const { queue, queueIndex, currentTrack, setQueue, removeFromQueue, reorderQueue, clearQueue } = usePlayerStore(
+    useShallow((s) => ({ queue: s.queue, queueIndex: s.queueIndex, currentTrack: s.currentTrack, setQueue: s.setQueue, removeFromQueue: s.removeFromQueue, reorderQueue: s.reorderQueue, clearQueue: s.clearQueue }))
+  );
   const { createPlaylist, addTrackToPlaylist } = useLibraryStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -199,25 +194,9 @@ export const LyricsPage: React.FC = () => {
 };
 
 export const EqualizerPage: React.FC = () => {
-  const {
-    eqEnabled,
-    eqPresetName,
-    eqBandsDb,
-    eqPreampDb,
-    bassBoostDb,
-    trebleBoostDb,
-    crossfadeMs,
-    gaplessEnabled,
-    normalizationEnabled,
-    monoAudio,
-    balance,
-    setEqState,
-    setCrossfadeMs,
-    setGaplessEnabled,
-    setNormalizationEnabled,
-    setMonoAudio,
-    setBalance,
-  } = usePlayerStore();
+  const { eqEnabled, eqPresetName, eqBandsDb, eqPreampDb, bassBoostDb, trebleBoostDb, crossfadeMs, gaplessEnabled, normalizationEnabled, monoAudio, balance, setEqState, setCrossfadeMs, setGaplessEnabled, setNormalizationEnabled, setMonoAudio, setBalance } = usePlayerStore(
+    useShallow((s) => ({ eqEnabled: s.eqEnabled, eqPresetName: s.eqPresetName, eqBandsDb: s.eqBandsDb, eqPreampDb: s.eqPreampDb, bassBoostDb: s.bassBoostDb, trebleBoostDb: s.trebleBoostDb, crossfadeMs: s.crossfadeMs, gaplessEnabled: s.gaplessEnabled, normalizationEnabled: s.normalizationEnabled, monoAudio: s.monoAudio, balance: s.balance, setEqState: s.setEqState, setCrossfadeMs: s.setCrossfadeMs, setGaplessEnabled: s.setGaplessEnabled, setNormalizationEnabled: s.setNormalizationEnabled, setMonoAudio: s.setMonoAudio, setBalance: s.setBalance }))
+  );
   const { eqPresets, hydrateAll } = useLibraryStore();
   const pushToast = useUiStore((s) => s.pushToast);
 

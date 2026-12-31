@@ -20,7 +20,7 @@ export interface ArtworkProps {
   style?: React.CSSProperties;
 }
 
-export const Artwork: React.FC<ArtworkProps> = ({
+export const Artwork: React.FC<ArtworkProps> = React.memo(({
   src,
   alt,
   size,
@@ -86,7 +86,9 @@ export const Artwork: React.FC<ArtworkProps> = ({
         <img
           src={resolved}
           alt={alt}
-          loading={eager || sizeHint === 'thumb' ? 'eager' : 'lazy'}
+          width={typeof size === 'number' ? size : sizeHint === 'thumb' ? 56 : 200}
+          height={typeof size === 'number' ? size : sizeHint === 'thumb' ? 56 : 200}
+          loading={eager ? 'eager' : 'lazy'}
           decoding="async"
           data-letterbox-crop={shouldCropLetterbox ? 'true' : undefined}
           style={
@@ -101,7 +103,8 @@ export const Artwork: React.FC<ArtworkProps> = ({
       )}
     </div>
   );
-};
+});
+Artwork.displayName = 'Artwork';
 
 export interface PlayFabProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   size?: 'sm' | 'md' | 'lg';
@@ -139,7 +142,7 @@ export interface MediaCardProps {
   playLabel?: string;
 }
 
-export const MediaCard: React.FC<MediaCardProps> = ({
+export const MediaCard: React.FC<MediaCardProps> = React.memo(({
   title,
   subtitle,
   artworkSrc,
@@ -192,7 +195,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({
       <div className="sn-media-card__subtitle">{subtitle}</div>
     </motion.div>
   );
-};
+});
+MediaCard.displayName = 'MediaCard';
 
 export interface ShelfSectionProps {
   title: string;
@@ -231,7 +235,7 @@ export interface ShortcutTileProps {
   onPlay?: () => void;
 }
 
-export const ShortcutTile: React.FC<ShortcutTileProps> = ({
+export const ShortcutTile: React.FC<ShortcutTileProps> = React.memo(({
   title,
   artworkSrc,
   icon,
@@ -257,7 +261,7 @@ export const ShortcutTile: React.FC<ShortcutTileProps> = ({
         className="sn-shortcut-tile__art"
         style={accentBg ? { background: accentBg, color: '#FFFFFF' } : undefined}
       >
-        {resolved ? <img src={resolved} alt={title} loading="lazy" /> : icon ?? <Music2 size={22} />}
+        {resolved ? <img src={resolved} alt={title} width={56} height={56} loading="lazy" decoding="async" /> : icon ?? <Music2 size={22} />}
       </div>
       <span className="sn-shortcut-tile__label">{title}</span>
       {onPlay && (
@@ -273,7 +277,8 @@ export const ShortcutTile: React.FC<ShortcutTileProps> = ({
       )}
     </div>
   );
-};
+});
+ShortcutTile.displayName = 'ShortcutTile';
 
 export interface EntityHeaderProps {
   typeLabel: string;

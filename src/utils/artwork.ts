@@ -7,6 +7,61 @@ export type ArtworkSlot = 'thumb' | 'card' | 'full' | 'hero' | 'heroFallback';
 const HQ_ART_CACHE_KEY = 'sonora.hq_art.v1';
 const hqArtMemory = new Map<string, string>();
 let hqArtHydrated = false;
+const MAX_CONCURRENT_ARTWORK_UPGRADES = 3;
+let activeArtworkUpgrades = 0;
+const artworkUpgradeQueue: Array<() => void> = [];
+let artworkScrollPaused = false;
+let artworkScrollQuietTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Mark scrolling active to pause background iTunes artwork upgrade fetches briefly. */
+export function notifyArtworkScrollActivity(): void {
+  artworkScrollPaused = true;
+  if (artworkScrollQuietTimer !== null) {
+    clearTimeout(artworkScrollQuietTimer);
+  }
+  artworkScrollQuietTimer = setTimeout(() => {
+    artworkScrollPaused = false;
+    artworkScrollQuietTimer = null;
+    drainArtworkQueue();
+  }, 180);
+}
+
+export function isArtworkScrollPaused(): boolean {
+  return artworkScrollPaused;
+}
+
+function drainArtworkQueue(): void {
+  while (
+    activeArtworkUpgrades < MAX_CONCURRENT_ARTWORK_UPGRADES &&
+    !artworkScrollPaused &&
+    artworkUpgradeQueue.length > 0
+  ) {
+    const next = artworkUpgradeQueue.shift();
+    next?.();
+  }
+}
+
+function withArtworkUpgradeSlot<T>(task: () => Promise<T>, bypassScrollPause: boolean): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      activeArtworkUpgrades += 1;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeArtworkUpgrades = Math.max(0, activeArtworkUpgrades - 1);
+          drainArtworkQueue();
+        });
+    };
+    if (
+      activeArtworkUpgrades < MAX_CONCURRENT_ARTWORK_UPGRADES &&
+      (bypassScrollPause || !artworkScrollPaused)
+    ) {
+      run();
+    } else {
+      artworkUpgradeQueue.push(run);
+    }
+  });
+}
 
 function hydrateHqArtCache(): void {
   if (hqArtHydrated || typeof window === 'undefined') return;
@@ -70,8 +125,8 @@ function isJsdomEnv(): boolean {
 
 /**
  * Centralized high-resolution album artwork URL resolver mirrored with native `ArtworkUrlResolver.kt`.
- * - Apple/iTunes `mzstatic.com`: hero/full -> `1400x1400bb`, heroFallback -> `1200x1200bb`, card -> `600x600bb`, thumb -> `300x300bb`.
- * - OpenSubsonic `/rest/getCoverArt`: hero/full/heroFallback -> `size=1200`, card -> `size=600`, thumb -> `size=400`.
+ * - Apple/iTunes `mzstatic.com`: hero/full -> `1000x1000bb`, heroFallback -> `600x600bb`, card -> `400x400bb`, thumb -> `200x200bb`.
+ * - OpenSubsonic `/rest/getCoverArt`: hero/full/heroFallback -> `size=1000`, card -> `size=400`, thumb -> `size=200`.
  * - YouTube thumbnails: descending `maxresdefault.jpg` -> `sddefault.jpg` -> `hqdefault.jpg` with 4:3 letterbox detection.
  */
 export const ArtworkUrlResolver = {
@@ -127,12 +182,12 @@ export const ArtworkUrlResolver = {
     if (lower.includes('mzstatic.com')) {
       const appleDim =
         slot === 'hero' || slot === 'full'
-          ? '1400x1400bb'
+          ? '1000x1000bb'
           : slot === 'heroFallback'
-            ? '1200x1200bb'
+            ? '600x600bb'
             : slot === 'card'
-              ? '600x600bb'
-              : '300x300bb';
+              ? '400x400bb'
+              : '200x200bb';
       if (APPLE_DIM_BB_REGEX.test(trimmed)) {
         return trimmed.replace(APPLE_DIM_BB_REGEX, appleDim);
       }
@@ -145,10 +200,10 @@ export const ArtworkUrlResolver = {
     if (lower.includes('/rest/getcoverart')) {
       const targetSize =
         slot === 'hero' || slot === 'full' || slot === 'heroFallback'
-          ? 1200
+          ? 1000
           : slot === 'card'
-            ? 600
-            : 400;
+            ? 400
+            : 200;
       if (SUBSONIC_SIZE_REGEX.test(trimmed)) {
         return trimmed.replace(SUBSONIC_SIZE_REGEX, `$1${targetSize}`);
       }
@@ -171,7 +226,10 @@ export const ArtworkUrlResolver = {
     }
 
     if (slot === 'thumb' && lower.includes('/1000x1000.')) {
-      return trimmed.replace('/1000x1000.', '/300x300.');
+      return trimmed.replace('/1000x1000.', '/200x200.');
+    }
+    if (slot === 'card' && lower.includes('/1000x1000.')) {
+      return trimmed.replace('/1000x1000.', '/400x400.');
     }
 
     return trimmed;
@@ -221,29 +279,34 @@ export const ArtworkUrlResolver = {
     const term = `${cleanTitle} ${primaryArtist}`.trim();
     if (!term) return null;
 
-    try {
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=3`;
-      const resp = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!resp.ok) return null;
-      const data = (await resp.json()) as {
-        results?: Array<{ artworkUrl100?: string }>;
-      };
-      const art100 = data.results?.[0]?.artworkUrl100;
-      if (art100) {
-        const upgraded = ArtworkUrlResolver.resolve(art100, 'hero');
-        if (upgraded) {
-          hqArtMemory.set(key, upgraded);
-          persistHqArtCache();
-          return upgraded;
-        }
+    return withArtworkUpgradeSlot(async () => {
+      if (hqArtMemory.has(key)) {
+        return hqArtMemory.get(key) || null;
       }
-    } catch {
-      return null;
-    }
+      try {
+        const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=3`;
+        const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!resp.ok) return null;
+        const data = (await resp.json()) as {
+          results?: Array<{ artworkUrl100?: string }>;
+        };
+        const art100 = data.results?.[0]?.artworkUrl100;
+        if (art100) {
+          const upgraded = ArtworkUrlResolver.resolve(art100, 'hero');
+          if (upgraded) {
+            hqArtMemory.set(key, upgraded);
+            persistHqArtCache();
+            return upgraded;
+          }
+        }
+      } catch {
+        return null;
+      }
 
-    hqArtMemory.set(key, '');
-    persistHqArtCache();
-    return null;
+      hqArtMemory.set(key, '');
+      persistHqArtCache();
+      return null;
+    }, isJsdomEnv() && isMockedFetch);
   },
 
   clearCacheForTests(): void {

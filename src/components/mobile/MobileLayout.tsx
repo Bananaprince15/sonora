@@ -1,3 +1,6 @@
+import { LiveProgressFill } from '@/components/media/LiveTime';
+import { notifyArtworkScrollActivity } from '@/utils/artwork';
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
@@ -77,18 +80,9 @@ const SHEET_MORPH_SPRING = { type: 'spring' as const, stiffness: 320, damping: 3
 
 export const MobileLayout: React.FC = () => {
   const { current, navigate, goBack, canGoBack } = useNavigationStore();
-  const {
-    currentTrack,
-    status,
-    positionMs,
-    durationMs,
-    nativePalette,
-    playbackError,
-    togglePlayPause,
-    nextTrack,
-    previousTrack,
-    retryCurrentTrack,
-  } = usePlayerStore();
+  const { currentTrack, status, nativePalette, playbackError, togglePlayPause, nextTrack, previousTrack, retryCurrentTrack } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, nativePalette: s.nativePalette, playbackError: s.playbackError, togglePlayPause: s.togglePlayPause, nextTrack: s.nextTrack, previousTrack: s.previousTrack, retryCurrentTrack: s.retryCurrentTrack }))
+  );
   const { hydrateAll, refreshRecommendations } = useLibraryStore();
   const motionSafe = useMotionSafe();
 
@@ -200,6 +194,7 @@ export const MobileLayout: React.FC = () => {
 
   const handleScroll = (e: React.UIEvent<HTMLElement>) => {
     const el = e.currentTarget;
+    notifyArtworkScrollActivity();
     const nextTop = el.scrollTop;
     setScrolledY(nextTop);
 
@@ -271,7 +266,7 @@ export const MobileLayout: React.FC = () => {
     const dx = t.clientX - g.x;
     const dy = t.clientY - g.y;
     if (!g.locked) {
-      if (Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.5) {
         g.locked = 'x';
         g.dragged = true;
       } else if (dy < -10 && Math.abs(dy) > Math.abs(dx)) {
@@ -347,8 +342,6 @@ export const MobileLayout: React.FC = () => {
   const isPlaying = status === 'playing';
   const isRootRoute = ROOT_DOCK_ROUTES.has(current.route);
   const showStickyHeader = !isRootRoute || scrolledY > 56;
-  const progressPct =
-    durationMs > 0 ? Math.max(0, Math.min(100, (positionMs / durationMs) * 100)) : 0;
 
   const stickyTitle =
     current.route === 'home'
@@ -602,10 +595,7 @@ export const MobileLayout: React.FC = () => {
                   data-mini-progress="true"
                   aria-hidden="true"
                 >
-                  <div
-                    className="sn-lg-mini__progress-hairline-fill"
-                    style={{ width: `${progressPct}%` }}
-                  />
+                  <LiveProgressFill className="sn-lg-mini__progress-hairline-fill" />
                 </div>
               </motion.div>
             )}

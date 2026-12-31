@@ -1,9 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useLivePlaybackClock } from '@/hooks/useLivePlaybackClock';
 import { androidBridge } from '@/services/androidBridge';
 import { formatDuration } from '@/utils/format';
 
 export interface ExpandingScrubberProps {
-  positionMs: number;
+  /** Optional explicit position (used by static previews/tests). When omitted, driven imperatively via playbackTimeStore with 0 React re-renders. */
+  positionMs?: number;
   durationMs: number;
   onSeek: (positionMs: number) => void;
   disabled?: boolean;
@@ -23,15 +25,43 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
   disabled = false,
   centerSlot,
 }) => {
+  const isControlledPos = typeof positionMs === 'number';
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const rangeRef = useRef<HTMLInputElement | null>(null);
+  const elapsedRef = useRef<HTMLSpanElement | null>(null);
+  const remainRef = useRef<HTMLSpanElement | null>(null);
   const edgeHapticRef = useRef<'none' | 'start' | 'end'>('none');
+  const scrubbingRef = useRef(false);
+  const scrubMsRef = useRef(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
-  const [scrubMs, setScrubMs] = useState(0);
 
   const safeDuration = Math.max(0, durationMs);
-  const displayPos = isScrubbing ? scrubMs : Math.min(positionMs, safeDuration || positionMs);
-  const pct = safeDuration > 0 ? Math.max(0, Math.min(100, (displayPos / safeDuration) * 100)) : 0;
-  const remainingMs = Math.max(0, safeDuration - displayPos);
+
+  // Imperative paint: 0 React renders per frame while playing or scrubbing.
+  const paint = (ms: number) => {
+    const clamped = safeDuration > 0 ? Math.max(0, Math.min(safeDuration, ms)) : Math.max(0, ms);
+    const ratio = safeDuration > 0 ? clamped / safeDuration : 0;
+    if (fillRef.current) fillRef.current.style.transform = `scaleX(${ratio})`;
+    if (rangeRef.current) rangeRef.current.value = String(Math.round(clamped));
+    if (elapsedRef.current) elapsedRef.current.textContent = formatDuration(clamped);
+    if (remainRef.current) remainRef.current.textContent = `-${formatDuration(Math.max(0, safeDuration - clamped))}`;
+  };
+
+  useLivePlaybackClock({
+    active: !isControlledPos,
+    maxFps: 15,
+    onFrame: (ms) => {
+      if (scrubbingRef.current || isControlledPos) return;
+      paint(ms);
+    },
+  });
+
+  useEffect(() => {
+    if (!isControlledPos || scrubbingRef.current) return;
+    paint(positionMs ?? 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isControlledPos, positionMs, safeDuration]);
 
   const computeMsFromClientX = (clientX: number): number => {
     const el = trackRef.current;
@@ -60,19 +90,24 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
       // safe in synthetic/jsdom events
     }
     const nextMs = computeMsFromClientX(e.clientX);
-    setScrubMs(nextMs);
+    scrubMsRef.current = nextMs;
+    scrubbingRef.current = true;
+    paint(nextMs);
     setIsScrubbing(true);
     androidBridge.triggerHaptic('tick');
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isScrubbing || disabled) return;
-    setScrubMs(computeMsFromClientX(e.clientX));
+    const ms = computeMsFromClientX(e.clientX);
+    scrubMsRef.current = ms;
+    paint(ms);
   };
 
   const commitScrub = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
     if (!isScrubbing) return;
-    const finalMs = cancelled ? scrubMs : computeMsFromClientX(e.clientX);
+    const finalMs = cancelled ? scrubMsRef.current : computeMsFromClientX(e.clientX);
+    scrubbingRef.current = false;
     setIsScrubbing(false);
     if (!cancelled) {
       onSeek(finalMs);
@@ -95,29 +130,40 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
         onPointerCancel={(e) => commitScrub(e, true)}
       >
         <div className="sn-exp-scrub__track">
-          <div className="sn-exp-scrub__fill" style={{ width: `${pct}%` }} />
+          <div
+            ref={fillRef}
+            className="sn-exp-scrub__fill"
+            style={{
+              width: '100%',
+              transformOrigin: 'left center',
+              transform: `scaleX(${safeDuration > 0 && isControlledPos ? Math.max(0, Math.min(1, (positionMs ?? 0) / safeDuration)) : 0})`,
+              willChange: 'transform',
+            }}
+          />
         </div>
         <input
+          ref={rangeRef}
           type="range"
           className="sn-exp-scrub__range"
           aria-label="Seek track position"
           min={0}
           max={Math.max(1, safeDuration)}
-          value={Math.min(displayPos, Math.max(1, safeDuration))}
+          defaultValue={isControlledPos ? Math.round(Math.max(0, Math.min(safeDuration || (positionMs ?? 0), positionMs ?? 0))) : 0}
           disabled={disabled || safeDuration <= 0}
           onChange={(e) => {
             const val = Number(e.target.value);
-            if (!isScrubbing) onSeek(val);
-            else setScrubMs(val);
+            if (!scrubbingRef.current) onSeek(val);
           }}
         />
       </div>
 
       <div className="sn-exp-scrub__times">
-        <span className="sn-exp-scrub__time sn-tabular">{formatDuration(displayPos)}</span>
+        <span ref={elapsedRef} className="sn-exp-scrub__time sn-tabular">
+          {isControlledPos ? formatDuration(Math.max(0, Math.min(safeDuration || (positionMs ?? 0), positionMs ?? 0))) : '0:00'}
+        </span>
         <div className="sn-exp-scrub__center">{centerSlot}</div>
-        <span className="sn-exp-scrub__time sn-exp-scrub__time--right sn-tabular">
-          -{formatDuration(remainingMs)}
+        <span ref={remainRef} className="sn-exp-scrub__time sn-exp-scrub__time--right sn-tabular">
+          -{formatDuration(Math.max(0, safeDuration - (isControlledPos ? Math.max(0, Math.min(safeDuration, positionMs ?? 0)) : 0)))}
         </span>
       </div>
     </div>

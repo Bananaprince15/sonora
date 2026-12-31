@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
@@ -291,10 +292,12 @@ object SonoraRecommendationEngine {
                 }.toString()
 
             val info = getCachedStreamInfo(seedVideoId) ?: run {
-                val fetched = StreamInfo.getInfo(
-                    ServiceList.YouTube,
-                    "https://www.youtube.com/watch?v=$seedVideoId"
-                )
+                val fetched = OnDeviceYouTubeExtractor.newPipeSemaphore.withPermit {
+                    StreamInfo.getInfo(
+                        ServiceList.YouTube,
+                        "https://www.youtube.com/watch?v=$seedVideoId"
+                    )
+                }
                 cacheStreamInfo(seedVideoId, fetched)
                 fetched
             }
@@ -336,9 +339,11 @@ object SonoraRecommendationEngine {
                 val jobs = queries.filter { it.isNotBlank() }.take(4).map { q ->
                     async(Dispatchers.IO) {
                         try {
-                            val extractor = ServiceList.YouTube.getSearchExtractor(q)
-                            extractor.fetchPage()
-                            extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
+                            OnDeviceYouTubeExtractor.newPipeSemaphore.withPermit {
+                                val extractor = ServiceList.YouTube.getSearchExtractor(q)
+                                extractor.fetchPage()
+                                extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
+                            }
                         } catch (err: Throwable) {
                             Log.w(TAG, "Trending query failed '$q': ${err.message}")
                             emptyList()

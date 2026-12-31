@@ -18,7 +18,7 @@ const LEFT_THRESHOLD = 62;
 const MAX_LEFT_OFFSET = 104;
 const LONG_PRESS_MS = 420;
 
-export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
+export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = React.memo(({
   onPlayNext,
   onAddToQueue,
   onLongPress,
@@ -26,9 +26,11 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
   className = '',
   disabled = false,
 }) => {
-  const [offsetX, setOffsetX] = useState(0);
-  const [dragging, setDragging] = useState(false);
+  const [swipeStage, setSwipeStage] = useState<'idle' | 'next' | 'queue' | 'left'>('idle');
   const rowRef = useRef<HTMLDivElement | null>(null);
+  const fgRef = useRef<HTMLDivElement | null>(null);
+  const rightBgRef = useRef<HTMLDivElement | null>(null);
+  const leftBgRef = useRef<HTMLDivElement | null>(null);
   const offsetRef = useRef(0);
   const longPressTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
@@ -50,6 +52,21 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
 
   useEffect(() => clearLongPressTimer, []);
 
+  const applyVisualOffset = (dx: number, draggingNow: boolean) => {
+    const fg = fgRef.current;
+    if (fg) {
+      fg.style.transition = draggingNow ? 'none' : 'transform 240ms cubic-bezier(0.32, 1.18, 0.4, 1)';
+      fg.style.transform = dx !== 0 ? `translate3d(${dx}px, 0, 0)` : '';
+    }
+    if (rightBgRef.current) {
+      rightBgRef.current.style.opacity = dx > 4 ? String(Math.min(1, dx / SHORT_THRESHOLD)) : '0';
+      rightBgRef.current.style.backgroundColor = dx > DEEP_THRESHOLD ? '#30d158' : '#0a84ff';
+    }
+    if (leftBgRef.current) {
+      leftBgRef.current.style.opacity = dx < -4 ? String(Math.min(1, Math.abs(dx) / LEFT_THRESHOLD)) : '0';
+    }
+  };
+
   const handleStart = (x: number, y: number) => {
     if (disabled) return;
     clearLongPressTimer();
@@ -62,7 +79,7 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
       leftTicked: false,
       longPressed: false,
     };
-    setDragging(true);
+    applyVisualOffset(0, true);
 
     if (onLongPress) {
       longPressTimerRef.current = window.setTimeout(() => {
@@ -90,13 +107,14 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
     }
 
     if (!s.locked) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
         s.locked = 'y';
         offsetRef.current = 0;
-        setOffsetX(0);
+        applyVisualOffset(0, false);
+        setSwipeStage((prev) => (prev === 'idle' ? prev : 'idle'));
         return;
       }
-      if (Math.abs(dx) > 10) {
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.5) {
         s.locked = 'x';
       } else {
         return;
@@ -136,7 +154,16 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
     }
 
     offsetRef.current = nextOffset;
-    setOffsetX(nextOffset);
+    applyVisualOffset(nextOffset, true);
+    const nextVisualStage: 'idle' | 'next' | 'queue' | 'left' =
+      nextOffset > DEEP_THRESHOLD
+        ? 'queue'
+        : nextOffset >= SHORT_THRESHOLD
+          ? 'next'
+          : nextOffset < -4
+            ? 'left'
+            : 'idle';
+    setSwipeStage((prev) => (prev === nextVisualStage ? prev : nextVisualStage));
   };
 
   const handleEnd = () => {
@@ -145,10 +172,10 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
     const finalOffset = offsetRef.current;
     startRef.current = null;
     offsetRef.current = 0;
-    setDragging(false);
 
     if (!s || s.longPressed || s.locked !== 'x') {
-      setOffsetX(0);
+      applyVisualOffset(0, false);
+      setSwipeStage((prev) => (prev === 'idle' ? prev : 'idle'));
       return;
     }
 
@@ -165,12 +192,12 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
       androidBridge.triggerHaptic('confirm');
       onAddToQueue();
     }
-    setOffsetX(0);
+    applyVisualOffset(0, false);
+    setSwipeStage((prev) => (prev === 'idle' ? prev : 'idle'));
   };
 
-  const isDeepRight = offsetX > DEEP_THRESHOLD;
-  const swipeStageAttr =
-    isDeepRight ? 'queue' : offsetX >= SHORT_THRESHOLD ? 'next' : 'idle';
+  const isDeepRight = swipeStage === 'queue';
+  const swipeStageAttr = swipeStage === 'left' ? 'idle' : swipeStage;
 
   return (
     <div
@@ -196,38 +223,41 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
       onTouchEnd={handleEnd}
       onTouchCancel={handleEnd}
     >
-      {offsetX > 4 && (
-        <div
-          className={`sn-swipe-row__bg ${isDeepRight ? 'sn-swipe-row__bg--deep-queue' : 'sn-swipe-row__bg--next'}`}
-          aria-hidden="true"
-          style={{
-            opacity: Math.min(1, offsetX / SHORT_THRESHOLD),
-            backgroundColor: isDeepRight ? '#30d158' : '#0a84ff',
-          }}
-        >
-          {isDeepRight ? <ListPlus size={16} /> : <ListStart size={16} />}
-          <span>{isDeepRight ? 'Add to Queue' : 'Play Next'}</span>
-        </div>
-      )}
-      {offsetX < -4 && (
-        <div
-          className="sn-swipe-row__bg sn-swipe-row__bg--queue"
-          aria-hidden="true"
-          style={{ opacity: Math.min(1, Math.abs(offsetX) / LEFT_THRESHOLD) }}
-        >
-          <span>Add to Queue</span>
-          <ListPlus size={16} />
-        </div>
-      )}
       <div
+        ref={rightBgRef}
+        className={`sn-swipe-row__bg ${isDeepRight ? 'sn-swipe-row__bg--deep-queue' : 'sn-swipe-row__bg--next'}`}
+        aria-hidden="true"
+        style={{
+          opacity: swipeStage === 'next' || swipeStage === 'queue' ? 1 : 0,
+          backgroundColor: isDeepRight ? '#30d158' : '#0a84ff',
+          pointerEvents: 'none',
+        }}
+      >
+        {isDeepRight ? <ListPlus size={16} /> : <ListStart size={16} />}
+        <span>{isDeepRight ? 'Add to Queue' : 'Play Next'}</span>
+      </div>
+      <div
+        ref={leftBgRef}
+        className="sn-swipe-row__bg sn-swipe-row__bg--queue"
+        aria-hidden="true"
+        style={{
+          opacity: swipeStage === 'left' ? 1 : 0,
+          pointerEvents: 'none',
+        }}
+      >
+        <span>Add to Queue</span>
+        <ListPlus size={16} />
+      </div>
+      <div
+        ref={fgRef}
         className="sn-swipe-row__fg"
         style={{
-          transform: offsetX !== 0 ? `translate3d(${offsetX}px, 0, 0)` : undefined,
-          transition: dragging ? 'none' : 'transform 240ms cubic-bezier(0.32, 1.18, 0.4, 1)',
+          transition: 'transform 240ms cubic-bezier(0.32, 1.18, 0.4, 1)',
         }}
       >
         {children}
       </div>
     </div>
   );
-};
+});
+SwipeableTrackRow.displayName = 'SwipeableTrackRow';

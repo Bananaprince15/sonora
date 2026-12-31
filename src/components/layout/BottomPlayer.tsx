@@ -1,3 +1,5 @@
+import { usePlaybackPositionMs } from '@/hooks/usePlaybackPosition';
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -30,30 +32,9 @@ import { useMotionSafe } from '@/utils/motion';
 const SPEED_STEPS = [0.75, 1.0, 1.25, 1.5, 2.0];
 
 export const BottomPlayer: React.FC = () => {
-  const {
-    currentTrack,
-    status,
-    positionMs,
-    durationMs,
-    volume,
-    muted,
-    shuffle,
-    repeatMode,
-    playbackSpeed,
-    outputDevices,
-    selectedDeviceId,
-    togglePlayPause,
-    nextTrack,
-    previousTrack,
-    seek,
-    setVolume,
-    toggleMute,
-    toggleShuffle,
-    cycleRepeat,
-    setPlaybackSpeed,
-    setSelectedDeviceId,
-    toggleCurrentTrackLike,
-  } = usePlayerStore();
+  const { currentTrack, status, durationMs, volume, muted, shuffle, repeatMode, playbackSpeed, outputDevices, selectedDeviceId, togglePlayPause, nextTrack, previousTrack, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, setPlaybackSpeed, setSelectedDeviceId, toggleCurrentTrackLike } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, durationMs: s.durationMs, volume: s.volume, muted: s.muted, shuffle: s.shuffle, repeatMode: s.repeatMode, playbackSpeed: s.playbackSpeed, outputDevices: s.outputDevices, selectedDeviceId: s.selectedDeviceId, togglePlayPause: s.togglePlayPause, nextTrack: s.nextTrack, previousTrack: s.previousTrack, seek: s.seek, setVolume: s.setVolume, toggleMute: s.toggleMute, toggleShuffle: s.toggleShuffle, cycleRepeat: s.cycleRepeat, setPlaybackSpeed: s.setPlaybackSpeed, setSelectedDeviceId: s.setSelectedDeviceId, toggleCurrentTrackLike: s.toggleCurrentTrackLike }))
+  );
 
   const { rightSidebarOpen, rightSidebarTab, toggleRightSidebar, setPlayerViewMode } = useLayoutStore();
   const navigate = useNavigationStore((s) => s.navigate);
@@ -81,6 +62,7 @@ export const BottomPlayer: React.FC = () => {
 
   const isPlaying = status === 'playing';
   const effectiveVolume = muted ? 0 : Math.round(volume * 100);
+  const positionMs = usePlaybackPositionMs();
   const progressPct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
   const VolumeIcon =

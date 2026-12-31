@@ -1,3 +1,4 @@
+import { getLivePositionNow } from '@/hooks/usePlaybackPosition';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BottomPlayer } from '@/components/layout/BottomPlayer';
 import { CreatePlaylistModal } from '@/components/layout/CreatePlaylistModal';
@@ -79,7 +80,7 @@ export const MainLayout: React.FC = () => {
       const p = usePlayerStore.getState();
       void tauriClient.playbackSaveState({
         currentTrackId: p.currentTrack?.id ?? null,
-        positionMs: p.positionMs,
+        positionMs: getLivePositionNow(),
         volume: p.volume,
         muted: p.muted,
         shuffle: p.shuffle,

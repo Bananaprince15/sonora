@@ -1,3 +1,5 @@
+import { getLivePositionNow } from '@/hooks/usePlaybackPosition';
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useState } from 'react';
 import { Copy, LogOut, Radio, Save, Users } from 'lucide-react';
 import { EntityHeader, MediaCard, ShelfSection } from '@/components/media/MediaPrimitives';
@@ -116,15 +118,9 @@ export const FriendsActivityPage: React.FC = () => {
   const currentUser = useLibraryStore((s) => s.currentUser);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const {
-    currentTrack,
-    status,
-    positionMs,
-    setTrack,
-    setStatus,
-    seek,
-    togglePlayPause,
-  } = usePlayerStore();
+  const { currentTrack, status, setTrack, setStatus, seek, togglePlayPause } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, setTrack: s.setTrack, setStatus: s.setStatus, seek: s.seek, togglePlayPause: s.togglePlayPause }))
+  );
 
   const {
     role,
@@ -151,7 +147,7 @@ export const FriendsActivityPage: React.FC = () => {
       hostName: currentUser.displayName,
       track: currentTrack,
       isPlaying: status === 'playing',
-      positionMs,
+      positionMs: getLivePositionNow(),
     });
     const timer = window.setInterval(() => {
       const p = usePlayerStore.getState();
@@ -159,7 +155,7 @@ export const FriendsActivityPage: React.FC = () => {
         hostName: currentUser.displayName,
         track: p.currentTrack,
         isPlaying: p.status === 'playing',
-        positionMs: p.positionMs,
+        positionMs: getLivePositionNow(),
       });
     }, 3000);
     return () => window.clearInterval(timer);
@@ -174,7 +170,7 @@ export const FriendsActivityPage: React.FC = () => {
       setTrack(payload.track, payload.isPlaying);
       window.setTimeout(() => seek(adjustedMs), 250);
     } else {
-      if (Math.abs(cur.positionMs - adjustedMs) > 2500) {
+      if (Math.abs(getLivePositionNow() - adjustedMs) > 2500) {
         seek(adjustedMs);
       }
       if (payload.isPlaying && cur.status !== 'playing') {

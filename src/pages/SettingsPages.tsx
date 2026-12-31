@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -160,23 +161,9 @@ export const GeneralSettingsPage: React.FC = () => {
     updateUiPrefs,
     pushToast,
   } = useUiStore();
-  const {
-    normalizationEnabled,
-    setNormalizationEnabled,
-    gaplessEnabled,
-    setGaplessEnabled,
-    skipSilenceEnabled,
-    setSkipSilenceEnabled,
-    crossfadeMs,
-    setCrossfadeMs,
-    eqEnabled,
-    eqPresetName,
-    eqBandsDb,
-    bassBoostDb,
-    limiterActive,
-    audioQualityLabel,
-    setQueue,
-  } = usePlayerStore();
+  const { normalizationEnabled, setNormalizationEnabled, gaplessEnabled, setGaplessEnabled, skipSilenceEnabled, setSkipSilenceEnabled, crossfadeMs, setCrossfadeMs, eqEnabled, eqPresetName, eqBandsDb, bassBoostDb, limiterActive, audioQualityLabel, setQueue } = usePlayerStore(
+    useShallow((s) => ({ normalizationEnabled: s.normalizationEnabled, setNormalizationEnabled: s.setNormalizationEnabled, gaplessEnabled: s.gaplessEnabled, setGaplessEnabled: s.setGaplessEnabled, skipSilenceEnabled: s.skipSilenceEnabled, setSkipSilenceEnabled: s.setSkipSilenceEnabled, crossfadeMs: s.crossfadeMs, setCrossfadeMs: s.setCrossfadeMs, eqEnabled: s.eqEnabled, eqPresetName: s.eqPresetName, eqBandsDb: s.eqBandsDb, bassBoostDb: s.bassBoostDb, limiterActive: s.limiterActive, audioQualityLabel: s.audioQualityLabel, setQueue: s.setQueue }))
+  );
   const { currentUser, playlists, likedSongs } = useLibraryStore();
   const folders = useLibraryOrgStore((s) => s.folders);
   const {
@@ -2473,23 +2460,9 @@ export const GeneralSettingsPage: React.FC = () => {
 };
 
 export const AudioSettingsPage: React.FC = () => {
-  const {
-    volume,
-    crossfadeMs,
-    gaplessEnabled,
-    normalizationEnabled,
-    monoAudio,
-    playbackSpeed,
-    outputDevices,
-    selectedDeviceId,
-    setVolume,
-    setCrossfadeMs,
-    setGaplessEnabled,
-    setNormalizationEnabled,
-    setMonoAudio,
-    setPlaybackSpeed,
-    setSelectedDeviceId,
-  } = usePlayerStore();
+  const { volume, crossfadeMs, gaplessEnabled, normalizationEnabled, monoAudio, playbackSpeed, outputDevices, selectedDeviceId, setVolume, setCrossfadeMs, setGaplessEnabled, setNormalizationEnabled, setMonoAudio, setPlaybackSpeed, setSelectedDeviceId } = usePlayerStore(
+    useShallow((s) => ({ volume: s.volume, crossfadeMs: s.crossfadeMs, gaplessEnabled: s.gaplessEnabled, normalizationEnabled: s.normalizationEnabled, monoAudio: s.monoAudio, playbackSpeed: s.playbackSpeed, outputDevices: s.outputDevices, selectedDeviceId: s.selectedDeviceId, setVolume: s.setVolume, setCrossfadeMs: s.setCrossfadeMs, setGaplessEnabled: s.setGaplessEnabled, setNormalizationEnabled: s.setNormalizationEnabled, setMonoAudio: s.setMonoAudio, setPlaybackSpeed: s.setPlaybackSpeed, setSelectedDeviceId: s.setSelectedDeviceId }))
+  );
   const navigate = useNavigationStore((s) => s.navigate);
 
   return (

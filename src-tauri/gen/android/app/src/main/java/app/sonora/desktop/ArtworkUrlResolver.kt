@@ -15,11 +15,11 @@ enum class ArtworkSlot(
     val subsonicSize: Int,
     val targetPx: Int
 ) {
-    HERO("1400x1400bb", 1200, 1400),
-    HERO_FALLBACK("1200x1200bb", 1200, 1200),
+    HERO("1000x1000bb", 1000, 1000),
+    HERO_FALLBACK("600x600bb", 600, 600),
     LOCK_SCREEN("600x600bb", 600, 512),
-    CARD("600x600bb", 600, 600),
-    THUMB("300x300bb", 400, 300),
+    CARD("400x400bb", 400, 400),
+    THUMB("200x200bb", 200, 200),
     WIDGET("600x600bb", 400, 240)
 }
 

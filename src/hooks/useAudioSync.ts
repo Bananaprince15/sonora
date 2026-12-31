@@ -15,6 +15,7 @@ import { useListeningStatsStore } from '@/stores/listeningStatsStore';
 import { useLyricsStore } from '@/stores/lyricsStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
+import { applyPlaybackTick, setPlaybackPosition, type NativeTick } from '@/stores/playbackTimeStore';
 import { useUiStore } from '@/stores/uiStore';
 import { subscribeAppVisibility } from '@/utils/appVisibility';
 
@@ -181,10 +182,18 @@ export function useAudioSync(): void {
             : 'paused'
           : undefined);
 
+      if (typeof detail.positionMs === 'number') {
+        setPlaybackPosition(detail.positionMs, detail.bufferedPositionMs ?? 0);
+      }
+      const prevState = usePlayerStore.getState();
+      const coarseTimeChanged =
+        (detail.trackId !== undefined && detail.trackId !== prevState.currentTrack?.id) ||
+        (effectiveStatus !== undefined && effectiveStatus !== prevState.status);
       usePlayerStore.getState().syncFromBackend({
         status: effectiveStatus,
-        positionMs: detail.positionMs,
-        bufferedPositionMs: detail.bufferedPositionMs ?? 0,
+        ...(coarseTimeChanged
+          ? { positionMs: detail.positionMs, bufferedPositionMs: detail.bufferedPositionMs ?? 0 }
+          : {}),
         durationMs: detail.durationMs || usePlayerStore.getState().durationMs,
         audioQualityLabel: detail.audioQualityLabel ?? null,
         isLossless: Boolean(detail.isLossless),
@@ -394,7 +403,45 @@ export function useAudioSync(): void {
       usePlayerStore.getState().hydrateFromNativeSnapshot(detail);
     };
 
+    // Tiny 1s `{ p, t, b, buf }` ticks: write ONLY to the isolated time store (zero React re-renders).
+    const onAndroidTick = (evt: Event) => {
+      const detail = (evt as CustomEvent<NativeTick>).detail;
+      if (!detail) return;
+      applyPlaybackTick(detail);
+    };
+
+    const onAndroidListeningStats = (evt: Event) => {
+      const detail = (evt as CustomEvent<{
+        windowDays?: number;
+        totalPlays?: number;
+        totalListenedMs?: number;
+        streakDays?: number;
+        topTracks?: import('@/stores/listeningStatsStore').StatTrackRow[];
+        topArtists?: import('@/stores/listeningStatsStore').StatArtistRow[];
+        recentEvents?: import('@/stores/listeningStatsStore').StatRecentEvent[];
+        jumpBackIn?: import('@/stores/listeningStatsStore').StatRecentEvent[];
+      }>).detail;
+      if (!detail || typeof detail.totalPlays !== 'number') return;
+      const curWin = useListeningStatsStore.getState().windowDays;
+      if (typeof detail.windowDays === 'number' && detail.windowDays !== curWin) return;
+      useListeningStatsStore.setState({
+        totalPlays: detail.totalPlays,
+        totalListenedMs: detail.totalListenedMs ?? 0,
+        streakDays: detail.streakDays ?? useListeningStatsStore.getState().streakDays,
+        topTracks: Array.isArray(detail.topTracks) ? detail.topTracks : [],
+        topArtists: Array.isArray(detail.topArtists) ? detail.topArtists : [],
+        recentEvents: Array.isArray(detail.recentEvents) ? detail.recentEvents : [],
+        jumpBackIn: Array.isArray(detail.jumpBackIn)
+          ? detail.jumpBackIn
+          : Array.isArray(detail.recentEvents)
+            ? detail.recentEvents.slice(0, 12)
+            : [],
+      });
+    };
+
+    window.addEventListener('sonora:android-tick', onAndroidTick);
     window.addEventListener('sonora:android-playback', onAndroidPlayback);
+    window.addEventListener('sonora:android-listening-stats', onAndroidListeningStats);
     window.addEventListener('sonora:android-full-snapshot', onAndroidFullSnapshot);
     window.addEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
     window.addEventListener('sonora:android-scan-result', onAndroidScan);
@@ -418,7 +465,9 @@ export function useAudioSync(): void {
 
     return () => {
       unsubVis?.();
+      window.removeEventListener('sonora:android-tick', onAndroidTick);
       window.removeEventListener('sonora:android-playback', onAndroidPlayback);
+      window.removeEventListener('sonora:android-listening-stats', onAndroidListeningStats);
       window.removeEventListener('sonora:android-full-snapshot', onAndroidFullSnapshot);
       window.removeEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
       window.removeEventListener('sonora:android-scan-result', onAndroidScan);

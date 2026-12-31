@@ -7,8 +7,13 @@ import './styles/components.css';
 import './styles/layout.css';
 import './styles/mobile.css';
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+// StrictMode double-invokes effects/renders; keep it for dev only so production never pays for it.
+const app = import.meta.env.DEV ? (
   <React.StrictMode>
     <App />
   </React.StrictMode>
+) : (
+  <App />
 );
+
+ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(app);

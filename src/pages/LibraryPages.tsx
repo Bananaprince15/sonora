@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useMemo, useState } from 'react';
 import {
   ChevronRight,
@@ -60,7 +61,7 @@ import { formatDuration } from '@/utils/format';
 type LibraryTab = 'tracks' | 'albums' | 'artists' | 'playlists';
 type SortKey = 'title' | 'artist' | 'album' | 'date_added' | 'duration';
 
-export const LibraryPage: React.FC = () => {
+export const LibraryPage: React.FC = React.memo(() => {
   const [tab, setTab] = useState<LibraryTab>('tracks');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
   const [sortBy, setSortBy] = useState<SortKey>('title');
@@ -949,7 +950,8 @@ export const LibraryPage: React.FC = () => {
       )}
     </div>
   );
-};
+});
+LibraryPage.displayName = 'LibraryPage';
 
 const AlbumsGrid: React.FC<{ viewMode?: 'list' | 'grid'; filterQuery?: string }> = ({
   viewMode = 'grid',
@@ -1309,7 +1311,9 @@ export const LikedSongsPage: React.FC = () => {
   const likedSongs = useLibraryStore((s) => s.likedSongs);
   const currentUser = useLibraryStore((s) => s.currentUser);
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, toggleShuffle, showFailedTrack } = usePlayerStore();
+  const { setQueue, toggleShuffle, showFailedTrack } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue, toggleShuffle: s.toggleShuffle, showFailedTrack: s.showFailedTrack }))
+  );
   const { isPinned, togglePin } = useLibraryOrgStore();
   const offlineItems = useOfflineCacheStore((s) => s.items);
   const { pushToast, offlineMode } = useUiStore();

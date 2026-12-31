@@ -2,6 +2,8 @@ package app.sonora.desktop
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request as OkHttpRequest
@@ -26,6 +28,8 @@ import java.util.concurrent.TimeUnit
  */
 object OnDeviceYouTubeExtractor {
     const val TAG = "SonoraExtractor"
+    /** Cap concurrent NewPipeExtractor fetches to avoid cold-start CPU/network stalls. */
+    internal val newPipeSemaphore = Semaphore(permits = 2)
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
     const val SELF_TEST_VIDEO_URL = "https://www.youtube.com/watch?v=z5y8Clp_TdE"
@@ -337,7 +341,7 @@ object OnDeviceYouTubeExtractor {
                 if (!triedIds.add(videoId)) continue
                 candidatesTried += 1
                 try {
-                    val info = StreamInfo.getInfo(ServiceList.YouTube, item.url)
+                    val info = newPipeSemaphore.withPermit { StreamInfo.getInfo(ServiceList.YouTube, item.url) }
                     SonoraRecommendationEngine.cacheStreamInfo(videoId, info)
                     val streams = collectPlayableStreams(info, codecPref)
                     if (streams.isNotEmpty()) {
@@ -414,7 +418,7 @@ object OnDeviceYouTubeExtractor {
                 } else {
                     "https://www.youtube.com/watch?v=${extractVideoId(videoIdOrUrl)}"
                 }
-                val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+                val info = newPipeSemaphore.withPermit { StreamInfo.getInfo(ServiceList.YouTube, url) }
                 val streams = collectPlayableStreams(info, codecPref)
                 if (streams.isNotEmpty()) {
                     Result.success(streams)
@@ -434,7 +438,7 @@ object OnDeviceYouTubeExtractor {
     ): SelfTestResult = withContext(Dispatchers.IO) {
         try {
             ensureInitialized()
-            val info = StreamInfo.getInfo(ServiceList.YouTube, SELF_TEST_VIDEO_URL)
+            val info = newPipeSemaphore.withPermit { StreamInfo.getInfo(ServiceList.YouTube, SELF_TEST_VIDEO_URL) }
             val audioCount = info.audioStreams?.size ?: 0
             val hasHls = !info.hlsUrl.isNullOrBlank()
             val playable = collectPlayableStreams(info, codecPref)

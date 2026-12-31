@@ -1,3 +1,6 @@
+import { LiveProgressFill } from '@/components/media/LiveTime';
+import { getLivePositionNow } from '@/hooks/usePlaybackPosition';
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, animate, motion, useMotionValue, useTransform, type MotionValue } from 'framer-motion';
 import {
@@ -80,42 +83,9 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   sheetProgress,
   onClose,
 }) => {
-  const {
-    currentTrack,
-    status,
-    positionMs,
-    durationMs,
-    audioQualityLabel,
-    isLossless,
-    isHiRes,
-    limiterActive,
-    usbBitPerfectActive,
-    bassEnergy,
-    playbackError,
-    shuffle,
-    repeatMode,
-    playbackSpeed,
-    sleepTimerEndAt,
-    sleepTimerMode,
-    eqEnabled,
-    eqPresetName,
-    eqBandsDb,
-    bassBoostDb,
-    normalizationEnabled,
-    togglePlayPause,
-    nextTrack,
-    previousTrack,
-    seek,
-    toggleShuffle,
-    cycleRepeat,
-    setPlaybackSpeed,
-    toggleCurrentTrackLike,
-    retryCurrentTrack,
-    setSleepTimerMinutes,
-    setSleepTimerEndOfTrack,
-    setEqState,
-    setNormalizationEnabled,
-  } = usePlayerStore();
+  const { currentTrack, status, durationMs, audioQualityLabel, isLossless, isHiRes, limiterActive, usbBitPerfectActive, bassEnergy, playbackError, shuffle, repeatMode, playbackSpeed, sleepTimerEndAt, sleepTimerMode, eqEnabled, eqPresetName, eqBandsDb, bassBoostDb, normalizationEnabled, togglePlayPause, nextTrack, previousTrack, seek, toggleShuffle, cycleRepeat, setPlaybackSpeed, toggleCurrentTrackLike, retryCurrentTrack, setSleepTimerMinutes, setSleepTimerEndOfTrack, setEqState, setNormalizationEnabled } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, durationMs: s.durationMs, audioQualityLabel: s.audioQualityLabel, isLossless: s.isLossless, isHiRes: s.isHiRes, limiterActive: s.limiterActive, usbBitPerfectActive: s.usbBitPerfectActive, bassEnergy: s.bassEnergy, playbackError: s.playbackError, shuffle: s.shuffle, repeatMode: s.repeatMode, playbackSpeed: s.playbackSpeed, sleepTimerEndAt: s.sleepTimerEndAt, sleepTimerMode: s.sleepTimerMode, eqEnabled: s.eqEnabled, eqPresetName: s.eqPresetName, eqBandsDb: s.eqBandsDb, bassBoostDb: s.bassBoostDb, normalizationEnabled: s.normalizationEnabled, togglePlayPause: s.togglePlayPause, nextTrack: s.nextTrack, previousTrack: s.previousTrack, seek: s.seek, toggleShuffle: s.toggleShuffle, cycleRepeat: s.cycleRepeat, setPlaybackSpeed: s.setPlaybackSpeed, toggleCurrentTrackLike: s.toggleCurrentTrackLike, retryCurrentTrack: s.retryCurrentTrack, setSleepTimerMinutes: s.setSleepTimerMinutes, setSleepTimerEndOfTrack: s.setSleepTimerEndOfTrack, setEqState: s.setEqState, setNormalizationEnabled: s.setNormalizationEnabled }))
+  );
 
   const { downloadTrack, isDownloaded } = useOfflineCacheStore();
   const {
@@ -247,7 +217,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   };
 
   const [inlineActiveIdx, setInlineActiveIdx] = useState<number>(() =>
-    resolveInlineIdx(Math.max(0, positionMs + syncOffsetMs))
+    resolveInlineIdx(Math.max(0, getLivePositionNow() + syncOffsetMs))
   );
 
   const { getLivePositionMs: getInlineLiveMs } = useLivePlaybackClock({
@@ -414,7 +384,10 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
     if (prev && prev.side === side && now - prev.time < 320) {
       lastHeroTapRef.current = null;
       const delta = side === 'fwd' ? 10_000 : -10_000;
-      seek(Math.max(0, Math.min(safeDuration || positionMs + 10_000, positionMs + delta)));
+      {
+        const nowMs = getLivePositionNow();
+        seek(Math.max(0, Math.min(safeDuration || nowMs + 10_000, nowMs + delta)));
+      }
       androidBridge.hapticPattern('double');
       setQuickSeekFlash({ dir: side, seq: now });
       if (quickSeekTimerRef.current !== null) {
@@ -488,6 +461,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
               isPlaying={isPlaying}
               bassEnergy={bassEnergy}
               intensity={stageMode === 'lyrics' ? 'lyrics' : 'player'}
+              active={open}
             />
 
             <motion.div
@@ -673,12 +647,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                 </div>
                 <div className="sn-np-lyrics-footer" aria-label="Lyrics playback controls">
                   <div className="sn-np-lyrics-footer__progress" aria-hidden="true">
-                    <div
-                      className="sn-np-lyrics-footer__fill"
-                      style={{
-                        width: `${safeDuration > 0 ? Math.max(0, Math.min(100, (positionMs / safeDuration) * 100)) : 0}%`,
-                      }}
-                    />
+                    <LiveProgressFill className="sn-np-lyrics-footer__fill" />
                   </div>
                   <div className="sn-np-lyrics-footer__row">
                     <button
@@ -899,7 +868,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                             active
                             compact
                             accentGlowRgba={meshPalette.glowRgba}
-                            initialPositionMs={Math.max(0, positionMs + syncOffsetMs)}
+                            initialPositionMs={Math.max(0, getLivePositionNow() + syncOffsetMs)}
                             motionSafe={motionSafe}
                           />
                         </motion.span>
@@ -982,7 +951,6 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                   transition={{ ...SONORA_SPRING, delay: 0.12 }}
                 >
                   <ExpandingScrubber
-                    positionMs={positionMs}
                     durationMs={safeDuration}
                     onSeek={seek}
                     centerSlot={

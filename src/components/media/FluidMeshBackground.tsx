@@ -10,11 +10,15 @@ export interface FluidMeshBackgroundProps {
   bassEnergy?: number | null;
   intensity?: 'player' | 'lyrics';
   className?: string;
+  /** Pause canvas loop immediately when hidden or closed. */
+  active?: boolean;
 }
 
 const CROSSFADE_MS = 700;
-const CANVAS_W = 180;
-const CANVAS_H = 320;
+const CANVAS_W = 64;
+const CANVAS_H = 112;
+/** ~30fps cap: soft blobs are visually identical at half the GPU/CPU cost. */
+const FRAME_GAP_MS = 33;
 const TWO_PI = Math.PI * 2;
 
 const NOISE_SVG_DATA_URI =
@@ -48,7 +52,7 @@ function toByte(v: number): number {
 
 /**
  * Full-bleed Apple Music-style Live Fluid Mesh Canvas:
- * - Renders 4 large overlapping radial gradient blobs on a lightweight 180×320 2D canvas,
+ * - Renders 4 large overlapping radial gradient blobs on a lightweight 64×112 2D canvas,
  *   CSS-scaled cleanly to 100% with hardware bilinear smoothing (zero WebGL context-loss risk).
  * - Organic 14s–22s sine/cosine orbits when playing; eases smoothly to calm drift when paused;
  *   pauses immediately when Now Playing closes or the app backgrounds (`document.hidden`).
@@ -61,6 +65,7 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
   bassEnergy = null,
   intensity = 'player',
   className = '',
+  active = true,
 }) => {
   const liteMode = useUiStore((s) => s.liteMode);
   const motionSafe = useMotionSafe();
@@ -77,12 +82,15 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
   const bassEnergyRef = useRef<number | null>(bassEnergy);
   const motionSafeRef = useRef<boolean>(motionSafe);
   const intensityRef = useRef<'player' | 'lyrics'>(intensity);
+  const activePropRef = useRef<boolean>(active);
   const wakeRenderRef = useRef<(() => void) | null>(null);
+  const stopRenderRef = useRef<(() => void) | null>(null);
 
   playingRef.current = isPlaying;
   bassEnergyRef.current = bassEnergy;
   motionSafeRef.current = motionSafe;
   intensityRef.current = intensity;
+  activePropRef.current = active;
 
   useEffect(() => {
     if (!initializedRef.current) {
@@ -101,8 +109,9 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
   }, [palette]);
 
   useEffect(() => {
-    wakeRenderRef.current?.();
-  }, [isPlaying, motionSafe, intensity]);
+    if (!active) stopRenderRef.current?.();
+    else wakeRenderRef.current?.();
+  }, [isPlaying, motionSafe, intensity, active]);
 
   useEffect(() => {
     if (liteMode) {
@@ -134,8 +143,14 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
     let active = true;
     let loopRunning = true;
 
+    let lastPaintAt = 0;
     const renderFrame = (now: number) => {
-      if (!active) return;
+      if (!active || !activePropRef.current) { loopRunning = false; return; }
+      if (now - lastPaintAt < FRAME_GAP_MS - 2) {
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
+      lastPaintAt = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 
@@ -189,7 +204,7 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
       }
       ctx2d.globalCompositeOperation = 'source-over';
 
-      if (isAppForeground() && (motionSafeRef.current || fadeT < 1)) {
+      if (isAppForeground() && activePropRef.current && ((motionSafeRef.current && playingRef.current) || fadeT < 1)) {
         loopRunning = true;
         rafId = window.requestAnimationFrame(renderFrame);
       } else {
@@ -197,14 +212,22 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
       }
     };
 
+    stopRenderRef.current = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      loopRunning = false;
+    };
+
     wakeRenderRef.current = () => {
-      if (!active || !isAppForeground() || loopRunning) return;
+      if (!active || !activePropRef.current || !isAppForeground() || loopRunning) return;
       loopRunning = true;
       lastNow = performance.now();
       rafId = window.requestAnimationFrame(renderFrame);
     };
 
-    if (isAppForeground()) {
+    if (isAppForeground() && activePropRef.current) {
       rafId = window.requestAnimationFrame(renderFrame);
     } else {
       loopRunning = false;
@@ -212,12 +235,8 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
 
     const unsubVis = subscribeAppVisibility((visible) => {
       if (!visible) {
-        if (rafId) {
-          window.cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
-        loopRunning = false;
-      } else if (active) {
+        stopRenderRef.current?.();
+      } else if (active && activePropRef.current) {
         loopRunning = true;
         lastNow = performance.now();
         window.cancelAnimationFrame(rafId);
@@ -227,6 +246,7 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
 
     return () => {
       active = false;
+      stopRenderRef.current = null;
       wakeRenderRef.current = null;
       window.cancelAnimationFrame(rafId);
       unsubVis();

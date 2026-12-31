@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Disc3, Flame, Play, Clock, TrendingUp, Trophy, User } from 'lucide-react';
@@ -32,7 +33,9 @@ export const DiscoverPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { tracks, recentlyPlayed } = useLibraryStore();
   const stats = useListeningStatsStore();
-  const { currentTrack, status, setQueue } = usePlayerStore();
+  const { currentTrack, status, setQueue } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, setQueue: s.setQueue }))
+  );
   const motionSafe = useMotionSafe();
 
   const isRanksMode = current.entityId === 'ranks';

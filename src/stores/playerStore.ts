@@ -7,6 +7,7 @@ import {
 import { tauriClient } from '@/services/tauriClient';
 import { useUiStore } from '@/stores/uiStore';
 import { parseYouTubeVideoId, youtubePlayer } from '@/services/youtubePlayer';
+import { playbackTimeStore, setPlaybackPosition } from '@/stores/playbackTimeStore';
 import type { PlaybackStatus, RepeatMode, Track } from '@/types/domain';
 import type { DspSettingsIpc } from '@/types/ipc';
 
@@ -1188,7 +1189,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     return true;
   },
 
-  syncFromBackend: (patch) =>
+  syncFromBackend: (patch) => {
     set((s) => {
       let nextCurrent = s.currentTrack;
       let nextQueueIdx = s.queueIndex;
@@ -1240,7 +1241,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         sleepTimerEndAt: nextSleepEndAt,
         sleepTimerMode: nextSleepMode,
       };
-    }),
+    });
+    if (typeof patch.positionMs === 'number') {
+      setPlaybackPosition(patch.positionMs, patch.bufferedPositionMs);
+    }
+  },
 
   hydrateFromNativeSnapshot: (snap: AndroidFullPlaybackSnapshot) => {
     const hydrateSerializedTrack = (
@@ -1406,3 +1411,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 }));
+
+// Mirror coarse position writes (seek, reset, hydrate, track change) into the isolated time store.
+// Native 1s ticks write ONLY to `playbackTimeStore`, so a playing song never re-renders React pages.
+usePlayerStore.subscribe((s, prev) => {
+  if (s.positionSyncPerfMs === prev.positionSyncPerfMs && s.positionMs === prev.positionMs) return;
+  const trackChanged = (s.currentTrack?.id ?? null) !== (prev.currentTrack?.id ?? null);
+  if (trackChanged || s.positionMs !== prev.positionMs || s.status === 'stopped') {
+    setPlaybackPosition(s.positionMs, s.bufferedPositionMs);
+  } else {
+    playbackTimeStore.setState({ syncPerfMs: s.positionSyncPerfMs || nowPerfMs() });
+  }
+});

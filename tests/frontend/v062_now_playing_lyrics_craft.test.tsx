@@ -91,7 +91,7 @@ describe('SONORA v0.6.2 Apple Music-Craft Now Playing & Synced Lyrics', () => {
     expect(DEFAULT_SONORA_PALETTE.artRgb).toMatch(/^\d+,\s*\d+,\s*\d+$/);
   });
 
-  it('FluidMeshBackground renders lightweight 180x320 canvas, 2% grain, and readability scrim', () => {
+  it('FluidMeshBackground renders lightweight 64x112 canvas, 2% grain, and readability scrim', () => {
     const { container } = render(
       <FluidMeshBackground palette={DEFAULT_SONORA_PALETTE} isPlaying intensity="player" />
     );
@@ -100,8 +100,8 @@ describe('SONORA v0.6.2 Apple Music-Craft Now Playing & Synced Lyrics', () => {
     expect(root).not.toBeNull();
     const canvas = container.querySelector('canvas');
     expect(canvas).not.toBeNull();
-    expect(canvas?.getAttribute('width')).toBe('180');
-    expect(canvas?.getAttribute('height')).toBe('320');
+    expect(canvas?.getAttribute('width')).toBe('64');
+    expect(canvas?.getAttribute('height')).toBe('112');
 
     const grain = container.querySelector('[data-film-grain="true"]') as HTMLElement | null;
     expect(grain).not.toBeNull();

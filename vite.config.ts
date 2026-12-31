@@ -28,6 +28,7 @@ export default defineConfig({
     },
   },
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
+  esbuild: process.env.TAURI_ENV_DEBUG ? undefined : { drop: ['debugger'], pure: ['console.log', 'console.debug'] },
   build: {
     target: process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari14',
     minify: !process.env.TAURI_ENV_DEBUG ? 'esbuild' : false,

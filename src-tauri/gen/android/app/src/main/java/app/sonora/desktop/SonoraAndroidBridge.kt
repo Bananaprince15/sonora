@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * WebView JavaScript bridge (`window.__SONORA_ANDROID__`) connecting the shared SONORA React UI
@@ -47,6 +48,19 @@ class SonoraAndroidBridge(
     private val webView: WebView
 ) {
     private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Pre-warmed in-memory caches so @JavascriptInterface reads return immediately without blocking JS.
+    @Volatile private var cachedPinnedItemsJson: String = """{"ok":true,"count":0,"items":[]}"""
+    @Volatile private var cachedLikedSongsJson: String = """{"ok":true,"count":0,"items":[]}"""
+    @Volatile private var cachedListeningStatsJson: String =
+        """{"totalPlays":0,"totalListenedMs":0,"topTracks":[],"topArtists":[],"recentEvents":[]}"""
+    private val cachedListeningStatsWindowMap = ConcurrentHashMap<Int, String>()
+    @Volatile private var cachedCacheSummaryJson: String =
+        """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0,"streamCacheBytes":0,"cacheCapMb":500}"""
+    @Volatile private var cachedOfflineDownloadsJson: String = """{"items":[],"totalBytes":0}"""
+    private val cachedOfflinePaths = ConcurrentHashMap<String, String>()
+    private val cachedLyricsOffsets = ConcurrentHashMap<String, Long>()
+
     private val audioRouteMonitor = SonoraAudioRouteMonitor(activity) { payload ->
         emitEventToWebView("sonora:android-audio-route", payload.toString())
     }
@@ -54,6 +68,9 @@ class SonoraAndroidBridge(
     init {
         SonoraPlaybackCoordinator.snapshotListener = { snapshotJson ->
             emitEventToWebView("sonora:android-playback", snapshotJson)
+        }
+        SonoraPlaybackCoordinator.tickListener = { tickJson ->
+            emitEventToWebView("sonora:android-tick", tickJson)
         }
         SonoraPlaybackCoordinator.fullSnapshotListener = { fullJson ->
             emitEventToWebView("sonora:android-full-snapshot", fullJson)
@@ -72,6 +89,277 @@ class SonoraAndroidBridge(
         SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
             emitEventToWebView("sonora:android-playback", svc.buildSnapshotJsonString())
             emitEventToWebView("sonora:android-full-snapshot", svc.buildFullPlaybackSnapshotJson())
+        }
+        warmBridgeCachesAsync()
+    }
+
+    private fun warmBridgeCachesAsync() {
+        bridgeScope.launch(Dispatchers.IO) {
+            refreshPinnedItemsCacheAsync(emit = true)
+            refreshLikedSongsCacheAsync(emit = true)
+            refreshOfflineDownloadsCacheAsync()
+            refreshListeningStatsCacheAsync(emit = false)
+            refreshCacheSummaryCacheAsync(emit = false)
+            runCatching {
+                val offsets = SonoraDatabase.getInstance(activity.applicationContext).lyricsOffsetDao().getAll()
+                for (row in offsets) {
+                    cachedLyricsOffsets[row.canonicalId] = row.offsetMs
+                }
+            }
+        }
+    }
+
+    private suspend fun buildOfflineDownloadsJson(): String {
+        val items = OfflineDownloadManager.listDownloads(activity.applicationContext)
+        val arr = JSONArray()
+        cachedOfflinePaths.clear()
+        for (it in items) {
+            cachedOfflinePaths[it.trackId] = it.localAudioPath
+            arr.put(JSONObject().apply {
+                put("trackId", it.trackId)
+                put("title", it.title)
+                put("artistName", it.artistName)
+                put("albumTitle", it.albumTitle)
+                put("durationMs", it.durationMs)
+                put("localAudioPath", it.localAudioPath)
+                put("localArtworkPath", it.localArtworkPath ?: JSONObject.NULL)
+                put("remoteArtworkUrl", it.remoteArtworkUrl ?: JSONObject.NULL)
+                put("mimeType", it.mimeType ?: JSONObject.NULL)
+                put("bitrateKbps", it.bitrateKbps ?: JSONObject.NULL)
+                put("fileSizeBytes", it.fileSizeBytes)
+                put("downloadedAtMs", it.downloadedAtMs)
+            })
+        }
+        return JSONObject().apply {
+            put("items", arr)
+            put("totalBytes", items.sumOf { it.fileSizeBytes })
+        }.toString()
+    }
+
+    private fun refreshOfflineDownloadsCacheAsync() {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                cachedOfflineDownloadsJson = buildOfflineDownloadsJson()
+            }
+        }
+    }
+
+    private suspend fun buildListeningStatsJson(): String {
+        val dao = SonoraDatabase.getInstance(activity.applicationContext).listeningStatsDao()
+        val totalPlays = dao.getTotalPlays()
+        val totalMs = dao.getTotalListenedMs()
+        val topTracks = dao.getTopTracks(15)
+        val topArtists = dao.getTopArtists(15)
+        val recent = dao.getRecentEvents(30)
+
+        val tracksArr = JSONArray()
+        for (t in topTracks) {
+            tracksArr.put(JSONObject().apply {
+                put("trackId", t.trackId)
+                put("title", t.title)
+                put("artistName", t.artistName)
+                put("albumTitle", t.albumTitle)
+                put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
+                put("playCount", t.playCount)
+                put("totalListenedMs", t.totalListenedMs)
+            })
+        }
+
+        val artistsArr = JSONArray()
+        for (a in topArtists) {
+            artistsArr.put(JSONObject().apply {
+                put("artistName", a.artistName)
+                put("artworkUrl", a.artworkUrl ?: JSONObject.NULL)
+                put("playCount", a.playCount)
+                put("totalListenedMs", a.totalListenedMs)
+            })
+        }
+
+        val recentArr = JSONArray()
+        for (r in recent) {
+            recentArr.put(JSONObject().apply {
+                put("trackId", r.trackId)
+                put("title", r.title)
+                put("artistName", r.artistName)
+                put("albumTitle", r.albumTitle)
+                put("artworkUrl", r.artworkUrl ?: JSONObject.NULL)
+                put("durationListenedMs", r.durationListenedMs)
+                put("playedAtMs", r.playedAtMs)
+            })
+        }
+
+        return JSONObject().apply {
+            put("totalPlays", totalPlays)
+            put("totalListenedMs", totalMs)
+            put("topTracks", tracksArr)
+            put("topArtists", artistsArr)
+            put("recentEvents", recentArr)
+        }.toString()
+    }
+
+    private fun refreshListeningStatsCacheAsync(emit: Boolean) {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val fresh = buildListeningStatsJson()
+                val changed = fresh != cachedListeningStatsJson
+                cachedListeningStatsJson = fresh
+                if (emit && changed) {
+                    emitEventToWebView("sonora:android-listening-stats", fresh)
+                }
+            }
+        }
+    }
+
+    private suspend fun buildListeningStatsForWindowJson(windowDays: Int): String {
+        val db = SonoraDatabase.getInstance(activity.applicationContext)
+        val phDao = db.playHistoryDao()
+        val sinceMs = if (windowDays > 0) {
+            System.currentTimeMillis() - (windowDays.toLong() * 86_400_000L)
+        } else 0L
+
+        val totalPlays = phDao.countPlaysSince(sinceMs)
+        val totalMs = phDao.sumListenedMsSince(sinceMs)
+        val topTracks = phDao.getTopTracksSince(sinceMs, 15)
+        val topArtists = phDao.getTopArtistsSince(sinceMs, 15)
+        val recent = phDao.getRecentSince(sinceMs, 30)
+        val allTs = phDao.getAllPlayedAtDesc()
+        val streakDays = computeListeningStreakDays(allTs)
+
+        val tracksArr = JSONArray()
+        for (t in topTracks) {
+            tracksArr.put(JSONObject().apply {
+                put("trackId", t.trackId)
+                put("title", t.title)
+                put("artistName", t.artistName)
+                put("albumTitle", t.albumTitle)
+                put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
+                put("playCount", t.playCount)
+                put("totalListenedMs", t.totalListenedMs)
+            })
+        }
+        val artistsArr = JSONArray()
+        for (a in topArtists) {
+            artistsArr.put(JSONObject().apply {
+                put("artistName", a.artistName)
+                put("artworkUrl", a.artworkUrl ?: JSONObject.NULL)
+                put("playCount", a.playCount)
+                put("totalListenedMs", a.totalListenedMs)
+            })
+        }
+        val recentArr = JSONArray()
+        val seenJump = mutableSetOf<String>()
+        val jumpArr = JSONArray()
+        for (r in recent) {
+            val obj = JSONObject().apply {
+                put("trackId", r.canonicalId)
+                put("title", r.title)
+                put("artistName", r.artist)
+                put("albumTitle", r.album)
+                put("artworkUrl", r.artworkUrl ?: JSONObject.NULL)
+                put("durationListenedMs", r.listenedMs)
+                put("playedAtMs", r.playedAt)
+            }
+            recentArr.put(obj)
+            if (seenJump.add(r.canonicalId) && jumpArr.length() < 12) {
+                jumpArr.put(obj)
+            }
+        }
+
+        if (totalPlays == 0 && sinceMs == 0L) {
+            return buildListeningStatsJson()
+        }
+
+        return JSONObject().apply {
+            put("windowDays", windowDays)
+            put("totalPlays", totalPlays)
+            put("totalListenedMs", totalMs)
+            put("streakDays", streakDays)
+            put("topTracks", tracksArr)
+            put("topArtists", artistsArr)
+            put("recentEvents", recentArr)
+            put("jumpBackIn", jumpArr)
+        }.toString()
+    }
+
+    private fun refreshListeningStatsWindowCacheAsync(windowDays: Int, emit: Boolean) {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val fresh = buildListeningStatsForWindowJson(windowDays)
+                val prev = cachedListeningStatsWindowMap.put(windowDays, fresh)
+                if (emit && prev != fresh) {
+                    emitEventToWebView("sonora:android-listening-stats", fresh)
+                }
+            }
+        }
+    }
+
+    private suspend fun buildCacheSummaryJson(): String {
+        val ctx = activity.applicationContext
+        val db = SonoraDatabase.getInstance(ctx)
+        val v4Bytes = db.downloadedTrackDao().getTotalStorageBytes()
+        val v4Count = db.downloadedTrackDao().getAll().size
+        val offlineBytes = if (v4Bytes > 0L) v4Bytes else db.offlineDownloadDao().getTotalStorageBytes()
+        val offlineCount = if (v4Count > 0) v4Count else db.offlineDownloadDao().getAll().size
+        val lyricsBytes = db.lyricsDao().totalBytes()
+        val lyricsCount = db.lyricsDao().countAll()
+        val streamCacheBytes = SonoraMediaCache.getCacheUsageBytes(ctx)
+        val cacheCapMb = SonoraMediaCache.getCacheCapMb(ctx)
+        return JSONObject().apply {
+            put("offlineBytes", offlineBytes)
+            put("offlineCount", offlineCount)
+            put("lyricsBytes", lyricsBytes)
+            put("lyricsCount", lyricsCount)
+            put("streamCacheBytes", streamCacheBytes)
+            put("cacheCapMb", cacheCapMb)
+        }.toString()
+    }
+
+    private fun refreshCacheSummaryCacheAsync(emit: Boolean) {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val fresh = buildCacheSummaryJson()
+                val changed = fresh != cachedCacheSummaryJson
+                cachedCacheSummaryJson = fresh
+                if (emit && changed) {
+                    emitEventToWebView("sonora:android-cache-summary", fresh)
+                }
+            }
+        }
+    }
+
+    private fun refreshPinnedItemsCacheAsync(emit: Boolean) {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val items = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao().getAll()
+                val fresh = JSONObject().apply {
+                    put("ok", true)
+                    put("count", items.size)
+                    put("items", serializePinnedItems(items))
+                }.toString()
+                val changed = fresh != cachedPinnedItemsJson
+                cachedPinnedItemsJson = fresh
+                if (emit && changed) {
+                    emitEventToWebView("sonora:android-pinned-items", fresh)
+                }
+            }
+        }
+    }
+
+    private fun refreshLikedSongsCacheAsync(emit: Boolean) {
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val items = SonoraDatabase.getInstance(activity.applicationContext).likedSongDao().getAll()
+                val fresh = JSONObject().apply {
+                    put("ok", true)
+                    put("count", items.size)
+                    put("items", serializeLikedSongs(items))
+                }.toString()
+                val changed = fresh != cachedLikedSongsJson
+                cachedLikedSongsJson = fresh
+                if (emit && changed) {
+                    emitEventToWebView("sonora:android-liked-songs", fresh)
+                }
+            }
         }
     }
 
@@ -99,6 +387,7 @@ class SonoraAndroidBridge(
         audioRouteMonitor.stop()
         SonoraPlaybackCoordinator.snapshotListener = null
         SonoraPlaybackCoordinator.fullSnapshotListener = null
+        SonoraPlaybackCoordinator.tickListener = null
         SonoraPlaybackCoordinator.downloadProgressListener = null
         SonoraPlaybackCoordinator.likedSongsListener = null
         SonoraPlaybackCoordinator.openNowPlayingListener = null
@@ -188,7 +477,7 @@ class SonoraAndroidBridge(
                 parsed.add(parseQueueTrack(o))
             }
             requestNotificationPermissionIfNeeded()
-            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity, requireForeground = autoPlay) { svc ->
                 svc.loadQueueAndPlay(parsed, startIndex, autoPlay)
             }
         } catch (err: Throwable) {
@@ -245,7 +534,8 @@ class SonoraAndroidBridge(
     @JavascriptInterface
     fun playPause() {
         try {
-            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            requestNotificationPermissionIfNeeded()
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity, requireForeground = true) { svc ->
                 svc.playPause(null)
             }
         } catch (err: Throwable) {
@@ -256,7 +546,8 @@ class SonoraAndroidBridge(
     @JavascriptInterface
     fun setPlaying(playing: Boolean) {
         try {
-            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+            if (playing) requestNotificationPermissionIfNeeded()
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity, requireForeground = playing) { svc ->
                 svc.playPause(playing)
             }
         } catch (err: Throwable) {
@@ -1041,16 +1332,18 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getLyricsOffsetMs(canonicalId: String): Long {
-        if (canonicalId.isBlank()) return 0L
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                SonoraDatabase.getInstance(activity.applicationContext)
+        val cleanId = canonicalId.trim()
+        if (cleanId.isEmpty()) return 0L
+        cachedLyricsOffsets[cleanId]?.let { return it }
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val v = SonoraDatabase.getInstance(activity.applicationContext)
                     .lyricsOffsetDao()
-                    .getOffsetMs(canonicalId.trim()) ?: 0L
+                    .getOffsetMs(cleanId) ?: 0L
+                cachedLyricsOffsets[cleanId] = v
             }
-        } catch (_: Throwable) {
-            0L
         }
+        return 0L
     }
 
     @JavascriptInterface
@@ -1058,7 +1351,8 @@ class SonoraAndroidBridge(
         val cleanId = canonicalId.trim()
         if (cleanId.isEmpty()) return
         val clamped = offsetMs.coerceIn(-5000L, 5000L)
-        bridgeScope.launch {
+        cachedLyricsOffsets[cleanId] = clamped
+        bridgeScope.launch(Dispatchers.IO) {
             try {
                 val dao = SonoraDatabase.getInstance(activity.applicationContext).lyricsOffsetDao()
                 if (clamped == 0L) {
@@ -1145,41 +1439,17 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun listOfflineDownloadsJson(): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val items = OfflineDownloadManager.listDownloads(activity.applicationContext)
-                val arr = JSONArray()
-                for (it in items) {
-                    arr.put(JSONObject().apply {
-                        put("trackId", it.trackId)
-                        put("title", it.title)
-                        put("artistName", it.artistName)
-                        put("albumTitle", it.albumTitle)
-                        put("durationMs", it.durationMs)
-                        put("localAudioPath", it.localAudioPath)
-                        put("localArtworkPath", it.localArtworkPath ?: JSONObject.NULL)
-                        put("remoteArtworkUrl", it.remoteArtworkUrl ?: JSONObject.NULL)
-                        put("mimeType", it.mimeType ?: JSONObject.NULL)
-                        put("bitrateKbps", it.bitrateKbps ?: JSONObject.NULL)
-                        put("fileSizeBytes", it.fileSizeBytes)
-                        put("downloadedAtMs", it.downloadedAtMs)
-                    })
-                }
-                JSONObject().apply {
-                    put("items", arr)
-                    put("totalBytes", items.sumOf { it.fileSizeBytes })
-                }.toString()
-            }
-        } catch (_: Throwable) {
-            """{"items":[],"totalBytes":0}"""
-        }
+        refreshOfflineDownloadsCacheAsync()
+        return cachedOfflineDownloadsJson
     }
 
     @JavascriptInterface
     fun removeOfflineDownload(trackId: String) {
-        bridgeScope.launch {
+        cachedOfflinePaths.remove(trackId)
+        bridgeScope.launch(Dispatchers.IO) {
             try {
                 OfflineDownloadManager.removeDownload(activity.applicationContext, trackId)
+                cachedOfflineDownloadsJson = buildOfflineDownloadsJson()
             } catch (err: Throwable) {
                 Log.e("SonoraBridge", "removeOfflineDownload failed", err)
             }
@@ -1188,13 +1458,15 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getOfflineAudioPath(trackId: String): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                OfflineDownloadManager.getLocalAudioUri(activity.applicationContext, trackId) ?: ""
+        if (trackId.isBlank()) return ""
+        cachedOfflinePaths[trackId]?.let { return it }
+        bridgeScope.launch(Dispatchers.IO) {
+            runCatching {
+                val uri = OfflineDownloadManager.getLocalAudioUri(activity.applicationContext, trackId) ?: ""
+                cachedOfflinePaths[trackId] = uri
             }
-        } catch (_: Throwable) {
-            ""
         }
+        return ""
     }
 
     // =========================================================================
@@ -1203,62 +1475,8 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getListeningStatsJson(): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val dao = SonoraDatabase.getInstance(activity.applicationContext).listeningStatsDao()
-                val totalPlays = dao.getTotalPlays()
-                val totalMs = dao.getTotalListenedMs()
-                val topTracks = dao.getTopTracks(15)
-                val topArtists = dao.getTopArtists(15)
-                val recent = dao.getRecentEvents(30)
-
-                val tracksArr = JSONArray()
-                for (t in topTracks) {
-                    tracksArr.put(JSONObject().apply {
-                        put("trackId", t.trackId)
-                        put("title", t.title)
-                        put("artistName", t.artistName)
-                        put("albumTitle", t.albumTitle)
-                        put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
-                        put("playCount", t.playCount)
-                        put("totalListenedMs", t.totalListenedMs)
-                    })
-                }
-
-                val artistsArr = JSONArray()
-                for (a in topArtists) {
-                    artistsArr.put(JSONObject().apply {
-                        put("artistName", a.artistName)
-                        put("artworkUrl", a.artworkUrl ?: JSONObject.NULL)
-                        put("playCount", a.playCount)
-                        put("totalListenedMs", a.totalListenedMs)
-                    })
-                }
-
-                val recentArr = JSONArray()
-                for (r in recent) {
-                    recentArr.put(JSONObject().apply {
-                        put("trackId", r.trackId)
-                        put("title", r.title)
-                        put("artistName", r.artistName)
-                        put("albumTitle", r.albumTitle)
-                        put("artworkUrl", r.artworkUrl ?: JSONObject.NULL)
-                        put("durationListenedMs", r.durationListenedMs)
-                        put("playedAtMs", r.playedAtMs)
-                    })
-                }
-
-                JSONObject().apply {
-                    put("totalPlays", totalPlays)
-                    put("totalListenedMs", totalMs)
-                    put("topTracks", tracksArr)
-                    put("topArtists", artistsArr)
-                    put("recentEvents", recentArr)
-                }.toString()
-            }
-        } catch (_: Throwable) {
-            """{"totalPlays":0,"totalListenedMs":0,"topTracks":[],"topArtists":[],"recentEvents":[]}"""
-        }
+        refreshListeningStatsCacheAsync(emit = true)
+        return cachedListeningStatsJson
     }
 
     @JavascriptInterface
@@ -1411,36 +1629,18 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getCacheSummaryJson(): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val ctx = activity.applicationContext
-                val db = SonoraDatabase.getInstance(ctx)
-                val v4Bytes = db.downloadedTrackDao().getTotalStorageBytes()
-                val v4Count = db.downloadedTrackDao().getAll().size
-                val offlineBytes = if (v4Bytes > 0L) v4Bytes else db.offlineDownloadDao().getTotalStorageBytes()
-                val offlineCount = if (v4Count > 0) v4Count else db.offlineDownloadDao().getAll().size
-                val lyricsBytes = db.lyricsDao().totalBytes()
-                val lyricsCount = db.lyricsDao().countAll()
-                val streamCacheBytes = SonoraMediaCache.getCacheUsageBytes(ctx)
-                val cacheCapMb = SonoraMediaCache.getCacheCapMb(ctx)
-                JSONObject().apply {
-                    put("offlineBytes", offlineBytes)
-                    put("offlineCount", offlineCount)
-                    put("lyricsBytes", lyricsBytes)
-                    put("lyricsCount", lyricsCount)
-                    put("streamCacheBytes", streamCacheBytes)
-                    put("cacheCapMb", cacheCapMb)
-                }.toString()
-            }
-        } catch (_: Throwable) {
-            """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0,"streamCacheBytes":0,"cacheCapMb":1024}"""
-        }
+        refreshCacheSummaryCacheAsync(emit = true)
+        return cachedCacheSummaryJson
     }
 
     @JavascriptInterface
     fun clearAppCache(): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+        cachedOfflinePaths.clear()
+        cachedOfflineDownloadsJson = """{"items":[],"totalBytes":0}"""
+        cachedCacheSummaryJson =
+            """{"offlineBytes":0,"offlineCount":0,"lyricsBytes":0,"lyricsCount":0,"streamCacheBytes":0,"cacheCapMb":500}"""
+        bridgeScope.launch(Dispatchers.IO) {
+            try {
                 val ctx = activity.applicationContext
                 val db = SonoraDatabase.getInstance(ctx)
                 db.lyricsDao().clearAll()
@@ -1456,14 +1656,12 @@ class SonoraAndroidBridge(
                     java.io.File(it, "sonora_offline_art").deleteRecursively()
                 }
                 SonoraMediaCache.clearAudioCache(ctx)
-                """{"ok":true}"""
+                refreshCacheSummaryCacheAsync(emit = true)
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "clearAppCache failed", err)
             }
-        } catch (err: Throwable) {
-            JSONObject().apply {
-                put("ok", false)
-                put("error", err.localizedMessage ?: "Failed to clear cache")
-            }.toString()
         }
+        return """{"ok":true,"queued":true}"""
     }
 
     // =========================================================================
@@ -1535,68 +1733,73 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getPinnedItems(): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val items = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao().getAll()
-                JSONObject().apply {
-                    put("ok", true)
-                    put("count", items.size)
-                    put("items", serializePinnedItems(items))
-                }.toString()
-            }
-        } catch (err: Throwable) {
-            android.util.Log.e("SonoraLibrary", "getPinnedItems failed", err)
-            """{"ok":false,"count":0,"items":[]}"""
-        }
+        refreshPinnedItemsCacheAsync(emit = true)
+        return cachedPinnedItemsJson
     }
 
     @JavascriptInterface
     fun pinItem(itemJson: String): String {
         return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val o = JSONObject(itemJson)
-                val itemType = o.optString("itemType", "PLAYLIST").uppercase().ifBlank { "PLAYLIST" }
-                val itemId = o.optString("itemId", "").trim()
-                val pinId = o.optString("pinId", "$itemType:$itemId").trim()
-                if (itemId.isEmpty() || pinId.isEmpty()) {
-                    return@runBlocking """{"ok":false,"error":"Missing pin itemId"}"""
-                }
-                val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
-                val existing = dao.getById(pinId)
-                val allBefore = dao.getAll()
-                if (existing == null && allBefore.size >= 6) {
-                    return@runBlocking JSONObject().apply {
-                        put("ok", false)
-                        put("errorCode", "max_pins")
-                        put("error", "You can pin up to 6 items. Unpin one to add another.")
-                        put("count", allBefore.size)
-                        put("items", serializePinnedItems(allBefore))
-                    }.toString()
-                }
-                val position = existing?.position ?: allBefore.size.coerceAtMost(5)
-                dao.upsert(
-                    PinnedItemEntity(
-                        pinId = pinId,
-                        itemType = itemType,
-                        itemId = itemId,
-                        title = o.optString("title", "Pinned item").ifBlank { "Pinned item" },
-                        subtitle = o.optString("subtitle", ""),
-                        artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
-                        collectionId = o.optString("collectionId").takeIf { it.isNotBlank() && it != "null" },
-                        position = position,
-                        pinnedAt = existing?.pinnedAt ?: System.currentTimeMillis()
-                    )
-                )
-                val all = dao.getAll()
-                val resp = JSONObject().apply {
-                    put("ok", true)
-                    put("pinId", pinId)
-                    put("count", all.size)
-                    put("items", serializePinnedItems(all))
-                }.toString()
-                emitEventToWebView("sonora:android-pinned-items", resp)
-                resp
+            val o = JSONObject(itemJson)
+            val itemType = o.optString("itemType", "PLAYLIST").uppercase().ifBlank { "PLAYLIST" }
+            val itemId = o.optString("itemId", "").trim()
+            val pinId = o.optString("pinId", "$itemType:$itemId").trim()
+            if (itemId.isEmpty() || pinId.isEmpty()) {
+                return """{"ok":false,"error":"Missing pin itemId"}"""
             }
+            bridgeScope.launch(Dispatchers.IO) {
+                try {
+                    val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
+                    val existing = dao.getById(pinId)
+                    val allBefore = dao.getAll()
+                    if (existing == null && allBefore.size >= 6) {
+                        val resp = JSONObject().apply {
+                            put("ok", false)
+                            put("errorCode", "max_pins")
+                            put("error", "You can pin up to 6 items. Unpin one to add another.")
+                            put("count", allBefore.size)
+                            put("items", serializePinnedItems(allBefore))
+                        }.toString()
+                        cachedPinnedItemsJson = JSONObject().apply {
+                            put("ok", true)
+                            put("count", allBefore.size)
+                            put("items", serializePinnedItems(allBefore))
+                        }.toString()
+                        emitEventToWebView("sonora:android-pinned-items", resp)
+                        return@launch
+                    }
+                    val position = existing?.position ?: allBefore.size.coerceAtMost(5)
+                    dao.upsert(
+                        PinnedItemEntity(
+                            pinId = pinId,
+                            itemType = itemType,
+                            itemId = itemId,
+                            title = o.optString("title", "Pinned item").ifBlank { "Pinned item" },
+                            subtitle = o.optString("subtitle", ""),
+                            artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
+                            collectionId = o.optString("collectionId").takeIf { it.isNotBlank() && it != "null" },
+                            position = position,
+                            pinnedAt = existing?.pinnedAt ?: System.currentTimeMillis()
+                        )
+                    )
+                    val all = dao.getAll()
+                    val resp = JSONObject().apply {
+                        put("ok", true)
+                        put("pinId", pinId)
+                        put("count", all.size)
+                        put("items", serializePinnedItems(all))
+                    }.toString()
+                    cachedPinnedItemsJson = resp
+                    emitEventToWebView("sonora:android-pinned-items", resp)
+                } catch (err: Throwable) {
+                    android.util.Log.e("SonoraLibrary", "pinItem async failed", err)
+                }
+            }
+            JSONObject().apply {
+                put("ok", true)
+                put("queued", true)
+                put("pinId", pinId)
+            }.toString()
         } catch (err: Throwable) {
             android.util.Log.e("SonoraLibrary", "pinItem failed", err)
             JSONObject().apply {
@@ -1608,10 +1811,12 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun unpinItem(pinId: String): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+        val cleanId = pinId.trim()
+        if (cleanId.isEmpty()) return """{"ok":false,"error":"Missing pinId"}"""
+        bridgeScope.launch(Dispatchers.IO) {
+            try {
                 val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
-                dao.deleteById(pinId.trim())
+                dao.deleteById(cleanId)
                 val remaining = dao.getAll()
                 remaining.forEachIndexed { idx, item ->
                     if (item.position != idx) dao.updatePosition(item.pinId, idx)
@@ -1619,43 +1824,49 @@ class SonoraAndroidBridge(
                 val all = dao.getAll()
                 val resp = JSONObject().apply {
                     put("ok", true)
-                    put("pinId", pinId)
+                    put("pinId", cleanId)
                     put("count", all.size)
                     put("items", serializePinnedItems(all))
                 }.toString()
+                cachedPinnedItemsJson = resp
                 emitEventToWebView("sonora:android-pinned-items", resp)
-                resp
+            } catch (err: Throwable) {
+                android.util.Log.e("SonoraLibrary", "unpinItem async failed", err)
             }
-        } catch (err: Throwable) {
-            android.util.Log.e("SonoraLibrary", "unpinItem failed", err)
-            JSONObject().apply {
-                put("ok", false)
-                put("error", err.localizedMessage ?: "Failed to unpin item")
-            }.toString()
         }
+        return JSONObject().apply {
+            put("ok", true)
+            put("queued", true)
+            put("pinId", cleanId)
+        }.toString()
     }
 
     @JavascriptInterface
     fun reorderPinnedItems(pinIdsJson: String): String {
         return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val arr = JSONArray(pinIdsJson)
-                val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
-                for (i in 0 until arr.length()) {
-                    val id = arr.optString(i, "").trim()
-                    if (id.isNotEmpty()) {
-                        dao.updatePosition(id, i)
-                    }
-                }
-                val all = dao.getAll()
-                val resp = JSONObject().apply {
-                    put("ok", true)
-                    put("count", all.size)
-                    put("items", serializePinnedItems(all))
-                }.toString()
-                emitEventToWebView("sonora:android-pinned-items", resp)
-                resp
+            val arr = JSONArray(pinIdsJson)
+            val ids = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i, "").trim()
+                if (id.isNotEmpty()) ids.add(id)
             }
+            bridgeScope.launch(Dispatchers.IO) {
+                try {
+                    val dao = SonoraDatabase.getInstance(activity.applicationContext).pinnedItemDao()
+                    ids.forEachIndexed { idx, id -> dao.updatePosition(id, idx) }
+                    val all = dao.getAll()
+                    val resp = JSONObject().apply {
+                        put("ok", true)
+                        put("count", all.size)
+                        put("items", serializePinnedItems(all))
+                    }.toString()
+                    cachedPinnedItemsJson = resp
+                    emitEventToWebView("sonora:android-pinned-items", resp)
+                } catch (err: Throwable) {
+                    android.util.Log.e("SonoraLibrary", "reorderPinnedItems async failed", err)
+                }
+            }
+            """{"ok":true,"queued":true}"""
         } catch (err: Throwable) {
             android.util.Log.e("SonoraLibrary", "reorderPinnedItems failed", err)
             JSONObject().apply {
@@ -1797,19 +2008,8 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getLikedSongsJson(): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val items = SonoraDatabase.getInstance(activity.applicationContext).likedSongDao().getAll()
-                JSONObject().apply {
-                    put("ok", true)
-                    put("count", items.size)
-                    put("items", serializeLikedSongs(items))
-                }.toString()
-            }
-        } catch (err: Throwable) {
-            android.util.Log.e("SonoraLibrary", "getLikedSongsJson failed", err)
-            """{"ok":false,"count":0,"items":[]}"""
-        }
+        refreshLikedSongsCacheAsync(emit = true)
+        return cachedLikedSongsJson
     }
 
     @JavascriptInterface
@@ -1853,6 +2053,7 @@ class SonoraAndroidBridge(
                     put("count", all.size)
                     put("items", serializeLikedSongs(all))
                 }.toString()
+                cachedLikedSongsJson = payload
                 emitEventToWebView("sonora:android-liked-songs", payload)
                 SonoraPlaybackCoordinator.service?.syncLikeStatusFromBridge(canonicalId, nextLiked)
                 SonoraWidgetProvider.pushUpdate(activity.applicationContext)
@@ -2126,81 +2327,8 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getListeningStatsForWindowJson(windowDays: Int): String {
-        return try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                val db = SonoraDatabase.getInstance(activity.applicationContext)
-                val phDao = db.playHistoryDao()
-                val sinceMs = if (windowDays > 0) {
-                    System.currentTimeMillis() - (windowDays.toLong() * 86_400_000L)
-                } else 0L
-
-                val totalPlays = phDao.countPlaysSince(sinceMs)
-                val totalMs = phDao.sumListenedMsSince(sinceMs)
-                val topTracks = phDao.getTopTracksSince(sinceMs, 15)
-                val topArtists = phDao.getTopArtistsSince(sinceMs, 15)
-                val recent = phDao.getRecentSince(sinceMs, 30)
-                val allTs = phDao.getAllPlayedAtDesc()
-                val streakDays = computeListeningStreakDays(allTs)
-
-                val tracksArr = JSONArray()
-                for (t in topTracks) {
-                    tracksArr.put(JSONObject().apply {
-                        put("trackId", t.trackId)
-                        put("title", t.title)
-                        put("artistName", t.artistName)
-                        put("albumTitle", t.albumTitle)
-                        put("artworkUrl", t.artworkUrl ?: JSONObject.NULL)
-                        put("playCount", t.playCount)
-                        put("totalListenedMs", t.totalListenedMs)
-                    })
-                }
-                val artistsArr = JSONArray()
-                for (a in topArtists) {
-                    artistsArr.put(JSONObject().apply {
-                        put("artistName", a.artistName)
-                        put("artworkUrl", a.artworkUrl ?: JSONObject.NULL)
-                        put("playCount", a.playCount)
-                        put("totalListenedMs", a.totalListenedMs)
-                    })
-                }
-                val recentArr = JSONArray()
-                val seenJump = mutableSetOf<String>()
-                val jumpArr = JSONArray()
-                for (r in recent) {
-                    val obj = JSONObject().apply {
-                        put("trackId", r.canonicalId)
-                        put("title", r.title)
-                        put("artistName", r.artist)
-                        put("albumTitle", r.album)
-                        put("artworkUrl", r.artworkUrl ?: JSONObject.NULL)
-                        put("durationListenedMs", r.listenedMs)
-                        put("playedAtMs", r.playedAt)
-                    }
-                    recentArr.put(obj)
-                    if (seenJump.add(r.canonicalId) && jumpArr.length() < 12) {
-                        jumpArr.put(obj)
-                    }
-                }
-
-                // Fallback to legacy listening_events only if play_history is empty
-                if (totalPlays == 0 && sinceMs == 0L) {
-                    return@runBlocking getListeningStatsJson()
-                }
-
-                JSONObject().apply {
-                    put("windowDays", windowDays)
-                    put("totalPlays", totalPlays)
-                    put("totalListenedMs", totalMs)
-                    put("streakDays", streakDays)
-                    put("topTracks", tracksArr)
-                    put("topArtists", artistsArr)
-                    put("recentEvents", recentArr)
-                    put("jumpBackIn", jumpArr)
-                }.toString()
-            }
-        } catch (_: Throwable) {
-            """{"windowDays":$windowDays,"totalPlays":0,"totalListenedMs":0,"streakDays":0,"topTracks":[],"topArtists":[],"recentEvents":[],"jumpBackIn":[]}"""
-        }
+        refreshListeningStatsWindowCacheAsync(windowDays, emit = true)
+        return cachedListeningStatsWindowMap[windowDays] ?: cachedListeningStatsJson
     }
 
     private fun computeListeningStreakDays(timestampsDesc: List<Long>): Int {

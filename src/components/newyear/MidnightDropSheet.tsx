@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Minus, Play, Plus, Clock, Timer, X } from 'lucide-react';
@@ -33,7 +34,9 @@ export const MidnightDropSheet: React.FC = () => {
     disarmMidnightDrop,
     startTest10sCountdown,
   } = useNewYearStore();
-  const { currentTrack, queue, history, seek, setTrack } = usePlayerStore();
+  const { currentTrack, queue, history, seek, setTrack } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, queue: s.queue, history: s.history, seek: s.seek, setTrack: s.setTrack }))
+  );
   const likedSongs = useLibraryStore((s) => s.likedSongs);
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();

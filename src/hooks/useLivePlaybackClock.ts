@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { usePlayerStore } from '@/stores/playerStore';
+import { playbackTimeStore } from '@/stores/playbackTimeStore';
 import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 
 export interface LivePlaybackClockOptions {
   active: boolean;
   syncOffsetMs?: number;
+  /** Cap per-frame callbacks (e.g. 4 for progress bars/timestamps). 0 = every animation frame. */
+  maxFps?: number;
   onFrame?: (livePositionMs: number, anchor: { isPlaying: boolean; durationMs: number }) => void;
 }
 
@@ -22,6 +25,7 @@ function nowPerf(): number {
 export function useLivePlaybackClock({
   active,
   syncOffsetMs = 0,
+  maxFps = 0,
   onFrame,
 }: LivePlaybackClockOptions): { getLivePositionMs: () => number } {
   const onFrameRef = useRef(onFrame);
@@ -31,11 +35,11 @@ export function useLivePlaybackClock({
   offsetRef.current = syncOffsetMs;
 
   const anchorRef = useRef({
-    lastPositionMs: usePlayerStore.getState().positionMs,
-    lastSyncPerfMs: usePlayerStore.getState().positionSyncPerfMs || nowPerf(),
+    lastPositionMs: playbackTimeStore.getState().positionMs,
+    lastSyncPerfMs: playbackTimeStore.getState().syncPerfMs || nowPerf(),
     isPlaying: usePlayerStore.getState().status === 'playing',
     playbackSpeed: usePlayerStore.getState().playbackSpeed || 1,
-    durationMs: usePlayerStore.getState().durationMs || 0,
+    durationMs: usePlayerStore.getState().durationMs || playbackTimeStore.getState().durationMs || 0,
   });
 
   const computeLiveMs = (): number => {
@@ -57,20 +61,22 @@ export function useLivePlaybackClock({
   useEffect(() => {
     const syncAnchorFromStore = () => {
       const s = usePlayerStore.getState();
+      const t = playbackTimeStore.getState();
       const prev = anchorRef.current;
+      const dur = s.durationMs || t.durationMs || 0;
       const changed =
-        s.positionMs !== prev.lastPositionMs ||
+        t.positionMs !== prev.lastPositionMs ||
         (s.status === 'playing') !== prev.isPlaying ||
         (s.playbackSpeed || 1) !== prev.playbackSpeed ||
-        (s.durationMs || 0) !== prev.durationMs ||
-        (s.positionSyncPerfMs > 0 && s.positionSyncPerfMs !== prev.lastSyncPerfMs);
+        dur !== prev.durationMs ||
+        (t.syncPerfMs > 0 && t.syncPerfMs !== prev.lastSyncPerfMs);
       if (changed) {
         anchorRef.current = {
-          lastPositionMs: s.positionMs,
-          lastSyncPerfMs: s.positionSyncPerfMs > 0 ? s.positionSyncPerfMs : nowPerf(),
+          lastPositionMs: t.positionMs,
+          lastSyncPerfMs: t.syncPerfMs > 0 ? t.syncPerfMs : nowPerf(),
           isPlaying: s.status === 'playing',
           playbackSpeed: s.playbackSpeed || 1,
-          durationMs: s.durationMs || 0,
+          durationMs: dur,
         };
       }
       if (active && isAppForeground()) {
@@ -83,6 +89,7 @@ export function useLivePlaybackClock({
 
     syncAnchorFromStore();
     const unsub = usePlayerStore.subscribe(syncAnchorFromStore);
+    const unsubTime = playbackTimeStore.subscribe(syncAnchorFromStore);
 
     let rafId: number | null = null;
     const stopLoop = () => {
@@ -92,9 +99,19 @@ export function useLivePlaybackClock({
       rafId = null;
     };
 
+    let lastFrameAt = 0;
+    const minFrameGap = maxFps > 0 ? 1000 / maxFps : 0;
     const tick = () => {
       rafId = null;
       if (!active || !isAppForeground()) return;
+      const t0 = nowPerf();
+      if (minFrameGap > 0 && t0 - lastFrameAt < minFrameGap) {
+        if (anchorRef.current.isPlaying && typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(tick);
+        }
+        return;
+      }
+      lastFrameAt = t0;
       onFrameRef.current?.(computeLiveMs(), {
         isPlaying: anchorRef.current.isPlaying,
         durationMs: anchorRef.current.durationMs,
@@ -123,10 +140,11 @@ export function useLivePlaybackClock({
     };
 
     startIfNeeded();
-    const unsubLoop = usePlayerStore.subscribe(() => {
+    const onAnchorChange = () => {
       if (anchorRef.current.isPlaying) startIfNeeded();
       else stopLoop();
-    });
+    };
+    const unsubLoop = usePlayerStore.subscribe(onAnchorChange);
 
     const unsubVis = subscribeAppVisibility((visible) => {
       if (!visible) stopLoop();
@@ -136,10 +154,11 @@ export function useLivePlaybackClock({
     return () => {
       stopLoop();
       unsub();
+      unsubTime();
       unsubLoop();
       unsubVis();
     };
-  }, [active, syncOffsetMs]);
+  }, [active, syncOffsetMs, maxFps]);
 
   return { getLivePositionMs };
 }

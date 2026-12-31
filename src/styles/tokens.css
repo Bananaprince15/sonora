@@ -31,7 +31,7 @@
   --glass-surface-strong: rgba(255, 255, 255, 0.12);
   --glass-bg: rgba(18, 18, 22, 0.62);
   --glass-dock-bg: rgba(18, 18, 22, 0.72);
-  --glass-blur: blur(28px) saturate(185%);
+  --glass-blur: blur(12px) saturate(155%);
   --glass-player-card: rgba(255, 255, 255, 0.08);
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
@@ -104,21 +104,21 @@
 [data-glass-style='clear'] {
   --glass-bg: rgba(18, 18, 22, 0.36);
   --glass-dock-bg: rgba(18, 18, 22, 0.42);
-  --glass-blur: blur(36px) saturate(210%);
+  --glass-blur: blur(14px) saturate(165%);
   --glass-border: rgba(255, 255, 255, 0.16);
 }
 
 [data-glass-style='balanced'] {
   --glass-bg: rgba(18, 18, 22, 0.62);
   --glass-dock-bg: rgba(18, 18, 22, 0.72);
-  --glass-blur: blur(28px) saturate(185%);
+  --glass-blur: blur(12px) saturate(155%);
   --glass-border: rgba(255, 255, 255, 0.12);
 }
 
 [data-glass-style='frosted'] {
   --glass-bg: rgba(16, 16, 20, 0.88);
   --glass-dock-bg: rgba(14, 14, 18, 0.92);
-  --glass-blur: blur(18px) saturate(150%);
+  --glass-blur: blur(10px) saturate(140%);
   --glass-border: rgba(255, 255, 255, 0.14);
 }
 

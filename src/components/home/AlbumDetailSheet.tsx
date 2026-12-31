@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, Download, Heart, Loader2, Pin, Settings, X } from 'lucide-react';
@@ -39,7 +40,9 @@ export interface AlbumDetailSheetProps {
 
 export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClose }) => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, currentTrack, status, playNextInQueue, addToQueue } = usePlayerStore();
+  const { setQueue, currentTrack, status, playNextInQueue, addToQueue } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue, currentTrack: s.currentTrack, status: s.status, playNextInQueue: s.playNextInQueue, addToQueue: s.addToQueue }))
+  );
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const { likedSongs, isTrackLiked, toggleLikeTrackRecord } = useLibraryStore();
   const { isPinned, togglePin } = useLibraryOrgStore();

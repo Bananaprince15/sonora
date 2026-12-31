@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Copy,
@@ -40,7 +41,9 @@ export const PlaylistDetailPage: React.FC = () => {
   const { playlists, currentUser, refreshPlaylists, duplicatePlaylist, deletePlaylist } = useLibraryStore();
   const { isPinned, togglePin, folders, movePlaylistToFolder } = useLibraryOrgStore();
   const { downloadPlaylist } = useOfflineCacheStore();
-  const { setQueue, toggleShuffle } = usePlayerStore();
+  const { setQueue, toggleShuffle } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue, toggleShuffle: s.toggleShuffle }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
 
   const playlist = playlists.find((p) => p.id === entityId) ?? null;
@@ -400,7 +403,9 @@ export const ArtistDetailPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { artists, albums, toggleFollowArtist } = useLibraryStore();
   const { isPinned, togglePin } = useLibraryOrgStore();
-  const { setQueue } = usePlayerStore();
+  const { setQueue } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue }))
+  );
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
   const [discFilter, setDiscFilter] = useState<'all' | 'album' | 'single'>('all');
 
@@ -537,7 +542,9 @@ export const AlbumDetailPage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
   const { albums, toggleSaveAlbum } = useLibraryStore();
   const { isPinned, togglePin } = useLibraryOrgStore();
-  const { setQueue, toggleShuffle } = usePlayerStore();
+  const { setQueue, toggleShuffle } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue, toggleShuffle: s.toggleShuffle }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
   const [tracks, setTracks] = useState<TrackRecordIpc[]>([]);
 
@@ -636,7 +643,9 @@ export const TrackDetailPage: React.FC = () => {
   const entityId = useNavigationStore((s) => s.current.entityId);
   const navigate = useNavigationStore((s) => s.navigate);
   const { tracks, refreshTracks } = useLibraryStore();
-  const { setQueue } = usePlayerStore();
+  const { setQueue } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
 
   const track = tracks.find((t) => t.id === entityId) ?? null;

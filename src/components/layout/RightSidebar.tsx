@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useCallback, useState } from 'react';
 import {
   Disc3,
@@ -27,15 +28,9 @@ export const RightSidebar: React.FC = () => {
     setRightSidebarTab,
   } = useLayoutStore();
 
-  const {
-    currentTrack,
-    queue,
-    queueIndex,
-    toggleCurrentTrackLike,
-    setQueue,
-    removeFromQueue,
-    clearQueue,
-  } = usePlayerStore();
+  const { currentTrack, queue, queueIndex, toggleCurrentTrackLike, setQueue, removeFromQueue, clearQueue } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, queue: s.queue, queueIndex: s.queueIndex, toggleCurrentTrackLike: s.toggleCurrentTrackLike, setQueue: s.setQueue, removeFromQueue: s.removeFromQueue, clearQueue: s.clearQueue }))
+  );
 
   const { artists, toggleFollowArtist } = useLibraryStore();
   const navigate = useNavigationStore((s) => s.navigate);

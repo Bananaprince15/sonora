@@ -1,6 +1,7 @@
 package app.sonora.desktop
 
 import android.annotation.SuppressLint
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -23,7 +24,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -38,6 +43,8 @@ class MainActivity : TauriActivity(), SensorEventListener {
     override val handleBackNavigation: Boolean = false
 
     private var androidBridge: SonoraAndroidBridge? = null
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
     private var activeWebView: WebView? = null
     private var backCallback: OnBackPressedCallback? = null
 
@@ -126,8 +133,29 @@ class MainActivity : TauriActivity(), SensorEventListener {
         }
     }
 
+    private fun connectMediaController() {
+        if (mediaControllerFuture != null) return
+        try {
+            val token = SessionToken(
+                applicationContext,
+                ComponentName(applicationContext, SonoraPlaybackService::class.java)
+            )
+            val future = MediaController.Builder(applicationContext, token).buildAsync()
+            mediaControllerFuture = future
+            future.addListener({
+                if (!isDestroyed) {
+                    mediaController = runCatching { future.get() }.getOrNull()
+                }
+            }, ContextCompat.getMainExecutor(this))
+        } catch (err: Throwable) {
+            Log.w(TAG, "MediaController connection failed: ${err.message}")
+            mediaControllerFuture = null
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        connectMediaController()
         emitAppVisibility(true)
     }
 
@@ -344,6 +372,9 @@ class MainActivity : TauriActivity(), SensorEventListener {
         recreatingAfterWebViewCrash = false
         activeWebView = webView
         webView.setBackgroundColor(Color.parseColor("#09090B"))
+        // Perf: force GPU-composited layer; never expose remote debugging in release builds.
+        webView.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.allowContentAccess = true
@@ -393,6 +424,12 @@ class MainActivity : TauriActivity(), SensorEventListener {
 
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
+        // Release UI MediaController handle only — NEVER pause/stop SonoraPlaybackService here.
+        mediaControllerFuture?.let { future ->
+            runCatching { MediaController.releaseFuture(future) }
+        }
+        mediaControllerFuture = null
+        mediaController = null
         activeWebView = null
         androidBridge?.destroy()
         androidBridge = null

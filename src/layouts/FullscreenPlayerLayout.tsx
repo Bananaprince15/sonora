@@ -1,3 +1,5 @@
+import { usePlaybackPositionMs } from '@/hooks/usePlaybackPosition';
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -28,21 +30,9 @@ import { SONORA_SPRING, useMotionSafe } from '@/utils/motion';
 
 export const FullscreenPlayerLayout: React.FC = () => {
   const setPlayerViewMode = useLayoutStore((s) => s.setPlayerViewMode);
-  const {
-    currentTrack,
-    status,
-    positionMs,
-    durationMs,
-    shuffle,
-    repeatMode,
-    togglePlayPause,
-    nextTrack,
-    previousTrack,
-    seek,
-    toggleShuffle,
-    cycleRepeat,
-    toggleCurrentTrackLike,
-  } = usePlayerStore();
+  const { currentTrack, status, durationMs, shuffle, repeatMode, togglePlayPause, nextTrack, previousTrack, seek, toggleShuffle, cycleRepeat, toggleCurrentTrackLike } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, durationMs: s.durationMs, shuffle: s.shuffle, repeatMode: s.repeatMode, togglePlayPause: s.togglePlayPause, nextTrack: s.nextTrack, previousTrack: s.previousTrack, seek: s.seek, toggleShuffle: s.toggleShuffle, cycleRepeat: s.cycleRepeat, toggleCurrentTrackLike: s.toggleCurrentTrackLike }))
+  );
 
   const [showLyricsPane, setShowLyricsPane] = useState(false);
   const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
@@ -66,6 +56,7 @@ export const FullscreenPlayerLayout: React.FC = () => {
   }, [currentTrack]);
 
   const isPlaying = status === 'playing';
+  const positionMs = usePlaybackPositionMs();
   const pct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
   return (

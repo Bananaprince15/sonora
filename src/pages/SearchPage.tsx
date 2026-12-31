@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -148,7 +149,7 @@ function catalogPreviewTrack(item: OfficialCatalogTrack): Track {
   };
 }
 
-export const SearchPage: React.FC = () => {
+export const SearchPage: React.FC = React.memo(() => {
   const query = useNavigationStore((s) => s.current.query ?? '');
   const navigate = useNavigationStore((s) => s.navigate);
   const {
@@ -161,9 +162,30 @@ export const SearchPage: React.FC = () => {
     runSearch,
     clearSearchHistory,
     removeSearchHistoryItem,
-  } = useLibraryStore();
-  const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore();
-  const { downloadTrack, isDownloaded, progressById, items: offlineItems } = useOfflineCacheStore();
+  } = useLibraryStore(
+    useShallow((s) => ({
+      searchResults: s.searchResults,
+      searchHistory: s.searchHistory,
+      likedSongs: s.likedSongs,
+      tracks: s.tracks,
+      isTrackLiked: s.isTrackLiked,
+      toggleLikeTrackRecord: s.toggleLikeTrackRecord,
+      runSearch: s.runSearch,
+      clearSearchHistory: s.clearSearchHistory,
+      removeSearchHistoryItem: s.removeSearchHistoryItem,
+    }))
+  );
+  const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue, addToQueue: s.addToQueue, playNextInQueue: s.playNextInQueue, currentTrack: s.currentTrack, status: s.status }))
+  );
+  const { downloadTrack, isDownloaded, progressById, items: offlineItems } = useOfflineCacheStore(
+    useShallow((s) => ({
+      downloadTrack: s.downloadTrack,
+      isDownloaded: s.isDownloaded,
+      progressById: s.progressById,
+      items: s.items,
+    }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
   const offlineMode = useUiStore((s) => s.offlineMode);
   const hideDjRemixes = useUiStore((s) => s.hideDjRemixes);
@@ -1173,4 +1195,5 @@ export const SearchPage: React.FC = () => {
       ) : null}
     </div>
   );
-};
+});
+SearchPage.displayName = 'SearchPage';

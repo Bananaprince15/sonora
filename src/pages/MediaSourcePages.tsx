@@ -1,3 +1,5 @@
+import { getLivePositionNow, usePlaybackPositionMs } from '@/hooks/usePlaybackPosition';
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useState } from 'react';
 import { open as openNativeDialog } from '@tauri-apps/plugin-dialog';
 import {
@@ -251,7 +253,9 @@ export const LocalFilesPage: React.FC = () => {
 export const DownloadsPage: React.FC = () => {
   const { downloads, storageUsage, refreshDownloads } = useLibraryStore();
   const { items: offlineItems, totalBytes: offlineBytes, hydrate: hydrateOffline, removeDownload } = useOfflineCacheStore();
-  const { setQueue } = usePlayerStore();
+  const { setQueue } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
 
   useEffect(() => {
@@ -414,7 +418,9 @@ export const DownloadsPage: React.FC = () => {
 
 export const PodcastsPage: React.FC = () => {
   const { podcasts, refreshPodcasts, refreshDownloads } = useLibraryStore();
-  const { positionMs, seek } = usePlayerStore();
+  const { seek } = usePlayerStore(
+    useShallow((s) => ({ seek: s.seek }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [feedUrl, setFeedUrl] = useState('');
@@ -450,10 +456,10 @@ export const PodcastsPage: React.FC = () => {
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <h1 style={{ fontSize: 28, fontWeight: 700 }}>Podcasts</h1>
         <div style={{ display: 'flex', gap: 6 }}>
-          <Button variant="secondary" size="sm" leftIcon={<RotateCcw size={13} />} onClick={() => seek(Math.max(0, positionMs - 15_000))}>
+          <Button variant="secondary" size="sm" leftIcon={<RotateCcw size={13} />} onClick={() => seek(Math.max(0, getLivePositionNow() - 15_000))}>
             -15s
           </Button>
-          <Button variant="secondary" size="sm" leftIcon={<RotateCw size={13} />} onClick={() => seek(positionMs + 30_000)}>
+          <Button variant="secondary" size="sm" leftIcon={<RotateCw size={13} />} onClick={() => seek(getLivePositionNow() + 30_000)}>
             +30s
           </Button>
         </div>
@@ -535,8 +541,11 @@ export const PodcastsPage: React.FC = () => {
 
 export const AudiobooksPage: React.FC = () => {
   const { audiobooks } = useLibraryStore();
-  const { sleepTimerEndAt, setSleepTimerMinutes, positionMs, currentTrack } = usePlayerStore();
+  const { sleepTimerEndAt, setSleepTimerMinutes, currentTrack } = usePlayerStore(
+    useShallow((s) => ({ sleepTimerEndAt: s.sleepTimerEndAt, setSleepTimerMinutes: s.setSleepTimerMinutes, currentTrack: s.currentTrack }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
+  const positionMs = usePlaybackPositionMs(1);
 
   const [bookmarkNote, setBookmarkNote] = useState('');
   const [bookmarks, setBookmarks] = useState<BookmarkRecordIpc[]>([]);

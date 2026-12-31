@@ -57,15 +57,15 @@ describe('SONORA v0.5.7 Artwork Pipeline & 60fps Synced Lyrics', () => {
 
   it('rewrites Apple, OpenSubsonic, and YouTube artwork URLs per display slot', () => {
     const mz = 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/11/22/33/source/100x100bb.jpg';
-    expect(ArtworkUrlResolver.resolve(mz, 'hero')).toContain('1400x1400bb');
-    expect(ArtworkUrlResolver.resolve(mz, 'heroFallback')).toContain('1200x1200bb');
-    expect(ArtworkUrlResolver.resolve(mz, 'card')).toContain('600x600bb');
-    expect(ArtworkUrlResolver.resolve(mz, 'thumb')).toContain('300x300bb');
+    expect(ArtworkUrlResolver.resolve(mz, 'hero')).toContain('1000x1000bb');
+    expect(ArtworkUrlResolver.resolve(mz, 'heroFallback')).toContain('600x600bb');
+    expect(ArtworkUrlResolver.resolve(mz, 'card')).toContain('400x400bb');
+    expect(ArtworkUrlResolver.resolve(mz, 'thumb')).toContain('200x200bb');
 
     const sub = 'https://nas.example.com/rest/getCoverArt?id=al-42&u=me&size=200';
-    expect(ArtworkUrlResolver.resolve(sub, 'hero')).toContain('size=1200');
-    expect(ArtworkUrlResolver.resolve(sub, 'card')).toContain('size=600');
-    expect(ArtworkUrlResolver.resolve(sub, 'thumb')).toContain('size=400');
+    expect(ArtworkUrlResolver.resolve(sub, 'hero')).toContain('size=1000');
+    expect(ArtworkUrlResolver.resolve(sub, 'card')).toContain('size=400');
+    expect(ArtworkUrlResolver.resolve(sub, 'thumb')).toContain('size=200');
 
     const yt = 'https://i.ytimg.com/vi/abc123XYZ/hqdefault.jpg';
     expect(ArtworkUrlResolver.isYouTubeThumbnail(yt)).toBe(true);
@@ -96,7 +96,7 @@ describe('SONORA v0.5.7 Artwork Pipeline & 60fps Synced Lyrics', () => {
       'Song Title (feat. Guest)',
       'Main Artist - Topic'
     );
-    expect(first).toContain('1400x1400bb');
+    expect(first).toContain('1000x1000bb');
 
     const second = await ArtworkUrlResolver.lookupOfficialSquareArtwork(
       'yt:abc123',
@@ -120,12 +120,12 @@ describe('SONORA v0.5.7 Artwork Pipeline & 60fps Synced Lyrics', () => {
     );
 
     const baseImg = container.querySelector('img[data-artwork-tier="base"]') as HTMLImageElement;
-    expect(baseImg?.src).toContain('600x600bb');
+    expect(baseImg?.src).toContain('400x400bb');
     expect(baseImg.style.filter).toBe('');
 
     await waitFor(() => {
       const heroImg = container.querySelector('img[data-artwork-tier="hero"]') as HTMLImageElement;
-      expect(heroImg?.src).toContain('1400x1400bb');
+      expect(heroImg?.src).toContain('1000x1000bb');
       expect(heroImg.style.filter).toBe('');
     });
 
@@ -241,9 +241,12 @@ describe('SONORA v0.5.7 Artwork Pipeline & 60fps Synced Lyrics', () => {
     const dist1 = container.querySelector('[data-distance="1"]') as HTMLElement;
     const dist2 = container.querySelector('[data-distance="2"]') as HTMLElement;
     const dist3 = container.querySelector('[data-distance="3"]') as HTMLElement;
-    expect(dist1?.style.filter).toBe('blur(1px)');
-    expect(dist2?.style.filter).toBe('blur(1.8px)');
-    expect(dist3?.style.filter).toBe('blur(2.2px)');
+    expect(dist1?.style.filter).toBe('none');
+    expect(dist2?.style.filter).toBe('none');
+    expect(dist3?.style.filter).toBe('none');
+    expect(dist1?.style.transform).toContain('scale(0.985)');
+    expect(dist2?.style.transform).toContain('scale(0.975)');
+    expect(dist3?.style.transform).toContain('scale(0.968)');
 
     fireEvent.click(screen.getByRole('button', { name: 'Toggle lyrics sync offset adjuster' }));
     expect(container.querySelector('[data-lyrics-sync-bar="true"]')).toBeTruthy();

@@ -321,6 +321,14 @@ async function fetchRawRegionChart(
   }
 }
 
+export function getCachedHomeCharts(
+  region: ChartRegion,
+  hideDjRemixes: boolean
+): HomeChartsData | null {
+  const cacheKey = `${CHART_CACHE_PREFIX}${region}:${hideDjRemixes ? 'clean' : 'all'}`;
+  return readCachedCharts(cacheKey);
+}
+
 function readCachedCharts(key: string): HomeChartsData | null {
   if (typeof window === 'undefined') return null;
   try {

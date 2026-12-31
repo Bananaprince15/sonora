@@ -41,9 +41,11 @@ export const IlluminatedLyricLine = forwardRef<
     ref
   ) => {
     const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+    const prevPRef = useRef<number[]>([]);
 
     useEffect(() => {
       if (active) return;
+      prevPRef.current = [];
       for (let i = 0; i < wordRefs.current.length; i++) {
         const el = wordRefs.current[i];
         if (!el) continue;
@@ -66,6 +68,9 @@ export const IlluminatedLyricLine = forwardRef<
         }
         const dur = Math.max(40, w.endMs - w.startMs);
         const p = clamp01((liveMs - w.startMs) / dur);
+        const pq = Math.round(p * 1000);
+        if (prevPRef.current[i] === pq) continue;
+        prevPRef.current[i] = pq;
         el.style.setProperty('--word-p', p.toFixed(4));
 
         if (!motionSafe) {

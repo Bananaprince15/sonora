@@ -125,6 +125,7 @@ export const NewYearCountdownCard: React.FC = () => {
 
     let rafId = 0;
     let running = true;
+    let lastDrawAt = 0;
 
     const stopLoop = () => {
       if (rafId) {
@@ -133,11 +134,16 @@ export const NewYearCountdownCard: React.FC = () => {
       }
     };
 
-    const tick = () => {
+    const tick = (now = 0) => {
       if (!running || !isAppForeground() || !isVisibleRef.current) {
         rafId = 0;
         return;
       }
+      if (now && now - lastDrawAt < 33) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      lastDrawAt = now;
       const w = card.clientWidth || 340;
       const h = card.clientHeight || 160;
       ctx.clearRect(0, 0, w, h);

@@ -1,3 +1,5 @@
+import { usePlaybackPositionMs } from '@/hooks/usePlaybackPosition';
+import { useShallow } from 'zustand/react/shallow';
 import React from 'react';
 import {
   Heart,
@@ -18,24 +20,13 @@ import { formatDuration } from '@/utils/format';
 
 export const MiniPlayerLayout: React.FC = () => {
   const setPlayerViewMode = useLayoutStore((s) => s.setPlayerViewMode);
-  const {
-    currentTrack,
-    status,
-    positionMs,
-    durationMs,
-    volume,
-    muted,
-    togglePlayPause,
-    nextTrack,
-    previousTrack,
-    seek,
-    setVolume,
-    toggleMute,
-    toggleCurrentTrackLike,
-  } = usePlayerStore();
+  const { currentTrack, status, durationMs, volume, muted, togglePlayPause, nextTrack, previousTrack, seek, setVolume, toggleMute, toggleCurrentTrackLike } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, durationMs: s.durationMs, volume: s.volume, muted: s.muted, togglePlayPause: s.togglePlayPause, nextTrack: s.nextTrack, previousTrack: s.previousTrack, seek: s.seek, setVolume: s.setVolume, toggleMute: s.toggleMute, toggleCurrentTrackLike: s.toggleCurrentTrackLike }))
+  );
 
   const isPlaying = status === 'playing';
   const effectiveVolume = muted ? 0 : Math.round(volume * 100);
+  const positionMs = usePlaybackPositionMs();
   const pct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
   return (

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -39,35 +40,62 @@ export interface QueueSheetProps {
   onClose: () => void;
 }
 
-export const QueueSheet: React.FC<QueueSheetProps> = ({
+const QueueRow = React.memo<{
+  track: import('@/types/domain').Track;
+  onPlay: () => void;
+  onAdd: () => void;
+}>(({ track, onPlay, onAdd }) => (
+  <div className="sn-queue-row">
+    <button
+      type="button"
+      className="sn-np-queue-row__main"
+      onClick={onPlay}
+    >
+      <Artwork src={track.artworkPath} alt={track.title} size={46} />
+      <div className="sn-lib-row__meta">
+        <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
+          {track.title}
+        </span>
+        <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.62)' }}>
+          {track.artistName}
+        </span>
+      </div>
+    </button>
+    <button
+      type="button"
+      className="sn-queue-requeue-btn"
+      aria-label={`Queue ${track.title}`}
+      onClick={onAdd}
+    >
+      <Plus size={16} />
+    </button>
+  </div>
+));
+QueueRow.displayName = 'QueueRow';
+
+export const QueueSheet: React.FC<QueueSheetProps> = React.memo(({
   open,
   verifiedAudioSpec,
   onClose,
 }) => {
-  const {
-    currentTrack,
-    status,
-    queue,
-    queueIndex,
-    autoplayTrackIds,
-    autoplayLoading,
-    history,
-    shuffle,
-    repeatMode,
-    togglePlayPause,
-    toggleShuffle,
-    cycleRepeat,
-    setQueue,
-    addToQueue,
-    removeFromQueue,
-    reorderQueue,
-    promoteToPlayNext,
-    clearUpcomingQueue,
-    restoreUpcomingQueue,
-  } = usePlayerStore();
-  const { createPlaylist, addTrackToPlaylist, likedSongs } = useLibraryStore();
+  const { currentTrack, status, queue, queueIndex, autoplayTrackIds, autoplayLoading, history, shuffle, repeatMode, togglePlayPause, toggleShuffle, cycleRepeat, setQueue, addToQueue, removeFromQueue, reorderQueue, promoteToPlayNext, clearUpcomingQueue, restoreUpcomingQueue } = usePlayerStore(
+    useShallow((s) => ({ currentTrack: s.currentTrack, status: s.status, queue: s.queue, queueIndex: s.queueIndex, autoplayTrackIds: s.autoplayTrackIds, autoplayLoading: s.autoplayLoading, history: s.history, shuffle: s.shuffle, repeatMode: s.repeatMode, togglePlayPause: s.togglePlayPause, toggleShuffle: s.toggleShuffle, cycleRepeat: s.cycleRepeat, setQueue: s.setQueue, addToQueue: s.addToQueue, removeFromQueue: s.removeFromQueue, reorderQueue: s.reorderQueue, promoteToPlayNext: s.promoteToPlayNext, clearUpcomingQueue: s.clearUpcomingQueue, restoreUpcomingQueue: s.restoreUpcomingQueue }))
+  );
+  const { createPlaylist, addTrackToPlaylist, likedSongs } = useLibraryStore(
+    useShallow((s) => ({
+      createPlaylist: s.createPlaylist,
+      addTrackToPlaylist: s.addTrackToPlaylist,
+      likedSongs: s.likedSongs,
+    }))
+  );
   const recentEvents = useListeningStatsStore((s) => s.recentEvents);
-  const { autoplaySimilar, updateUiPrefs, pushToast } = useUiStore();
+  const { autoplaySimilar, updateUiPrefs, pushToast } = useUiStore(
+    useShallow((s) => ({
+      autoplaySimilar: s.autoplaySimilar,
+      updateUiPrefs: s.updateUiPrefs,
+      pushToast: s.pushToast,
+    }))
+  );
   const motionSafe = useMotionSafe();
 
   const [queueTab, setQueueTab] = useState<QueueTab>('up_next');
@@ -640,41 +668,22 @@ export const QueueSheet: React.FC<QueueSheetProps> = ({
             ) : (
               <div className="sn-queue-list">
                 {mergedHistory.map((t, i) => (
-                  <div key={`${t.id}-hist-${i}`} className="sn-queue-row">
-                    <button
-                      type="button"
-                      className="sn-np-queue-row__main"
-                      onClick={() => setQueue([t, ...queue], 0, true)}
-                    >
-                      <Artwork src={t.artworkPath} alt={t.title} size={46} />
-                      <div className="sn-lib-row__meta">
-                        <span className="sn-lib-row__title" style={{ color: '#FFFFFF' }}>
-                          {t.title}
-                        </span>
-                        <span className="sn-lib-row__sub" style={{ color: 'rgba(255,255,255,0.62)' }}>
-                          {t.artistName}
-                        </span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="sn-queue-requeue-btn"
-                      aria-label={`Queue ${t.title}`}
-                      onClick={() => {
-                        androidBridge.haptic();
-                        addToQueue(t);
-                        pushToast({
-                          tone: 'info',
-                          iconKind: 'queue',
-                          artworkUrl: t.artworkPath,
-                          title: 'Added to Queue',
-                          description: t.title,
-                        });
-                      }}
-                    >
-                      <Plus size={16} />
-                    </button>
-                  </div>
+                  <QueueRow
+                    key={`${t.id}-hist-${i}`}
+                    track={t}
+                    onPlay={() => setQueue([t, ...queue], 0, true)}
+                    onAdd={() => {
+                      androidBridge.haptic();
+                      addToQueue(t);
+                      pushToast({
+                        tone: 'info',
+                        iconKind: 'queue',
+                        artworkUrl: t.artworkPath,
+                        title: 'Added to Queue',
+                        description: t.title,
+                      });
+                    }}
+                  />
                 ))}
               </div>
             )}
@@ -683,4 +692,5 @@ export const QueueSheet: React.FC<QueueSheetProps> = ({
       )}
     </AnimatePresence>
   );
-};
+});
+QueueSheet.displayName = 'QueueSheet';

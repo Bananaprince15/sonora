@@ -1,3 +1,4 @@
+import { getLivePositionNow } from '@/hooks/usePlaybackPosition';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { FileUp, Languages, MicVocal, PenLine, RefreshCw } from 'lucide-react';
@@ -123,7 +124,6 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   onSeekLine,
 }) => {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
-  const positionMs = usePlayerStore((s) => s.positionMs);
   const durationMs = usePlayerStore((s) => s.durationMs);
   const seek = usePlayerStore((s) => s.seek);
   const animationsEnabled = useUiStore((s) => s.animationsEnabled);
@@ -258,15 +258,19 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   };
 
   const [liveActiveIdx, setLiveActiveIdx] = useState<number>(() =>
-    resolveActiveIdxForMs(Math.max(0, positionMs + syncOffsetMs))
+    resolveActiveIdxForMs(Math.max(0, getLivePositionNow() + syncOffsetMs))
   );
+  const [introPositionBeforeFirst, setIntroPositionBeforeFirst] = useState<boolean>(true);
 
-  const effectivePositionMs = Math.max(0, positionMs + syncOffsetMs);
+  // Snapshot at render time only (re-renders happen on active-line change, not per tick).
+  const effectivePositionMs = Math.max(0, getLivePositionNow() + syncOffsetMs);
   const { getLivePositionMs } = useLivePlaybackClock({
     active: visible && syncedLines.length > 0,
     syncOffsetMs,
     onFrame: (livePosMs) => {
       const nextIdx = resolveActiveIdxForMs(livePosMs);
+      const beforeFirst = livePosMs < (syncedLines[0]?.timeMs ?? 0);
+      setIntroPositionBeforeFirst((prev) => (prev === beforeFirst ? prev : beforeFirst));
       if (nextIdx !== lastLiveIdxRef.current) {
         lastLiveIdxRef.current = nextIdx;
         setLiveActiveIdx(nextIdx);
@@ -292,8 +296,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   const showIntroDots = useMemo(() => {
     if (!cinematic || syncedLines.length === 0) return false;
     const firstMs = syncedLines[0]?.timeMs ?? 0;
-    return firstMs >= INTRO_INTERLUDE_MIN_MS && effectivePositionMs < firstMs;
-  }, [cinematic, syncedLines, effectivePositionMs]);
+    return firstMs >= INTRO_INTERLUDE_MIN_MS && introPositionBeforeFirst;
+  }, [cinematic, syncedLines, introPositionBeforeFirst]);
 
   const currentTranslationResult =
     translationState.key === translationKey && translationState.status === 'loaded'
@@ -677,17 +681,10 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
             let cinematicStyle: React.CSSProperties | undefined;
             if (cinematic) {
               const baseOpacity = isActive ? 1 : dist === 1 ? 0.34 : dist === 2 ? 0.24 : 0.16;
-              const blurPx = isActive || isUserScrolling || !motionSafe
-                ? 0
-                : dist === 1
-                  ? 1
-                  : dist === 2
-                    ? 1.8
-                    : 2.2;
               const scale = isActive || !motionSafe ? 1 : dist === 1 ? 0.985 : dist === 2 ? 0.975 : 0.968;
               cinematicStyle = {
                 opacity: isUserScrolling && !isActive ? Math.max(0.62, baseOpacity) : baseOpacity,
-                filter: `blur(${blurPx}px)`,
+                filter: 'none',
                 transform: `scale(${scale})`,
                 transformOrigin: 'left center',
                 color: isActive ? '#FFFFFF' : 'rgba(255, 255, 255, 0.92)',

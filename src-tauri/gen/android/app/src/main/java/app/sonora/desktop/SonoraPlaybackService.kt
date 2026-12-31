@@ -2,6 +2,9 @@ package app.sonora.desktop
 
 import android.Manifest
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -110,6 +113,8 @@ object SonoraPlaybackCoordinator {
     var service: SonoraPlaybackService? = null
     var snapshotListener: ((String) -> Unit)? = null
     var fullSnapshotListener: ((String) -> Unit)? = null
+    /** Tiny 1s `{p,t,b,buf}` progress ticks; never carries the queue. */
+    var tickListener: ((String) -> Unit)? = null
     var downloadProgressListener: ((String) -> Unit)? = null
     var likedSongsListener: ((String) -> Unit)? = null
     var openNowPlayingListener: (() -> Unit)? = null
@@ -173,29 +178,48 @@ object SonoraPlaybackCoordinator {
         }
     }
 
-    fun ensureServiceStarted(context: Context, onReady: (SonoraPlaybackService) -> Unit) {
+    fun ensureServiceStarted(
+        context: Context,
+        requireForeground: Boolean = false,
+        onReady: (SonoraPlaybackService) -> Unit
+    ) {
         mainHandler.post {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, SonoraPlaybackService::class.java)
+            if (requireForeground) {
+                try {
+                    ContextCompat.startForegroundService(appCtx, intent)
+                } catch (fgsErr: Throwable) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && fgsErr is ForegroundServiceStartNotAllowedException) {
+                        Log.w("SonoraFGS", "startForegroundService blocked by OS background policy", fgsErr)
+                        runCatching { appCtx.startService(intent) }
+                    } else {
+                        Log.w("SonoraFGS", "startForegroundService failed; falling back to startService: ${fgsErr.message}")
+                        runCatching { appCtx.startService(intent) }
+                    }
+                }
+            }
             val existing = service
             if (existing != null) {
                 onReady(existing)
                 return@post
             }
             pendingActions.add(onReady)
-            val appCtx = context.applicationContext
-            val intent = Intent(appCtx, SonoraPlaybackService::class.java)
-            try {
-                appCtx.startService(intent)
-            } catch (err: Throwable) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && err is ForegroundServiceStartNotAllowedException) {
-                    Log.w("SonoraFGS", "startService blocked by OS background policy", err)
-                } else {
-                    try {
-                        ContextCompat.startForegroundService(appCtx, intent)
-                    } catch (fgsErr: Throwable) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && fgsErr is ForegroundServiceStartNotAllowedException) {
-                            Log.w("SonoraFGS", "startForegroundService blocked by OS background policy", fgsErr)
-                        } else {
-                            Log.w("SonoraFGS", "Unable to start playback service: ${fgsErr.message}")
+            if (!requireForeground) {
+                try {
+                    appCtx.startService(intent)
+                } catch (err: Throwable) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && err is ForegroundServiceStartNotAllowedException) {
+                        Log.w("SonoraFGS", "startService blocked by OS background policy", err)
+                    } else {
+                        try {
+                            ContextCompat.startForegroundService(appCtx, intent)
+                        } catch (fgsErr: Throwable) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && fgsErr is ForegroundServiceStartNotAllowedException) {
+                                Log.w("SonoraFGS", "startForegroundService blocked by OS background policy", fgsErr)
+                            } else {
+                                Log.w("SonoraFGS", "Unable to start playback service: ${fgsErr.message}")
+                            }
                         }
                     }
                 }
@@ -223,6 +247,10 @@ object SonoraPlaybackCoordinator {
     fun emitSnapshot(json: String) {
         latestSnapshotJson = json
         snapshotListener?.invoke(json)
+    }
+
+    fun emitTick(json: String) {
+        tickListener?.invoke(json)
     }
 
     fun emitFullSnapshot(compactJson: String, fullJson: String) {
@@ -260,6 +288,7 @@ class SonoraPlaybackService : MediaSessionService() {
         private const val PREFS_NAME = "sonora_playback_recovery"
         private const val TAG = "SonoraPlayback"
         const val CUSTOM_CMD_TOGGLE_LIKE = "SONORA_TOGGLE_LIKE"
+        const val PLAYBACK_CHANNEL_ID = "sonora_media_playback"
         private const val PENDING_SCHEME_PREFIX = "sonora://pending/"
         private const val STARTUP_STALL_TIMEOUT_MS = 14_000L
 
@@ -267,7 +296,7 @@ class SonoraPlaybackService : MediaSessionService() {
         var instance: SonoraPlaybackService? = null
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var activePlayer: ExoPlayer
     private lateinit var standbyPlayer: ExoPlayer
     private var mediaSession: MediaSession? = null
@@ -549,7 +578,8 @@ class SonoraPlaybackService : MediaSessionService() {
                     }
                 }
             }
-            broadcastSnapshot(persist = false)
+            // Perf: only a tiny tick (no queue JSON) every ~1000ms while playing; zero ticks when paused.
+            broadcastTickThrottled(now)
             if (this@SonoraPlaybackService::activePlayer.isInitialized && activePlayer.isPlaying && !isCrossfading) {
                 handler.postDelayed(this, 250L)
             }
@@ -573,7 +603,7 @@ class SonoraPlaybackService : MediaSessionService() {
                 standbyPlayer.volume = 0f
             }
 
-            broadcastSnapshot(persist = false)
+            broadcastTickThrottled(System.currentTimeMillis())
             if (t >= 1f) {
                 completeCrossfadeSwap()
             } else {
@@ -587,12 +617,13 @@ class SonoraPlaybackService : MediaSessionService() {
         renderersFactory: DefaultRenderersFactory,
         mediaSourceFactory: DefaultMediaSourceFactory,
         loadControl: DefaultLoadControl,
-        audioAttrs: AudioAttributes
+        audioAttrs: AudioAttributes,
+        handleAudioFocus: Boolean
     ): ExoPlayer {
         val instance = ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
+            .setAudioAttributes(audioAttrs, handleAudioFocus)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
@@ -646,6 +677,7 @@ class SonoraPlaybackService : MediaSessionService() {
                         activeTrackRef = queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
                     }
                     activeTrackLastTickMs = System.currentTimeMillis()
+                    ensureMediaSessionRegisteredAndNotified()
                     handler.post(progressTicker)
                 } else {
                     if (activePlayer.mediaItemCount > 0) {
@@ -761,12 +793,40 @@ class SonoraPlaybackService : MediaSessionService() {
         super.onCreate()
         instance = this
 
+        // Explicitly create low-importance playback notification channel before MediaSession starts
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm != null && nm.getNotificationChannel(PLAYBACK_CHANNEL_ID) == null) {
+                val ch = NotificationChannel(
+                    PLAYBACK_CHANNEL_ID,
+                    getString(R.string.playback_notification_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(ch)
+            }
+        }
+
         // Clean monochrome Sonora vector icon in system notification shade
         setMediaNotificationProvider(
-            DefaultMediaNotificationProvider(this).apply {
-                setSmallIcon(R.drawable.ic_sonora_notification)
-            }
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(PLAYBACK_CHANNEL_ID)
+                .setChannelName(R.string.playback_notification_channel_name)
+                .build()
+                .apply {
+                    setSmallIcon(R.drawable.ic_stat_sonora)
+                }
         )
+
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                Log.w(TAG, "Media3 FGS start blocked by OS background policy")
+            }
+        })
 
         // Track current audio parameters for peak-safe loudness normalization
         skipSilenceEnabled = RemoteServerPrefs.getSkipSilenceEnabled(this)
@@ -818,8 +878,8 @@ class SonoraPlaybackService : MediaSessionService() {
             .build()
         lastAudioAttrs = audioAttrs
 
-        activePlayer = createExoPlayerInstance(renderersFactory, mediaSourceFactory, loadControl, audioAttrs)
-        standbyPlayer = createExoPlayerInstance(renderersFactory, mediaSourceFactory, loadControl, audioAttrs)
+        activePlayer = createExoPlayerInstance(renderersFactory, mediaSourceFactory, loadControl, audioAttrs, handleAudioFocus = true)
+        standbyPlayer = createExoPlayerInstance(renderersFactory, mediaSourceFactory, loadControl, audioAttrs, handleAudioFocus = false)
         activePlayer.skipSilenceEnabled = skipSilenceEnabled && !isCurrentQueueStudioAlbum()
 
         // Restore persisted EQ state if present
@@ -888,6 +948,12 @@ class SonoraPlaybackService : MediaSessionService() {
             .setCallback(sessionCallback)
             .build()
 
+        mediaSession?.let { session ->
+            if (!isSessionAdded(session)) {
+                addSession(session)
+            }
+        }
+
         restorePersistedSessionIfEmpty()
         refreshActiveTrackLikeState()
         updateMediaSessionLikeButton(activeTrackLiked)
@@ -926,6 +992,18 @@ class SonoraPlaybackService : MediaSessionService() {
         return cachedWidgetSnapshot
     }
 
+    private fun ensureMediaSessionRegisteredAndNotified() {
+        val session = mediaSession ?: return
+        try {
+            if (!isSessionAdded(session)) {
+                addSession(session)
+            }
+            triggerNotificationUpdate()
+        } catch (err: Throwable) {
+            Log.w(TAG, "ensureMediaSessionRegisteredAndNotified failed: ${err.message}")
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
@@ -933,7 +1011,11 @@ class SonoraPlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         flushActiveListeningEvent()
         saveSessionState()
-        if (!activePlayer.playWhenReady || activePlayer.mediaItemCount == 0) {
+        val keepPlaying = this::activePlayer.isInitialized &&
+            activePlayer.playWhenReady &&
+            activePlayer.mediaItemCount > 0 &&
+            activePlayer.playbackState != Player.STATE_ENDED
+        if (!keepPlaying) {
             stopSelf()
         }
     }
@@ -1003,7 +1085,7 @@ class SonoraPlaybackService : MediaSessionService() {
             updateMediaSessionLikeButton(false)
             return
         }
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.IO) {
             val liked = runCatching {
                 SonoraDatabase.getInstance(applicationContext).likedSongDao().isLiked(active.id)
             }.getOrDefault(false)
@@ -1023,7 +1105,7 @@ class SonoraPlaybackService : MediaSessionService() {
         runOnMain {
             if (!this::activePlayer.isInitialized) return@runOnMain
             val active = queueTracks.getOrNull(activePlayer.currentMediaItemIndex) ?: return@runOnMain
-            serviceScope.launch {
+            serviceScope.launch(Dispatchers.IO) {
                 try {
                     val dao = SonoraDatabase.getInstance(applicationContext).likedSongDao()
                     val already = dao.isLiked(active.id)
@@ -1169,7 +1251,7 @@ class SonoraPlaybackService : MediaSessionService() {
         requestId: Long,
         originalError: PlaybackException
     ) {
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.IO) {
             val repo = RemoteAudioSourceRepository(applicationContext)
             val refreshed = repo.refreshExpiredTrackStream(track)
             handler.post {
@@ -1336,7 +1418,7 @@ class SonoraPlaybackService : MediaSessionService() {
         retryAttemptsByTrack[track.id] = attempts + 1
         val nextServerIdx = if (attempts == 0) track.serverIndex else track.serverIndex + 1
 
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.IO) {
             val repo = RemoteAudioSourceRepository(applicationContext)
             val resolved = if (track.id.startsWith("itunes:")) {
                 repo.matchAndResolveOfficialTrackDetailed(
@@ -1405,7 +1487,7 @@ class SonoraPlaybackService : MediaSessionService() {
 
     private fun resolveQueuedTrackAsync(track: AndroidQueueTrack, playWhenReady: Boolean) {
         if (!resolvingQueuedIds.add(track.id)) return
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.IO) {
             val repo = RemoteAudioSourceRepository(applicationContext)
             val result = repo.matchAndResolveOfficialTrackDetailed(
                 officialTrackId = track.id,
@@ -1551,9 +1633,14 @@ class SonoraPlaybackService : MediaSessionService() {
         standbyPlayer = oldActive
         activePlayer.volume = if (isMuted) 0f else userVolume
 
+        lastAudioAttrs?.let { attrs ->
+            oldActive.setAudioAttributes(attrs, false)
+            activePlayer.setAudioAttributes(attrs, true)
+        }
         runCatching {
             mediaSession?.player = activePlayer
         }
+        ensureMediaSessionRegisteredAndNotified()
         audioEffects.attachToSession(activePlayer.audioSessionId)
         attachOptionalVisualizer(activePlayer.audioSessionId)
         activeAudioQuality = MusicPlayerController.extractActiveAudioQuality(activePlayer.currentTracks)
@@ -1625,6 +1712,9 @@ class SonoraPlaybackService : MediaSessionService() {
             activePlayer.prepare()
             activePlayer.playWhenReady = autoPlay
             activePlayer.volume = if (isMuted) 0f else userVolume
+            if (autoPlay) {
+                ensureMediaSessionRegisteredAndNotified()
+            }
             audioEffects.attachToSession(activePlayer.audioSessionId)
             val active = queueTracks.getOrNull(safeIdx)
             activeTrackRef = active
@@ -1726,6 +1816,7 @@ class SonoraPlaybackService : MediaSessionService() {
             }
             activePlayer.playWhenReady = target
             if (target) {
+                ensureMediaSessionRegisteredAndNotified()
                 updateNetworkCallbackRegistration()
             }
             broadcastSnapshot(persist = true)
@@ -2030,7 +2121,7 @@ class SonoraPlaybackService : MediaSessionService() {
         }
         if (artworkUri == lastPaletteArtwork && activePalette != null) return
         lastPaletteArtwork = artworkUri
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.IO) {
             val extracted = ArtworkPaletteExtractor.extractFromUri(applicationContext, artworkUri)
             handler.post {
                 if (lastPaletteArtwork == artworkUri) {
@@ -2050,7 +2141,7 @@ class SonoraPlaybackService : MediaSessionService() {
         if (!thresholdMet && !completed) return
 
         val existingRowId = activeTrackHistoryRowId
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.IO) {
             runCatching {
                 val dao = SonoraDatabase.getInstance(applicationContext).playHistoryDao()
                 if (existingRowId > 0L) {
@@ -2087,7 +2178,7 @@ class SonoraPlaybackService : MediaSessionService() {
         val cappedMs = if (track.durationMs > 0L) elapsedMs.coerceAtMost(track.durationMs + 5000L) else elapsedMs
         if (cappedMs < 5_000L) return
 
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.IO) {
             runCatching {
                 SonoraDatabase.getInstance(applicationContext).listeningStatsDao().insertEvent(
                     ListeningEventEntity(
@@ -2369,6 +2460,24 @@ class SonoraPlaybackService : MediaSessionService() {
                 vibrantHex = activePalette?.vibrantHex
             )
         } else null
+    }
+
+    private var lastTickEmitMs = 0L
+
+    /** Light progress tick: `{ p: positionMs, t: durationMs, b: bufferedMs, buf: isBuffering }`. */
+    private fun broadcastTickThrottled(nowMs: Long) {
+        if (!this::activePlayer.isInitialized) return
+        if (nowMs - lastTickEmitMs < 1_000L) return
+        lastTickEmitMs = nowMs
+        updateCachedWidgetSnapshot()
+        val dur = activePlayer.duration
+        val tick = JSONObject().apply {
+            put("p", activePlayer.currentPosition.coerceAtLeast(0L))
+            put("t", if (dur == C.TIME_UNSET) 0L else dur.coerceAtLeast(0L))
+            put("b", activePlayer.bufferedPosition.coerceAtLeast(0L))
+            put("buf", activePlayer.playbackState == Player.STATE_BUFFERING)
+        }
+        SonoraPlaybackCoordinator.emitTick(tick.toString())
     }
 
     private fun broadcastSnapshot(persist: Boolean) {

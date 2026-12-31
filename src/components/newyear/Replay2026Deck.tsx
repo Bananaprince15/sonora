@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Download, Play, Clock, X } from 'lucide-react';
@@ -129,7 +130,9 @@ export const Replay2026Deck: React.FC = () => {
   const { replayDeckOpen, closeReplayDeck } = useNewYearStore();
   const { totalPlays, totalListenedMs, topTracks, topArtists, recentEvents, hydrate } = useListeningStatsStore();
   const { likedSongs } = useLibraryStore();
-  const { history, setQueue } = usePlayerStore();
+  const { history, setQueue } = usePlayerStore(
+    useShallow((s) => ({ history: s.history, setQueue: s.setQueue }))
+  );
   const pushToast = useUiStore((s) => s.pushToast);
   const motionSafe = useMotionSafe();
   const gyro = useGyroTilt(replayDeckOpen, 4);

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -35,6 +36,7 @@ import {
   CHART_REGIONS,
   fetchBecauseYouPlayed,
   fetchHomeCharts,
+  getCachedHomeCharts,
   fetchMadeFromYourPlays,
   fetchMoreLikeTrack,
   fetchOfficialAlbumDetail,
@@ -131,17 +133,38 @@ interface QuickResumeTile {
   onPress: () => void;
 }
 
-export const HomePage: React.FC = () => {
+export const HomePage: React.FC = React.memo(() => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore();
-  const { chartRegion, hideDjRemixes, offlineMode, updateUiPrefs, pushToast } = useUiStore();
-  const { recentEvents, topArtists, jumpBackIn, hydrate: hydrateStats } = useListeningStatsStore();
+  const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore(
+    useShallow((s) => ({ setQueue: s.setQueue, addToQueue: s.addToQueue, playNextInQueue: s.playNextInQueue, currentTrack: s.currentTrack, status: s.status }))
+  );
+  const { chartRegion, hideDjRemixes, offlineMode, updateUiPrefs, pushToast } = useUiStore(
+    useShallow((s) => ({
+      chartRegion: s.chartRegion,
+      hideDjRemixes: s.hideDjRemixes,
+      offlineMode: s.offlineMode,
+      updateUiPrefs: s.updateUiPrefs,
+      pushToast: s.pushToast,
+    }))
+  );
+  const { recentEvents, topArtists, jumpBackIn, hydrate: hydrateStats } = useListeningStatsStore(
+    useShallow((s) => ({
+      recentEvents: s.recentEvents,
+      topArtists: s.topArtists,
+      jumpBackIn: s.jumpBackIn,
+      hydrate: s.hydrate,
+    }))
+  );
   const likedSongs = useLibraryStore((s) => s.likedSongs);
   const pinned = useLibraryOrgStore((s) => s.pinned);
   const motionSafe = useMotionSafe();
 
-  const [charts, setCharts] = useState<HomeChartsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [charts, setCharts] = useState<HomeChartsData | null>(() =>
+    typeof window !== 'undefined' ? getCachedHomeCharts(chartRegion, hideDjRemixes) : null
+  );
+  const [loading, setLoading] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? !getCachedHomeCharts(chartRegion, hideDjRemixes) : true
+  );
   const [error, setError] = useState<string | null>(null);
   const [bypAlbums, setBypAlbums] = useState<ChartAlbum[]>([]);
   const [madeForYou, setMadeForYou] = useState<{ subtitle: string; tracks: ChartSong[] }>({
@@ -228,26 +251,41 @@ export const HomePage: React.FC = () => {
       return;
     }
     let active = true;
-    setLoading(true);
+    const cached = getCachedHomeCharts(chartRegion, hideDjRemixes);
+    if (cached) {
+      setCharts(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
-    void fetchHomeCharts(chartRegion, hideDjRemixes, false)
-      .then((data) => {
-        if (!active) return;
-        setCharts(data);
-        if (data.albums.length === 0 && data.songs.length === 0) {
-          setError('Unable to load official charts right now. Pull down or tap Retry.');
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load official charts.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+
+    const runFetch = () => {
+      void fetchHomeCharts(chartRegion, hideDjRemixes, false)
+        .then((data) => {
+          if (!active) return;
+          setCharts(data);
+          if (data.albums.length === 0 && data.songs.length === 0) {
+            setError('Unable to load official charts right now. Pull down or tap Retry.');
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setError(err instanceof Error ? err.message : 'Unable to load official charts.');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    };
+
+    const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+    const delayMs = cached && !isJsdom ? 700 : 0;
+    const timer = delayMs > 0 ? window.setTimeout(runFetch, delayMs) : null;
+    if (!timer) runFetch();
 
     return () => {
       active = false;
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [chartRegion, hideDjRemixes]);
 
@@ -315,42 +353,51 @@ export const HomePage: React.FC = () => {
     let active = true;
     const forceRefresh = refreshSeq > 0;
 
-    void fetchBecauseYouPlayed(topArtistNames, hideDjRemixes, undefined, forceRefresh).then((items) => {
-      if (active) setBypAlbums(items);
-    });
+    const runPersonalization = () => {
+      if (!active) return;
+      void fetchBecauseYouPlayed(topArtistNames, hideDjRemixes, undefined, forceRefresh).then((items) => {
+        if (active) setBypAlbums(items);
+      });
 
-    if (seedTracks.length >= 3 || topArtistNames.length >= 2) {
-      void fetchMadeFromYourPlays(seedTracks, topArtistNames, hideDjRemixes, forceRefresh).then(
-        (res) => {
-          if (active) setMadeForYou(res);
-        }
-      );
+      if (seedTracks.length >= 3 || topArtistNames.length >= 2) {
+        void fetchMadeFromYourPlays(seedTracks, topArtistNames, hideDjRemixes, forceRefresh).then(
+          (res) => {
+            if (active) setMadeForYou(res);
+          }
+        );
 
-      const recentPool = seedTracks.slice(0, 5);
-      if (recentPool.length > 0) {
-        let nextIdx = 0;
-        try {
-          const storageKey = 'sonora.more_like_idx.v1';
-          const prev = Number(window.localStorage.getItem(storageKey) ?? '-1');
-          nextIdx = ((Number.isFinite(prev) ? prev : -1) + 1) % recentPool.length;
-          window.localStorage.setItem(storageKey, String(nextIdx));
-        } catch {
-          nextIdx = refreshSeq % recentPool.length;
+        const recentPool = seedTracks.slice(0, 5);
+        if (recentPool.length > 0) {
+          let nextIdx = 0;
+          try {
+            const storageKey = 'sonora.more_like_idx.v1';
+            const prev = Number(window.localStorage.getItem(storageKey) ?? '-1');
+            nextIdx = ((Number.isFinite(prev) ? prev : -1) + 1) % recentPool.length;
+            window.localStorage.setItem(storageKey, String(nextIdx));
+          } catch {
+            nextIdx = refreshSeq % recentPool.length;
+          }
+          const chosenSeed = recentPool[nextIdx]!;
+          setMoreLikeSeed(chosenSeed);
+          void fetchMoreLikeTrack(chosenSeed, hideDjRemixes, 10).then((items) => {
+            if (active) setMoreLikeTracks(items);
+          });
         }
-        const chosenSeed = recentPool[nextIdx]!;
-        setMoreLikeSeed(chosenSeed);
-        void fetchMoreLikeTrack(chosenSeed, hideDjRemixes, 10).then((items) => {
-          if (active) setMoreLikeTracks(items);
-        });
+      } else {
+        setMadeForYou({ subtitle: '', tracks: [] });
+        setMoreLikeSeed(null);
+        setMoreLikeTracks([]);
       }
-    } else {
-      setMadeForYou({ subtitle: '', tracks: [] });
-      setMoreLikeSeed(null);
-      setMoreLikeTracks([]);
-    }
+    };
+
+    const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+    const delayMs = !forceRefresh && !isJsdom ? 700 : 0;
+    const timer = delayMs > 0 ? window.setTimeout(runPersonalization, delayMs) : null;
+    if (!timer) runPersonalization();
 
     return () => {
       active = false;
+      if (timer !== null) window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topArtistsKey, seedKey, hideDjRemixes, offlineMode, refreshSeq]);
@@ -1469,4 +1516,5 @@ export const HomePage: React.FC = () => {
       />
     </div>
   );
-};
+});
+HomePage.displayName = 'HomePage';

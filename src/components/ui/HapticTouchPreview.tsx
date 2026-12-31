@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -59,7 +60,9 @@ export const HapticTouchMenuPanel: React.FC<{
   onOpenAlbum?: (album: ChartAlbum) => void;
   style?: React.CSSProperties;
 }> = ({ target, onClose, onOpenAlbum, style }) => {
-  const { playNextInQueue, addToQueue } = usePlayerStore();
+  const { playNextInQueue, addToQueue } = usePlayerStore(
+    useShallow((s) => ({ playNextInQueue: s.playNextInQueue, addToQueue: s.addToQueue }))
+  );
   const { isPinned, togglePin } = useLibraryOrgStore();
   const { tracks, toggleLikeTrackRecord } = useLibraryStore();
   const { downloadTrack, isDownloaded } = useOfflineCacheStore();
