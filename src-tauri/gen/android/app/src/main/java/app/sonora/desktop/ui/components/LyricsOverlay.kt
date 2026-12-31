@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -48,25 +49,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import app.sonora.desktop.SyncedLyricLine
 import app.sonora.desktop.data.NativeTrackItem
 import app.sonora.desktop.ui.icons.PhIcon
@@ -83,9 +82,11 @@ import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
 /**
- * Full-screen 60–120fps word-by-word synced lyrics overlay running directly on
- * the shared Live Fluid Mesh Canvas. Uses zero per-line CSS/Compose blur for locked smoothness.
+ * Full-screen 60–120fps word-by-word luminous synced lyrics overlay over the shared
+ * Live Fluid Mesh Canvas. Renders intact Unicode/Sinhala/Hindi/Tamil words inside `FlowRow`
+ * with horizontal gradient sweep, -2dp active-word lift, soft glow shadow, and zero blur.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LyricsOverlay(
     track: NativeTrackItem?,
@@ -99,12 +100,12 @@ fun LyricsOverlay(
     onToggleTranslate: () -> Unit,
     onTogglePronunciation: () -> Unit,
     onAdjustOffset: (Long) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    playbackSpeed: Float = 1f
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val colors = LocalSonoraColors.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
 
     val basePosMs by positionMsFlow.collectAsState()
@@ -115,18 +116,20 @@ fun LyricsOverlay(
         lastAnchorElapsedMs = SystemClock.elapsedRealtime()
     }
 
+    var lifecycleStarted by remember { mutableStateOf(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { lifecycleStarted = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { lifecycleStarted = false }
+
     var smoothPosMs by remember { mutableLongStateOf(basePosMs) }
-    LaunchedEffect(isPlaying, lyricsState.trackId, lifecycleOwner) {
-        if (!isPlaying) {
+    LaunchedEffect(isPlaying, lyricsState.trackId, playbackSpeed, lifecycleStarted) {
+        if (!isPlaying || !lifecycleStarted) {
             smoothPosMs = basePosMs
             return@LaunchedEffect
         }
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (isActive) {
-                withFrameNanos {
-                    val elapsed = (SystemClock.elapsedRealtime() - lastAnchorElapsedMs).coerceIn(0L, 1200L)
-                    smoothPosMs = lastAnchorPosMs + elapsed
-                }
+        while (isActive) {
+            withFrameNanos {
+                val elapsed = (SystemClock.elapsedRealtime() - lastAnchorElapsedMs).coerceIn(0L, 1200L)
+                smoothPosMs = lastAnchorPosMs + (elapsed * playbackSpeed).toLong()
             }
         }
     }
@@ -179,7 +182,7 @@ fun LyricsOverlay(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Compact sticky header
+            // Compact Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -196,7 +199,7 @@ fun LyricsOverlay(
                         contentDescription = track.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .clip(RoundedCornerShape(8.dp))
                     )
                     Spacer(Modifier.width(12.dp))
@@ -218,19 +221,19 @@ fun LyricsOverlay(
                     )
                 }
 
-                HeaderChipButton(
+                HeaderGlassChip(
                     label = "Tr",
                     active = lyricsState.translateEnabled,
                     onClick = onToggleTranslate
                 )
                 Spacer(Modifier.width(6.dp))
-                HeaderChipButton(
+                HeaderGlassChip(
                     label = "Aa",
                     active = lyricsState.pronunciationEnabled,
                     onClick = onTogglePronunciation
                 )
                 Spacer(Modifier.width(6.dp))
-                HeaderChipButton(
+                HeaderGlassChip(
                     label = "±",
                     active = showOffsetStrip || lyricsState.offsetMs != 0L,
                     onClick = { showOffsetStrip = !showOffsetStrip }
@@ -238,9 +241,8 @@ fun LyricsOverlay(
                 Spacer(Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .specularGlass(CircleShape)
-                        .clip(CircleShape)
                         .clickable(onClick = onClose),
                     contentAlignment = Alignment.Center
                 ) {
@@ -252,10 +254,9 @@ fun LyricsOverlay(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black.copy(alpha = 0.34f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .specularGlass(RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -309,10 +310,9 @@ fun LyricsOverlay(
                         LazyColumn(
                             state = listState,
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 72.dp),
-                            verticalArrangement = Arrangement.spacedBy(22.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            // Breathing dots for long intro before first line
                             if (activeIdx == -1 && (lines.firstOrNull()?.timeMs ?: 0L) > 5_000L) {
                                 item(key = "intro_dots") { InterludeDots() }
                             }
@@ -322,13 +322,18 @@ fun LyricsOverlay(
                                 val targetAlpha = when {
                                     userScrolling -> if (isActive) 1f else 0.72f
                                     isActive -> 1f
-                                    distance == 1 -> 0.42f
-                                    distance == 2 -> 0.28f
-                                    else -> 0.16f
+                                    distance == 1 -> 0.34f
+                                    distance == 2 -> 0.24f
+                                    else -> 0.18f
                                 }
                                 val animatedAlpha by animateFloatAsState(targetAlpha, tween(220), label = "lyric_alpha")
-                                val lineEndMs = lines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 3_600L)
-                                val gapAfterMs = lineEndMs - line.timeMs
+                                val lineEndMs = if (line.endTimeMs > line.timeMs) {
+                                    line.endTimeMs
+                                } else {
+                                    lines.getOrNull(idx + 1)?.timeMs ?: (line.timeMs + 3_600L)
+                                }
+                                val nextStartMs = lines.getOrNull(idx + 1)?.timeMs ?: lineEndMs
+                                val interludeGapMs = (nextStartMs - lineEndMs).coerceAtLeast(0L)
 
                                 val trText = if (lyricsState.translateEnabled) {
                                     lyricsState.translations.getOrNull(idx)?.takeIf { it.isNotBlank() && it != line.text }
@@ -349,8 +354,7 @@ fun LyricsOverlay(
                                 ) {
                                     if (isActive) {
                                         WordLitActiveLine(
-                                            text = line.text,
-                                            lineStartMs = line.timeMs,
+                                            line = line,
                                             lineEndMs = lineEndMs,
                                             currentMs = effectiveMs
                                         )
@@ -358,8 +362,8 @@ fun LyricsOverlay(
                                         Text(
                                             text = line.text,
                                             style = MaterialTheme.typography.headlineSmall.copy(
-                                                fontSize = 26.sp,
-                                                lineHeight = 33.sp,
+                                                fontSize = 27.sp,
+                                                lineHeight = 35.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 letterSpacing = (-0.5).sp
                                             ),
@@ -368,11 +372,11 @@ fun LyricsOverlay(
                                     }
 
                                     if (!pronText.isNullOrBlank()) {
-                                        Spacer(Modifier.height(4.dp))
+                                        Spacer(Modifier.height(5.dp))
                                         Text(
                                             text = pronText,
                                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                                            color = Color.White.copy(alpha = if (isActive) 0.78f else 0.56f)
+                                            color = Color.White.copy(alpha = if (isActive) 0.80f else 0.56f)
                                         )
                                     }
                                     if (!trText.isNullOrBlank()) {
@@ -383,11 +387,11 @@ fun LyricsOverlay(
                                                 fontSize = 15.5.sp,
                                                 fontWeight = FontWeight.Medium
                                             ),
-                                            color = Color.White.copy(alpha = if (isActive) 0.74f else 0.52f)
+                                            color = Color.White.copy(alpha = if (isActive) 0.78f else 0.52f)
                                         )
                                     }
-                                    if (isActive && gapAfterMs > 7_500L && effectiveMs > line.timeMs + 3_500L) {
-                                        Spacer(Modifier.height(12.dp))
+                                    if (isActive && interludeGapMs > 5_000L && effectiveMs >= lineEndMs - 200L) {
+                                        Spacer(Modifier.height(14.dp))
                                         InterludeDots()
                                     }
                                 }
@@ -427,8 +431,7 @@ fun LyricsOverlay(
                             Spacer(Modifier.height(14.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .specularGlass(RoundedCornerShape(10.dp))
                                     .clickable(onClick = onRefresh)
                                     .padding(horizontal = 16.dp, vertical = 10.dp)
                             ) {
@@ -459,7 +462,6 @@ fun LyricsOverlay(
                     modifier = Modifier
                         .size(44.dp)
                         .specularGlass(CircleShape)
-                        .clip(CircleShape)
                         .clickable(onClick = onPlayPause),
                     contentAlignment = Alignment.Center
                 ) {
@@ -481,49 +483,85 @@ fun LyricsOverlay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WordLitActiveLine(
-    text: String,
-    lineStartMs: Long,
+    line: SyncedLyricLine,
     lineEndMs: Long,
     currentMs: Long
 ) {
-    val words = remember(text) { text.split(" ").filter { it.isNotEmpty() } }
-    val duration = (lineEndMs - lineStartMs).coerceAtLeast(600L)
-    val lineProgress = ((currentMs - lineStartMs).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    val activeWordIdx = (lineProgress * words.size).toInt().coerceIn(0, (words.size - 1).coerceAtLeast(0))
+    val liftPx = with(LocalDensity.current) { (-2).dp.toPx() }
+    val baseStyle = MaterialTheme.typography.headlineSmall.copy(
+        fontSize = 27.sp,
+        lineHeight = 35.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp
+    )
+    val glowShadow = Shadow(
+        color = Color.White.copy(alpha = 0.38f),
+        offset = Offset.Zero,
+        blurRadius = 18f
+    )
 
-    val annotated = buildAnnotatedString {
-        words.forEachIndexed { i, word ->
-            val wordStart = i.toFloat() / words.size
-            val wordEnd = (i + 1).toFloat() / words.size
-            val color = when {
-                lineProgress >= wordEnd -> Color.White
-                lineProgress >= wordStart -> Color.White.copy(alpha = 0.96f)
-                else -> Color.White.copy(alpha = 0.36f)
-            }
-            withStyle(
-                SpanStyle(
-                    color = color,
-                    fontWeight = FontWeight.Bold
+    val words = line.words
+    if (words.isEmpty()) {
+        val dur = (lineEndMs - line.timeMs).coerceAtLeast(600L)
+        val p = ((currentMs - line.timeMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+        Text(
+            text = line.text,
+            style = baseStyle.copy(
+                shadow = glowShadow,
+                brush = Brush.horizontalGradient(
+                    0f to Color.White,
+                    p.coerceAtLeast(0.01f) to Color.White,
+                    (p + 0.14f).coerceAtMost(1f) to Color.White.copy(alpha = 0.34f),
+                    1f to Color.White.copy(alpha = 0.34f)
                 )
-            ) {
-                append(word)
-            }
-            if (i < words.lastIndex) append(" ")
-        }
+            ),
+            modifier = Modifier.graphicsLayer { translationY = liftPx }
+        )
+        return
     }
 
-    val liftPx = if (activeWordIdx >= 0 && lineProgress in 0.02f..0.98f) -4 else 0
-    Text(
-        text = annotated,
-        style = MaterialTheme.typography.headlineSmall.copy(
-            fontSize = 27.sp,
-            lineHeight = 34.sp,
-            letterSpacing = (-0.5).sp
-        ),
-        modifier = Modifier.offset { IntOffset(0, liftPx) }
-    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        words.forEach { w ->
+            val wordSpan = (w.endMs - w.startMs).coerceAtLeast(1L).toFloat()
+            val wp = ((currentMs - w.startMs).toFloat() / wordSpan).coerceIn(0f, 1f)
+            val isSinging = wp in 0.01f..0.99f
+            val isDone = wp >= 1f
+
+            when {
+                isDone -> Text(
+                    text = w.text,
+                    style = baseStyle.copy(shadow = glowShadow),
+                    color = Color.White,
+                    modifier = Modifier.graphicsLayer { translationY = liftPx }
+                )
+                isSinging -> Text(
+                    text = w.text,
+                    style = baseStyle.copy(
+                        shadow = glowShadow,
+                        brush = Brush.horizontalGradient(
+                            0f to Color.White,
+                            wp.coerceAtLeast(0.02f) to Color.White,
+                            (wp + 0.24f).coerceAtMost(1f) to Color.White.copy(alpha = 0.34f),
+                            1f to Color.White.copy(alpha = 0.34f)
+                        )
+                    ),
+                    modifier = Modifier.graphicsLayer { translationY = liftPx * wp }
+                )
+                else -> Text(
+                    text = w.text,
+                    style = baseStyle,
+                    color = Color.White.copy(alpha = 0.34f)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -532,10 +570,10 @@ private fun InterludeDots() {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { idx ->
             val alpha by transition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 0.95f,
+                initialValue = 0.24f,
+                targetValue = 0.96f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(750, delayMillis = idx * 180),
+                    animation = tween(720, delayMillis = idx * 200),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "dot_$idx"
@@ -552,7 +590,7 @@ private fun InterludeDots() {
 }
 
 @Composable
-private fun HeaderChipButton(
+private fun HeaderGlassChip(
     label: String,
     active: Boolean,
     onClick: () -> Unit
@@ -560,8 +598,8 @@ private fun HeaderChipButton(
     Box(
         modifier = Modifier
             .height(34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f))
+            .specularGlass(RoundedCornerShape(10.dp))
+            .background(if (active) Color.White.copy(alpha = 0.20f) else Color.Transparent, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center

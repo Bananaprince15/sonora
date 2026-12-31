@@ -1,0 +1,188 @@
+package app.sonora.desktop.ui.components
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.sonora.desktop.ui.theme.tabular
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Isolated leaf composable collecting `positionMsFlow` so NowPlayingScreen performs zero
+ * recompositions per frame while audio plays.
+ * Custom Apple expanding scrubber: 5dp resting -> 9dp dragging with rounded capsule ends,
+ * NO vertical thumb bar, CLOCK_TICK haptics, and single-line elapsed / spec badge / remaining row.
+ */
+@Composable
+fun ExpandingScrubber(
+    positionMsFlow: StateFlow<Long>,
+    durationMs: Long,
+    audioFormatSpec: String?,
+    onSeek: (Long) -> Unit,
+    onSpecClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val posMs by positionMsFlow.collectAsState()
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var lastBucket by remember { mutableIntStateOf(-1) }
+
+    val safeDur = durationMs.coerceAtLeast(1L)
+    val fraction = if (dragging) dragFraction else (posMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+    val shownPos = if (dragging) (dragFraction * safeDur).toLong() else posMs
+    val remaining = (durationMs - shownPos).coerceAtLeast(0L)
+    val barHeight by animateDpAsState(
+        targetValue = if (dragging) 9.dp else 5.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "expanding_scrubber_h"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .pointerInput(safeDur) {
+                    detectTapGestures { offset ->
+                        val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onSeek((f * safeDur).toLong())
+                    }
+                }
+                .pointerInput(safeDur) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            dragFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val f = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            dragFraction = f
+                            val bucket = (f * 20).toInt()
+                            if (bucket != lastBucket && (bucket == 0 || bucket == 10 || bucket == 20)) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            lastBucket = bucket
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            lastBucket = -1
+                            onSeek((dragFraction * safeDur).toLong())
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            lastBucket = -1
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+            ) {
+                val r = size.height / 2f
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.22f),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, size.height),
+                    cornerRadius = CornerRadius(r, r)
+                )
+                val fillW = (size.width * fraction).coerceIn(0f, size.width)
+                if (fillW > 0f) {
+                    if (dragging) {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.28f),
+                            topLeft = Offset(0f, -2.dp.toPx()),
+                            size = Size(fillW, size.height + 4.dp.toPx()),
+                            cornerRadius = CornerRadius(r + 2.dp.toPx(), r + 2.dp.toPx())
+                        )
+                    }
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset.Zero,
+                        size = Size(fillW, size.height),
+                        cornerRadius = CornerRadius(r, r)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatDurationMs(shownPos).ifEmpty { "0:00" },
+                style = MaterialTheme.typography.labelMedium.tabular.copy(fontSize = 12.sp),
+                color = Color.White.copy(alpha = 0.56f)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(onClick = onSpecClick)
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = (audioFormatSpec?.takeIf { it.isNotBlank() } ?: "OPUS · 48 kHz").uppercase(),
+                    style = MaterialTheme.typography.labelSmall.tabular.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = Color.White.copy(alpha = 0.65f),
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = if (durationMs > 0L) "-${formatDurationMs(remaining)}" else "0:00",
+                style = MaterialTheme.typography.labelMedium.tabular.copy(fontSize = 12.sp),
+                color = Color.White.copy(alpha = 0.56f)
+            )
+        }
+    }
+}

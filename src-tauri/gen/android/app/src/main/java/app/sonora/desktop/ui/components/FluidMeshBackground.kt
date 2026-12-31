@@ -25,8 +25,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.palette.graphics.Palette
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -45,13 +44,13 @@ private val DefaultPalette = listOf(
 )
 
 /**
- * Boosts saturation (~1.3x) and clamps lightness <= 0.42f so bright album covers
- * never wash out white typography and deep covers stay lush instead of turning muddy brown.
+ * Boosts saturation (~1.25x) and clamps lightness <= 0.42f so dark emerald covers glow
+ * rich teal and warm covers glow deep terracotta without washing out white typography.
  */
 private fun enrichAmbientColor(argb: Int): Color {
     val hsl = FloatArray(3)
     ColorUtils.colorToHSL(argb, hsl)
-    hsl[1] = (hsl[1] * 1.32f).coerceIn(0.28f, 0.90f)
+    hsl[1] = (hsl[1] * 1.25f).coerceIn(0.28f, 0.88f)
     hsl[2] = hsl[2].coerceIn(0.14f, 0.42f)
     return Color(ColorUtils.HSLToColor(hsl))
 }
@@ -106,8 +105,8 @@ fun rememberArtworkPalette(artworkUrl: String?): List<Color> {
 
 /**
  * Artwork-driven Live Fluid Mesh Canvas.
- * Runs 4 drifting soft radial gradients only while `active && motionEnabled && Lifecycle >= STARTED`.
- * Smoothly crossfades palettes over 700ms and layers a bottom readability scrim + subtle anti-banding grain.
+ * Uses `LifecycleEventEffect` to pause immediately on `ON_STOP` / backgrounding and resumes on `ON_START`.
+ * Smoothly crossfades palettes over 700ms with bottom readability scrim and anti-banding grain.
  */
 @Composable
 fun FluidMeshBackground(
@@ -123,32 +122,31 @@ fun FluidMeshBackground(
     val c2 by animateColorAsState(rawPalette.getOrElse(2) { DefaultPalette[2] }, tween(700), label = "mesh_c2")
     val c3 by animateColorAsState(rawPalette.getOrElse(3) { DefaultPalette[3] }, tween(700), label = "mesh_c3")
 
-    val lifecycleOwner = LocalLifecycleOwner.current
+    var lifecycleStarted by remember { mutableStateOf(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { lifecycleStarted = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { lifecycleStarted = false }
+
     var phaseSec by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(active, motionEnabled, lifecycleOwner) {
-        if (!active || !motionEnabled) return@LaunchedEffect
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var lastNanos = 0L
-            var lastStepNanos = 0L
-            while (isActive) {
-                withFrameNanos { frameNanos ->
-                    if (lastNanos == 0L) {
-                        lastNanos = frameNanos
-                        lastStepNanos = frameNanos
-                    } else if (frameNanos - lastStepNanos >= 33_000_000L) {
-                        // ~30fps cap for ultra-low GPU/battery draw on slow 16–22s orbits
-                        val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.25f)
-                        phaseSec += dt
-                        lastNanos = frameNanos
-                        lastStepNanos = frameNanos
-                    }
+    LaunchedEffect(active, motionEnabled, lifecycleStarted) {
+        if (!active || !motionEnabled || !lifecycleStarted) return@LaunchedEffect
+        var lastNanos = 0L
+        var lastStepNanos = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                    lastStepNanos = frameNanos
+                } else if (frameNanos - lastStepNanos >= 33_000_000L) {
+                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.25f)
+                    phaseSec += dt
+                    lastNanos = frameNanos
+                    lastStepNanos = frameNanos
                 }
             }
         }
     }
 
-    // Static lightweight pseudo-grain coordinates so OLED dark gradients never band
     val grainSeeds = remember {
         val pts = FloatArray(180 * 2)
         var s = 1337
@@ -170,9 +168,8 @@ fun FluidMeshBackground(
             val maxDim = maxOf(w, h)
             val t = phaseSec
 
-            drawRect(color = c3.copy(alpha = 0.85f))
+            drawRect(color = c3.copy(alpha = 0.88f))
 
-            // 4 drifting radial gradient blobs (14s–22s orbital periods)
             val p0 = Offset(
                 x = w * (0.28f + 0.22f * sin(t * 0.42f)),
                 y = h * (0.24f + 0.16f * cos(t * 0.31f))
@@ -227,7 +224,7 @@ fun FluidMeshBackground(
                 center = p3
             )
 
-            // Soft bottom readability scrim
+            // Soft readability scrim
             drawRect(
                 brush = Brush.verticalGradient(
                     0.0f to Color.Black.copy(alpha = 0.12f),

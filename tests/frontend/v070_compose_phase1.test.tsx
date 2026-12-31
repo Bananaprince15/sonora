@@ -139,7 +139,9 @@ describe('SONORA v0.7.0 Native Jetpack Compose Migration (Phase 1 of 3)', () => 
       'ui/screens/LicensesScreen.kt',
       'ui/components/PlaylistCollageArt.kt',
       'ui/components/TrackRow.kt',
-      'ui/components/NowPlayingSheet.kt',
+      'ui/screens/NowPlayingScreen.kt',
+      'ui/components/ExpandingScrubber.kt',
+      'ui/components/InlineSyncedLyric.kt',
       'ui/components/TrackActionSheet.kt',
     ]) {
       expect(fs.existsSync(path.join(ANDROID_KT, screen)), `Missing ${screen}`).toBe(true);

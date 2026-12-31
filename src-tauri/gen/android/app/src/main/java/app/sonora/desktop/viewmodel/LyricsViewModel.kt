@@ -43,6 +43,7 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<LyricsUiState> = _uiState.asStateFlow()
 
     private var currentTrack: NativeTrackItem? = null
+    private var lastLoadedVideoId: String? = null
     private var loadJob: Job? = null
 
     init {
@@ -53,16 +54,32 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun extractVideoId(track: NativeTrackItem): String? {
+        val vidRegex = Regex("^[A-Za-z0-9_-]{11}$")
+        return track.matchedVideoId?.takeIf { it.matches(vidRegex) }
+            ?: track.streamRef?.takeIf { it.matches(vidRegex) }
+            ?: track.canonicalId.removePrefix("yt:").takeIf { track.canonicalId.startsWith("yt:") && it.matches(vidRegex) }
+    }
+
     fun loadForTrack(track: NativeTrackItem?, forceRefresh: Boolean = false) {
         if (track == null) {
             currentTrack = null
+            lastLoadedVideoId = null
             _uiState.value = LyricsUiState(targetLang = _uiState.value.targetLang)
             return
         }
-        if (!forceRefresh && currentTrack?.canonicalId == track.canonicalId && _uiState.value.trackId == track.canonicalId) {
+        val maybeVideoId = extractVideoId(track)
+        val sameTrackLoaded = currentTrack?.canonicalId == track.canonicalId && _uiState.value.trackId == track.canonicalId
+        val shouldRetryWithVideoId = sameTrackLoaded &&
+            !maybeVideoId.isNullOrBlank() &&
+            lastLoadedVideoId != maybeVideoId &&
+            _uiState.value.lines.isEmpty() &&
+            !_uiState.value.loading
+        if (!forceRefresh && sameTrackLoaded && !shouldRetryWithVideoId) {
             return
         }
         currentTrack = track
+        lastLoadedVideoId = maybeVideoId
         loadJob?.cancel()
         loadJob = viewModelScope.launch(Dispatchers.IO) {
             val savedOffset = runCatching { db.lyricsOffsetDao().getOffsetMs(track.canonicalId) }.getOrNull() ?: 0L
@@ -71,19 +88,17 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
                     trackId = track.canonicalId,
                     loading = true,
                     offsetMs = savedOffset,
-                    lines = emptyList(),
-                    plainLyrics = null,
-                    translations = emptyList(),
-                    pronunciations = emptyList()
+                    lines = if (shouldRetryWithVideoId) it.lines else emptyList(),
+                    plainLyrics = if (shouldRetryWithVideoId) it.plainLyrics else null,
+                    translations = if (shouldRetryWithVideoId) it.translations else emptyList(),
+                    pronunciations = if (shouldRetryWithVideoId) it.pronunciations else emptyList()
                 )
             }
-            val maybeVideoId = track.streamRef?.takeIf { it.matches(Regex("^[A-Za-z0-9_-]{11}$")) }
-                ?: track.canonicalId.removePrefix("yt:").takeIf { track.canonicalId.startsWith("yt:") }
             val result = repo.loadLyrics(
                 trackName = track.title,
                 artistName = track.artist,
                 durationMs = track.durationMs,
-                forceRefresh = forceRefresh,
+                forceRefresh = forceRefresh || shouldRetryWithVideoId,
                 albumName = track.album,
                 videoId = maybeVideoId
             )

@@ -51,6 +51,7 @@ object SonoraIcons {
     val Sort = R.drawable.ic_ph_sort
     val Check = R.drawable.ic_ph_check
     val Import = R.drawable.ic_ph_import
+    val Share = R.drawable.ic_ph_share
 }
 
 @Composable

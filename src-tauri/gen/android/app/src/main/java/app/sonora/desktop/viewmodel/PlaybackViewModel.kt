@@ -438,7 +438,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 .takeIf { it.isNotBlank() && it != "null" },
             durationMs = o.optLong("durationMs", 0L).coerceAtLeast(0L),
             sourceType = o.optString("providerId", "catalog"),
-            streamRef = o.optString("sourceUri").takeIf { it.isNotBlank() && it != "null" }
+            streamRef = o.optString("sourceUri").takeIf { it.isNotBlank() && it != "null" },
+            matchedVideoId = o.optString("matchedRemoteId").takeIf { it.isNotBlank() && it != "null" }
         )
     }
 

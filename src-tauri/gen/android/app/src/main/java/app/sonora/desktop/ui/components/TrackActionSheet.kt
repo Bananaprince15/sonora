@@ -48,6 +48,7 @@ fun TrackActionSheet(
     onGoToAlbum: (() -> Unit)? = null,
     onSwitchAudioVersion: (() -> Unit)? = null,
     onSendToFriend: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     onRemoveFromCurrentPlaylist: (() -> Unit)? = null
 ) {
     val colors = LocalSonoraColors.current
@@ -124,6 +125,9 @@ fun TrackActionSheet(
                 }
                 if (onSendToFriend != null) {
                     TrackActionRow("Send to Friend", SonoraIcons.Friends) { onSendToFriend(); onDismiss() }
+                }
+                if (onShare != null) {
+                    TrackActionRow("Share", SonoraIcons.Share) { onShare(); onDismiss() }
                 }
                 if (onRemoveFromCurrentPlaylist != null) {
                     TrackActionRow("Remove from Playlist", SonoraIcons.Trash, tint = colors.danger) {

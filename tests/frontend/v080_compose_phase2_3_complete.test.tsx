@@ -13,20 +13,20 @@ describe('SONORA v0.8.0 Pure Native Jetpack Compose (Phases 2 & 3 Complete)', ()
     const meshKt = read(path.join(ANDROID_KT, 'ui/components/FluidMeshBackground.kt'));
     expect(meshKt).toContain('Palette.from');
     expect(meshKt).toContain('0.42f');
-    expect(meshKt).toContain('repeatOnLifecycle(Lifecycle.State.STARTED)');
+    expect(meshKt).toContain('LifecycleEventEffect');
     expect(meshKt).toContain('tween(700)');
 
-    const npKt = read(path.join(ANDROID_KT, 'ui/components/NowPlayingSheet.kt'));
+    const npKt = read(path.join(ANDROID_KT, 'ui/screens/NowPlayingScreen.kt'));
     expect(npKt).toContain('FluidMeshBackground');
     expect(npKt).toContain('DampingRatioLowBouncy');
-    expect(npKt).toContain('0.85f');
+    expect(npKt).toContain('0.86f');
     expect(npKt).toContain('basicMarquee');
     expect(npKt).toContain('-10s');
     expect(npKt).toContain('+10s');
     expect(npKt).toContain('Switch Audio Version');
     expect(npKt).toContain('onAddToQueue(track)');
-    expect(npKt).toContain('NowPlayingScrubberLeaf');
-    expect(npKt).toContain('InlineSyncedLyricLeaf');
+    expect(npKt).toContain('ExpandingScrubber(');
+    expect(npKt).toContain('InlineSyncedLyric(');
 
     const lyricsKt = read(path.join(ANDROID_KT, 'ui/components/LyricsOverlay.kt'));
     expect(lyricsKt).toContain('withFrameNanos');
@@ -138,8 +138,8 @@ describe('SONORA v0.8.0 Pure Native Jetpack Compose (Phases 2 & 3 Complete)', ()
     expect(appGradle).not.toContain('id("rust")');
     expect(appGradle).not.toContain('androidx.webkit');
     expect(appGradle).not.toContain('tauri.build.gradle.kts');
-    expect(appGradle).toContain('versionCode = 800');
-    expect(appGradle).toContain('versionName = "0.8.0"');
+    expect(appGradle).toMatch(/versionCode\s*=\s*80\d/);
+    expect(appGradle).toMatch(/versionName\s*=\s*"0\.8\.\d+"/);
     expect(appGradle).toContain('SUPABASE_URL');
     expect(appGradle).toContain('SUPABASE_ANON_KEY');
     expect(appGradle).toContain('isMinifyEnabled = true');
@@ -164,6 +164,6 @@ describe('SONORA v0.8.0 Pure Native Jetpack Compose (Phases 2 & 3 Complete)', ()
     expect(ci).not.toContain('tauri android build');
 
     const pkg = JSON.parse(read(path.join(ROOT, 'package.json')));
-    expect(pkg.version).toBe('0.8.0');
+    expect(pkg.version).toMatch(/^0\.8\.\d+$/);
   });
 });

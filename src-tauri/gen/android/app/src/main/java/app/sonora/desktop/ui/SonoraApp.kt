@@ -1,5 +1,6 @@
 package app.sonora.desktop.ui
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -45,7 +46,6 @@ import app.sonora.desktop.data.SonoraPreferences
 import app.sonora.desktop.data.SonoraSettingsSnapshot
 import app.sonora.desktop.ui.components.EqualizerSheet
 import app.sonora.desktop.ui.components.LyricsOverlay
-import app.sonora.desktop.ui.components.NowPlayingSheet
 import app.sonora.desktop.ui.components.QueueSheet
 import app.sonora.desktop.ui.components.SonoraFloatingBar
 import app.sonora.desktop.ui.components.SpotifyImportSheet
@@ -55,6 +55,7 @@ import app.sonora.desktop.ui.screens.FriendsScreen
 import app.sonora.desktop.ui.screens.HomeScreen
 import app.sonora.desktop.ui.screens.LibraryScreen
 import app.sonora.desktop.ui.screens.LicensesScreen
+import app.sonora.desktop.ui.screens.NowPlayingScreen
 import app.sonora.desktop.ui.screens.PlaylistDetailScreen
 import app.sonora.desktop.ui.screens.SearchScreen
 import app.sonora.desktop.ui.screens.SettingsScreen
@@ -130,6 +131,16 @@ fun SonoraApp(
         }
     }
 
+    fun handleShareTrack(track: NativeTrackItem) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "Listening to ${track.title} by ${track.artist} on SONORA")
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, "Share track"))
+        }
+    }
+
     LaunchedEffect(Unit) {
         playbackViewModel.openNowPlayingEvents.collect {
             nowPlayingOpen = true
@@ -142,8 +153,13 @@ fun SonoraApp(
         }
     }
 
-    // Load synced lyrics whenever active track changes while Now Playing or Lyrics is open
-    LaunchedEffect(playbackState.currentTrack?.canonicalId, nowPlayingOpen, lyricsOpen) {
+    // Load synced lyrics whenever active track or its matched YouTube videoId changes while Now Playing or Lyrics is open
+    LaunchedEffect(
+        playbackState.currentTrack?.canonicalId,
+        playbackState.currentTrack?.matchedVideoId,
+        nowPlayingOpen,
+        lyricsOpen
+    ) {
         if (nowPlayingOpen || lyricsOpen) {
             lyricsViewModel.loadForTrack(playbackState.currentTrack ?: playbackState.lastPlayedTrack)
         }
@@ -370,7 +386,7 @@ fun SonoraApp(
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
             ) {
-                NowPlayingSheet(
+                NowPlayingScreen(
                     state = playbackState,
                     positionMsFlow = playbackViewModel.positionMs,
                     lyricsState = lyricsState,
@@ -404,7 +420,8 @@ fun SonoraApp(
                     onRequestAudioVersions = playbackViewModel::loadAudioVersionCandidates,
                     onSelectAudioVersion = playbackViewModel::selectAudioVersion,
                     onClearAudioVersions = playbackViewModel::clearAudioVersionCandidates,
-                    onSendToFriend = ::handleSendToFriend
+                    onSendToFriend = ::handleSendToFriend,
+                    onShare = ::handleShareTrack
                 )
             }
 
@@ -501,6 +518,7 @@ fun SonoraApp(
                         { navController.navigate("album/${Uri.encode(cid)}") }
                     },
                     onSendToFriend = { handleSendToFriend(track) },
+                    onShare = { handleShareTrack(track) },
                     onRemoveFromCurrentPlaylist = currentPlId?.let { plId ->
                         { libraryViewModel.removeTrackFromPlaylist(plId, track.canonicalId) }
                     }

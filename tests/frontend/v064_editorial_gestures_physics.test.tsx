@@ -323,7 +323,7 @@ describe('SONORA v0.6.4 — Editorial Content, Gestures, Physics & Haptics', () 
     expect(mainActivity).not.toMatch(/override\s+fun\s+onBackPressed\s*\(/);
 
     const nowPlayingKt = fs.readFileSync(
-      path.resolve(process.cwd(), 'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/ui/components/NowPlayingSheet.kt'),
+      path.resolve(process.cwd(), 'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/ui/screens/NowPlayingScreen.kt'),
       'utf8',
     );
     expect(nowPlayingKt).toContain('HapticFeedbackConstants');

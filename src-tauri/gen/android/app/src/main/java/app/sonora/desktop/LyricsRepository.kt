@@ -16,13 +16,22 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.BreakIterator
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+
+data class SyncedLyricWord(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long
+)
 
 data class SyncedLyricLine(
     val timeMs: Long,
     val text: String,
-    val transliteration: String? = null
+    val transliteration: String? = null,
+    val words: List<SyncedLyricWord> = emptyList(),
+    val endTimeMs: Long = 0L
 )
 
 data class LyricsState(
@@ -41,8 +50,9 @@ data class LyricsState(
 /**
  * Native Kotlin LRCLIB repository backed by Room DB offline caching and OkHttp.
  * Fetches time-synced `.lrc` lyrics from `https://lrclib.net/api/get` (with `/api/search` fallback),
- * caches them locally in Room for instant offline replay, and generates offline romanized/transliterated
- * lines for foreign-language lyrics (Hangul, Kana, Cyrillic, Greek, Devanagari, Sinhala).
+ * falls back to YouTube Music / NewPipeExtractor timed captions for regional tracks,
+ * parses Enhanced LRC word tags or computes grapheme-cluster-weighted word timing windows,
+ * and caches results locally in Room for 0ms offline replay.
  */
 class LyricsRepository(
     private val context: Context? = null
@@ -51,7 +61,88 @@ class LyricsRepository(
     companion object {
         private val LRC_TIME_REGEX = Regex("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?]")
         private val ENHANCED_WORD_TIME_REGEX = Regex("<\\d{1,3}:\\d{2}(?:\\.\\d{1,3})?>")
-        private const val MOBILE_USER_AGENT = "SONORA/0.5.7 (Android; Hi-Fi Audio)"
+        private val ENHANCED_WORD_CAPTURE_REGEX = Regex("<(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?>\\s*([^<]+)")
+        private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
+        private const val MOBILE_USER_AGENT = "SONORA/0.8.1 (Android; Hi-Fi Audio)"
+
+        fun countGraphemeClusters(text: String): Int {
+            if (text.isEmpty()) return 0
+            val it = BreakIterator.getCharacterInstance()
+            it.setText(text)
+            var count = 0
+            var start = it.first()
+            var end = it.next()
+            while (end != BreakIterator.DONE) {
+                if (text.substring(start, end).isNotBlank()) {
+                    count++
+                }
+                start = end
+                end = it.next()
+            }
+            return count.coerceAtLeast(1)
+        }
+
+        private fun parseFracMillis(fracRaw: String): Long = when (fracRaw.length) {
+            0 -> 0L
+            1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+            2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+            else -> fracRaw.take(3).toLongOrNull() ?: 0L
+        }
+
+        /**
+         * Populates `endTimeMs` and word-level timing windows across sorted lyric lines
+         * without splitting Unicode/Sinhala/Hindi/Tamil grapheme clusters mid-word.
+         */
+        fun populateWordTimings(rawLines: List<SyncedLyricLine>): List<SyncedLyricLine> {
+            if (rawLines.isEmpty()) return emptyList()
+            val sorted = rawLines.sortedBy { it.timeMs }
+            return sorted.mapIndexed { idx, line ->
+                val nextStart = sorted.getOrNull(idx + 1)?.timeMs
+                val graphemeCount = countGraphemeClusters(line.text)
+                val maxEstEnd = line.timeMs + (graphemeCount * 95L).coerceIn(1_800L, 6_500L)
+                val cappedEnd = if (nextStart != null && nextStart > line.timeMs) {
+                    minOf(nextStart, maxEstEnd)
+                } else {
+                    maxEstEnd
+                }
+                val safeEnd = cappedEnd.coerceAtLeast(line.timeMs + 600L)
+
+                // Keep intact Enhanced LRC words if already parsed for this line
+                if (line.words.isNotEmpty()) {
+                    val fixedWords = line.words.mapIndexed { wIdx, w ->
+                        val nextWStart = line.words.getOrNull(wIdx + 1)?.startMs ?: safeEnd
+                        w.copy(
+                            startMs = w.startMs.coerceIn(line.timeMs, safeEnd),
+                            endMs = (if (w.endMs > w.startMs) w.endMs else nextWStart)
+                                .coerceIn(w.startMs.coerceIn(line.timeMs, safeEnd) + 60L, maxOf(safeEnd, w.startMs + 80L))
+                        )
+                    }
+                    line.copy(words = fixedWords, endTimeMs = fixedWords.last().endMs.coerceAtLeast(safeEnd))
+                } else {
+                    val tokens = line.text.trim().split(WHITESPACE_SPLIT_REGEX).filter { it.isNotEmpty() }
+                    if (tokens.isEmpty()) {
+                        line.copy(words = emptyList(), endTimeMs = safeEnd)
+                    } else {
+                        val weights = tokens.map { tok -> countGraphemeClusters(tok).toLong().coerceAtLeast(1L) }
+                        val totalWeight = weights.sum().coerceAtLeast(1L)
+                        val spanMs = (safeEnd - line.timeMs).coerceAtLeast(tokens.size * 80L)
+                        var cursor = line.timeMs
+                        val computed = tokens.mapIndexed { wIdx, tok ->
+                            val wDur = if (wIdx == tokens.lastIndex) {
+                                (line.timeMs + spanMs - cursor).coerceAtLeast(60L)
+                            } else {
+                                ((spanMs * weights[wIdx]) / totalWeight).coerceAtLeast(60L)
+                            }
+                            val wStart = cursor
+                            val wEnd = (wStart + wDur).coerceAtLeast(wStart + 60L)
+                            cursor = wEnd
+                            SyncedLyricWord(text = tok, startMs = wStart, endMs = wEnd)
+                        }
+                        line.copy(words = computed, endTimeMs = safeEnd)
+                    }
+                }
+            }
+        }
 
         private val httpClient: OkHttpClient by lazy {
             SonoraHttpClient.withTimeouts(connectSec = 10, readSec = 12, writeSec = 10)
@@ -209,12 +300,17 @@ class LyricsRepository(
             ?: fetchSearchLrclib(cleanTitle, cleanArtist, durationSec)
             ?: exactJson
 
-        if (payload == null) {
-            // 2.5) YouTube Music / NewPipeExtractor captions fallback
+        val syncedRawFromLrclib = payload?.optString("syncedLyrics", "")?.takeIf { it.isNotBlank() && it != "null" }
+        val plainRawFromLrclib = payload?.optString("plainLyrics", "")?.takeIf { it.isNotBlank() && it != "null" }
+        val instrumental = payload?.optBoolean("instrumental", false) ?: false
+
+        // 2.5) If LRCLIB has no synced lyrics (common for Sinhala / regional tracks), try YouTube captions BEFORE plain fallback
+        if (syncedRawFromLrclib == null && !instrumental) {
             val ytLines = fetchYouTubeCaptionsFallback(cleanTitle, cleanArtist, videoId)
             if (ytLines.isNotEmpty()) {
                 val lrcStr = buildLrcFromLines(ytLines)
                 val translitLrc = buildTranslatedLrc(ytLines)
+                val ytPlain = plainRawFromLrclib ?: ytLines.joinToString("\n") { it.text }
                 if (dao != null) {
                     runCatching {
                         dao.upsert(
@@ -223,7 +319,7 @@ class LyricsRepository(
                                 trackTitle = cleanTitle,
                                 artistName = cleanArtist,
                                 syncedLrc = lrcStr,
-                                plainLyrics = ytLines.joinToString("\n") { it.text },
+                                plainLyrics = ytPlain,
                                 translatedLrc = translitLrc,
                                 isInstrumental = false,
                                 source = "youtube-captions",
@@ -236,7 +332,7 @@ class LyricsRepository(
                     trackKey = key,
                     lines = ytLines,
                     rawSyncedLrc = lrcStr,
-                    plainLyrics = ytLines.joinToString("\n") { it.text },
+                    plainLyrics = ytPlain,
                     translatedLrc = translitLrc,
                     activeLineIndex = 0,
                     activeLineText = ytLines.first().text,
@@ -247,14 +343,16 @@ class LyricsRepository(
                 _lyricsState.value = ytState
                 return@withContext ytState
             }
+        }
+
+        if (payload == null) {
             val notFound = LyricsState(trackKey = key)
             _lyricsState.value = notFound
             return@withContext notFound
         }
 
-        val syncedRaw = payload.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-        val plainRaw = payload.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-        val instrumental = payload.optBoolean("instrumental", false)
+        val syncedRaw = syncedRawFromLrclib
+        val plainRaw = plainRawFromLrclib
         val parsed = if (syncedRaw != null) {
             parseLrc(syncedRaw).map { line ->
                 line.copy(transliteration = transliterateLine(line.text))
@@ -328,10 +426,18 @@ class LyricsRepository(
 
             val subs = info.subtitles ?: return@withContext emptyList()
             if (subs.isEmpty()) return@withContext emptyList()
-            val chosen = subs.firstOrNull { !it.isAutoGenerated && it.languageTag.startsWith("en", true) }
-                ?: subs.firstOrNull { !it.isAutoGenerated }
-                ?: subs.firstOrNull { it.languageTag.startsWith("en", true) }
-                ?: subs.first()
+            val preferNativeScript = containsNonLatinScript(title)
+            val chosen = if (preferNativeScript) {
+                subs.firstOrNull { !it.isAutoGenerated && !it.languageTag.startsWith("en", true) }
+                    ?: subs.firstOrNull { !it.isAutoGenerated }
+                    ?: subs.firstOrNull { !it.languageTag.startsWith("en", true) }
+                    ?: subs.first()
+            } else {
+                subs.firstOrNull { !it.isAutoGenerated && it.languageTag.startsWith("en", true) }
+                    ?: subs.firstOrNull { !it.isAutoGenerated }
+                    ?: subs.firstOrNull { it.languageTag.startsWith("en", true) }
+                    ?: subs.first()
+            }
 
             val url = chosen.content ?: return@withContext emptyList()
             val body = httpGet(url) ?: return@withContext emptyList()
@@ -340,7 +446,7 @@ class LyricsRepository(
                 ext.contains("vtt") || body.trimStart().startsWith("WEBVTT") -> parseVttCaptions(body)
                 else -> parseXmlCaptions(body)
             }
-            rawLines.map { it.copy(transliteration = transliterateLine(it.text)) }
+            populateWordTimings(rawLines.map { it.copy(transliteration = transliterateLine(it.text)) })
         } catch (_: Throwable) {
             emptyList()
         }
@@ -439,27 +545,44 @@ class LyricsRepository(
         for (rawLine in lrcContent.lineSequence()) {
             val matches = LRC_TIME_REGEX.findAll(rawLine).toList()
             if (matches.isEmpty()) continue
-            val lyricText = rawLine
-                .replace(LRC_TIME_REGEX, "")
+            val bodyNoBrackets = rawLine.replace(LRC_TIME_REGEX, "").trim()
+            val lyricText = bodyNoBrackets
                 .replace(ENHANCED_WORD_TIME_REGEX, "")
-                .replace(Regex("\\s+"), " ")
+                .replace(WHITESPACE_SPLIT_REGEX, " ")
                 .trim()
             if (lyricText.isEmpty()) continue
+
+            val enhancedMatches = ENHANCED_WORD_CAPTURE_REGEX.findAll(bodyNoBrackets).toList()
+            val parsedWords = if (enhancedMatches.isNotEmpty()) {
+                val built = mutableListOf<SyncedLyricWord>()
+                for (em in enhancedMatches) {
+                    val wm = em.groupValues[1].toLongOrNull() ?: 0L
+                    val ws = em.groupValues[2].toLongOrNull() ?: 0L
+                    val wf = parseFracMillis(em.groupValues[3])
+                    val wStart = wm * 60_000L + ws * 1_000L + wf
+                    val rawChunk = em.groupValues[4].replace(WHITESPACE_SPLIT_REGEX, " ").trim()
+                    if (rawChunk.isNotEmpty()) {
+                        // Split chunk by whitespace only if multiple words share one tag
+                        val subWords = rawChunk.split(WHITESPACE_SPLIT_REGEX).filter { it.isNotEmpty() }
+                        for (sw in subWords) {
+                            built.add(SyncedLyricWord(text = sw, startMs = wStart, endMs = 0L))
+                        }
+                    }
+                }
+                built
+            } else {
+                emptyList()
+            }
+
             for (m in matches) {
                 val mins = m.groupValues[1].toLongOrNull() ?: 0L
                 val secs = m.groupValues[2].toLongOrNull() ?: 0L
-                val fracRaw = m.groupValues[3]
-                val millis = when (fracRaw.length) {
-                    0 -> 0L
-                    1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                    2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                    else -> fracRaw.take(3).toLongOrNull() ?: 0L
-                }
+                val millis = parseFracMillis(m.groupValues[3])
                 val timestampMs = mins * 60_000L + secs * 1_000L + millis
-                out.add(SyncedLyricLine(timeMs = timestampMs, text = lyricText))
+                out.add(SyncedLyricLine(timeMs = timestampMs, text = lyricText, words = parsedWords))
             }
         }
-        return out.sortedBy { it.timeMs }
+        return populateWordTimings(out)
     }
 
     private fun cleanQueryTerm(raw: String): String {

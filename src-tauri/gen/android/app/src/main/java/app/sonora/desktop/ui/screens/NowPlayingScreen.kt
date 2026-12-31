@@ -1,23 +1,19 @@
-package app.sonora.desktop.ui.components
+package app.sonora.desktop.ui.screens
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,16 +41,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,9 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -85,13 +74,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.sonora.desktop.SyncedLyricLine
 import app.sonora.desktop.data.NativeTrackItem
+import app.sonora.desktop.ui.components.ExpandingScrubber
+import app.sonora.desktop.ui.components.FluidMeshBackground
+import app.sonora.desktop.ui.components.InlineSyncedLyric
+import app.sonora.desktop.ui.components.TrackActionSheet
+import app.sonora.desktop.ui.components.formatDurationMs
+import app.sonora.desktop.ui.components.rememberArtworkPalette
 import app.sonora.desktop.ui.icons.PhIcon
 import app.sonora.desktop.ui.icons.SonoraIcons
 import app.sonora.desktop.ui.theme.GroupedSurface
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.SecondarySurface
+import app.sonora.desktop.ui.theme.specularGlass
 import app.sonora.desktop.ui.theme.tabular
 import app.sonora.desktop.viewmodel.AudioVersionCandidate
 import app.sonora.desktop.viewmodel.LyricsUiState
@@ -106,12 +101,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Full-screen gesture-driven Now Playing sheet with Live Fluid Mesh background,
- * breathing 1000×1000 hero artwork, inline word-synced lyric preview, expanding
- * Canvas scrubber (leaf state collector), bare tactile transport, and 4 bottom utility icons.
+ * Flagship edge-to-edge full-screen Now Playing player.
+ * Collects `positionMsFlow` strictly inside isolated `InlineSyncedLyric` and `ExpandingScrubber`
+ * leaf composables so static controls perform 0 recompositions per frame while audio plays.
  */
 @Composable
-fun NowPlayingSheet(
+fun NowPlayingScreen(
     state: PlaybackUiState,
     positionMsFlow: StateFlow<Long>,
     lyricsState: LyricsUiState,
@@ -139,7 +134,8 @@ fun NowPlayingSheet(
     onRequestAudioVersions: (NativeTrackItem) -> Unit,
     onSelectAudioVersion: (AudioVersionCandidate) -> Unit,
     onClearAudioVersions: () -> Unit,
-    onSendToFriend: ((NativeTrackItem) -> Unit)? = null
+    onSendToFriend: ((NativeTrackItem) -> Unit)? = null,
+    onShare: ((NativeTrackItem) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -149,13 +145,20 @@ fun NowPlayingSheet(
 
     val density = LocalDensity.current
     val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    val dragOffsetY = remember { Animatable(screenHeightPx * 0.28f) }
+    val dragOffsetY = remember { Animatable(screenHeightPx * 0.20f) }
 
     LaunchedEffect(Unit) {
         dragOffsetY.animateTo(
             targetValue = 0f,
             animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
         )
+    }
+
+    BackHandler(enabled = !overlayActive) {
+        scope.launch {
+            dragOffsetY.animateTo(screenHeightPx, tween(200))
+            onDismiss()
+        }
     }
 
     var menuOpen by remember { mutableStateOf(false) }
@@ -167,18 +170,19 @@ fun NowPlayingSheet(
 
     val palette = rememberArtworkPalette(track?.artworkUrl)
     val dominantArtColor = palette.firstOrNull() ?: Color(0xFF1F2B47)
+    val hasLyricsAvailable = lyricsState.lines.isNotEmpty() || !lyricsState.plainLyrics.isNullOrBlank()
 
     val artScale by animateFloatAsState(
-        targetValue = if (state.isPlaying) 1.0f else 0.85f,
+        targetValue = if (state.isPlaying) 1.0f else 0.86f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "hero_art_scale"
+        label = "np_art_scale"
     )
     var heartPopKey by remember { mutableIntStateOf(0) }
     val heartScale = remember { Animatable(1f) }
     LaunchedEffect(heartPopKey) {
         if (heartPopKey > 0) {
-            heartScale.snapTo(0.82f)
-            heartScale.animateTo(1.22f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+            heartScale.snapTo(0.80f)
+            heartScale.animateTo(1.24f, spring(dampingRatio = 0.44f, stiffness = Spring.StiffnessMedium))
             heartScale.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow))
         }
     }
@@ -194,7 +198,7 @@ fun NowPlayingSheet(
         modifier = Modifier
             .fillMaxSize()
             .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }
-            .pointerInput(Unit) {
+            .pointerInput(overlayActive) {
                 val velocityTracker = VelocityTracker()
                 detectVerticalDragGestures(
                     onDragStart = { velocityTracker.resetTracking() },
@@ -209,17 +213,14 @@ fun NowPlayingSheet(
                     },
                     onDragEnd = {
                         val velY = velocityTracker.calculateVelocity().y
-                        if (dragOffsetY.value > screenHeightPx * 0.22f || velY > 900f) {
+                        if (dragOffsetY.value > screenHeightPx * 0.20f || velY > 850f) {
                             scope.launch {
                                 dragOffsetY.animateTo(screenHeightPx, tween(210))
                                 onDismiss()
                             }
                         } else {
                             scope.launch {
-                                dragOffsetY.animateTo(
-                                    0f,
-                                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
-                                )
+                                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
                             }
                         }
                     },
@@ -229,12 +230,28 @@ fun NowPlayingSheet(
                 )
             }
     ) {
+        // Full-bleed Fluid Mesh behind status bar AND navigation bar
         FluidMeshBackground(
             artworkUrl = track?.artworkUrl,
             active = !overlayActive,
             motionEnabled = motionEnabled,
             paletteOverride = palette
         )
+
+        // Subtle artwork top ambient melt into the live Fluid Mesh
+        if (track?.artworkUrl != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to dominantArtColor.copy(alpha = 0.36f),
+                            1f to Color.Transparent
+                        )
+                    )
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -244,7 +261,7 @@ fun NowPlayingSheet(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Grabber
+            // Grabber cleanly at statusBarsPadding() + 8.dp
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -252,14 +269,14 @@ fun NowPlayingSheet(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onDismiss() }
-                    .padding(top = 10.dp, bottom = 14.dp),
+                    .padding(top = 8.dp, bottom = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.36f))
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.35f))
                 )
             }
 
@@ -270,23 +287,23 @@ fun NowPlayingSheet(
             } else {
                 Spacer(Modifier.weight(0.45f))
 
-                // Hero Artwork with breathing play/pause scale & edge double-tap ±10s seek
+                // Generous 88% width hero artwork with 18dp radius, Play/Pause breathing, & double-tap ±10s seek
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.92f)
+                        .fillMaxWidth(0.88f)
                         .aspectRatio(1f)
                         .graphicsLayer {
                             scaleX = artScale
                             scaleY = artScale
-                            shadowElevation = if (state.isPlaying) 48f else 18f
-                            ambientShadowColor = dominantArtColor.copy(alpha = 0.65f)
-                            spotShadowColor = dominantArtColor.copy(alpha = 0.78f)
-                            shape = RoundedCornerShape(16.dp)
+                            shadowElevation = if (state.isPlaying) 52f else 20f
+                            ambientShadowColor = dominantArtColor.copy(alpha = 0.68f)
+                            spotShadowColor = dominantArtColor.copy(alpha = 0.80f)
+                            shape = RoundedCornerShape(18.dp)
                             clip = false
                         }
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(SecondarySurface)
-                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
                         .pointerInput(track.canonicalId) {
                             detectTapGestures(
                                 onDoubleTap = { offset ->
@@ -321,7 +338,6 @@ fun NowPlayingSheet(
                         PhIcon(SonoraIcons.MusicNote, null, tint = Color.White.copy(alpha = 0.35f), size = 64.dp)
                     }
 
-                    // Diagonal whisper-soft glass sheen
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -329,7 +345,7 @@ fun NowPlayingSheet(
                                 Brush.linearGradient(
                                     0f to Color.White.copy(alpha = 0.08f),
                                     0.45f to Color.Transparent,
-                                    1f to Color.Black.copy(alpha = 0.10f)
+                                    1f to Color.Black.copy(alpha = 0.12f)
                                 )
                             )
                     )
@@ -359,7 +375,7 @@ fun NowPlayingSheet(
 
                 Spacer(Modifier.weight(0.65f))
 
-                // Borderless Metadata Row
+                // Clean Metadata Row with two 40dp circular subtle glass icon buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -379,57 +395,68 @@ fun NowPlayingSheet(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = track.artist,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp),
-                            color = Color.White.copy(alpha = 0.68f),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                            color = Color.White.copy(alpha = 0.72f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            heartPopKey++
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            onToggleLike(track)
-                        },
-                        modifier = Modifier.size(38.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable {
+                                heartPopKey++
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                onToggleLike(track)
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         PhIcon(
                             resId = if (state.isLiked) SonoraIcons.HeartFill else SonoraIcons.Heart,
                             contentDescription = "Like",
-                            tint = if (state.isLiked) colors.accent else Color.White.copy(alpha = 0.85f),
-                            size = 24.dp,
+                            tint = if (state.isLiked) colors.accent else Color.White.copy(alpha = 0.88f),
+                            size = 21.dp,
                             modifier = Modifier.scale(heartScale.value)
                         )
                     }
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.size(38.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable { menuOpen = true },
+                        contentAlignment = Alignment.Center
                     ) {
                         PhIcon(
                             SonoraIcons.DotsThree,
                             contentDescription = "More actions",
                             tint = Color.White.copy(alpha = 0.88f),
-                            size = 24.dp
+                            size = 22.dp
                         )
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
 
-                // Inline Synced Lyric Preview (leaf collector, zero border/box)
-                InlineSyncedLyricLeaf(
+                // Isolated leaf: 60-120fps word-by-word inline synced lyric preview
+                InlineSyncedLyric(
                     lines = lyricsState.lines,
+                    plainLyrics = lyricsState.plainLyrics,
                     offsetMs = lyricsState.offsetMs,
+                    isPlaying = state.isPlaying,
+                    active = !overlayActive,
                     positionMsFlow = positionMsFlow,
-                    onClick = onOpenLyrics,
-                    modifier = Modifier.fillMaxWidth()
+                    onClick = onOpenLyrics
                 )
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
-                // Expanding Apple Scrubber (leaf collector) + single centered spec tag
-                NowPlayingScrubberLeaf(
+                // Isolated leaf: Custom Apple expanding Canvas scrubber + single centered spec badge
+                ExpandingScrubber(
                     positionMsFlow = positionMsFlow,
                     durationMs = state.durationMs.coerceAtLeast(track.durationMs),
                     audioFormatSpec = state.audioFormatSpec,
@@ -439,7 +466,7 @@ fun NowPlayingSheet(
 
                 Spacer(Modifier.height(22.dp))
 
-                // Bare Transport Row
+                // Tactile bare Phosphor transport controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -448,7 +475,7 @@ fun NowPlayingSheet(
                     TransportIconButton(
                         iconRes = SonoraIcons.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (state.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.45f),
+                        tint = if (state.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.48f),
                         iconSize = 20.dp,
                         showActiveDot = state.shuffleEnabled,
                         onClick = onToggleShuffle
@@ -465,7 +492,8 @@ fun NowPlayingSheet(
                         contentDescription = if (state.isPlaying) "Pause" else "Play",
                         tint = Color.White,
                         iconSize = 44.dp,
-                        hitSize = 64.dp,
+                        hitSize = 68.dp,
+                        circleWash = true,
                         onClick = onPlayPause
                     )
                     TransportIconButton(
@@ -478,7 +506,7 @@ fun NowPlayingSheet(
                     TransportIconButton(
                         iconRes = if (state.repeatMode == SonoraRepeatMode.ONE) SonoraIcons.RepeatOnce else SonoraIcons.Repeat,
                         contentDescription = "Repeat",
-                        tint = if (state.repeatMode != SonoraRepeatMode.OFF) Color.White else Color.White.copy(alpha = 0.45f),
+                        tint = if (state.repeatMode != SonoraRepeatMode.OFF) Color.White else Color.White.copy(alpha = 0.48f),
                         iconSize = 20.dp,
                         showActiveDot = state.repeatMode != SonoraRepeatMode.OFF,
                         onClick = onCycleRepeat
@@ -487,8 +515,9 @@ fun NowPlayingSheet(
 
                 Spacer(Modifier.weight(0.55f))
 
-                // Quiet Bottom 4-Icon Utility Row
-                BottomUtilityRow(
+                // Floating Specular Glass Utility Dock (4 clean Phosphor icons)
+                FloatingUtilityDock(
+                    lyricsAvailable = hasLyricsAvailable,
                     sleepTimerEndAtMs = state.sleepTimerEndAtMs,
                     sleepTimerEndOfTrack = state.sleepTimerEndOfTrack,
                     eqActive = state.eqState.enabled,
@@ -498,7 +527,7 @@ fun NowPlayingSheet(
                     onQueue = onOpenQueue
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
@@ -523,7 +552,8 @@ fun NowPlayingSheet(
                 versionPickerOpen = true
                 onRequestAudioVersions(track)
             },
-            onSendToFriend = onSendToFriend?.let { send -> { send(track) } }
+            onSendToFriend = onSendToFriend?.let { send -> { send(track) } },
+            onShare = onShare?.let { share -> { share(track) } }
         )
     }
 
@@ -585,204 +615,13 @@ fun NowPlayingSheet(
 }
 
 @Composable
-private fun InlineSyncedLyricLeaf(
-    lines: List<SyncedLyricLine>,
-    offsetMs: Long,
-    positionMsFlow: StateFlow<Long>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val posMs by positionMsFlow.collectAsState()
-    val effectiveMs = posMs + offsetMs
-    val activeIdx = remember(lines, effectiveMs) {
-        if (lines.isEmpty()) -1
-        else {
-            var idx = -1
-            for (i in lines.indices) {
-                if (lines[i].timeMs <= effectiveMs) idx = i else break
-            }
-            idx.coerceAtLeast(0)
-        }
-    }
-    val currentLine = lines.getOrNull(activeIdx)
-    val nextStart = lines.getOrNull(activeIdx + 1)?.timeMs ?: ((currentLine?.timeMs ?: 0L) + 3500L)
-    val progress = if (currentLine != null && nextStart > currentLine.timeMs) {
-        ((effectiveMs - currentLine.timeMs).toFloat() / (nextStart - currentLine.timeMs).toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    Box(
-        modifier = modifier
-            .height(24.dp)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        if (currentLine != null) {
-            AnimatedContent(
-                targetState = currentLine.text,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                label = "inline_lyric"
-            ) { lineText ->
-                Text(
-                    text = lineText,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        brush = Brush.horizontalGradient(
-                            0f to Color.White,
-                            progress.coerceAtLeast(0.01f) to Color.White,
-                            (progress + 0.08f).coerceAtMost(1f) to Color.White.copy(alpha = 0.36f),
-                            1f to Color.White.copy(alpha = 0.36f)
-                        )
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        } else {
-            Text(
-                text = "Synced Lyrics",
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                color = Color.White.copy(alpha = 0.38f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun NowPlayingScrubberLeaf(
-    positionMsFlow: StateFlow<Long>,
-    durationMs: Long,
-    audioFormatSpec: String?,
-    onSeek: (Long) -> Unit,
-    onSpecClick: () -> Unit
-) {
-    val view = LocalView.current
-    val posMs by positionMsFlow.collectAsState()
-    var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    var lastBucket by remember { mutableIntStateOf(-1) }
-
-    val safeDur = durationMs.coerceAtLeast(1L)
-    val fraction = if (dragging) dragFraction else (posMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
-    val shownPos = if (dragging) (dragFraction * safeDur).toLong() else posMs
-    val remaining = (durationMs - shownPos).coerceAtLeast(0L)
-    val barHeight by animateDpAsState(
-        targetValue = if (dragging) 9.dp else 5.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-        label = "scrubber_height"
-    )
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(26.dp)
-                .pointerInput(safeDur) {
-                    detectTapGestures { offset ->
-                        val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onSeek((f * safeDur).toLong())
-                    }
-                }
-                .pointerInput(safeDur) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            dragging = true
-                            dragFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            val f = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            dragFraction = f
-                            val bucket = (f * 20).toInt()
-                            if (bucket != lastBucket && (bucket == 0 || bucket == 20)) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            }
-                            lastBucket = bucket
-                        },
-                        onDragEnd = {
-                            dragging = false
-                            lastBucket = -1
-                            onSeek((dragFraction * safeDur).toLong())
-                        },
-                        onDragCancel = {
-                            dragging = false
-                            lastBucket = -1
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(barHeight)
-            ) {
-                val r = size.height / 2f
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.22f),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, size.height),
-                    cornerRadius = CornerRadius(r, r)
-                )
-                val fillW = (size.width * fraction).coerceIn(0f, size.width)
-                if (fillW > 0f) {
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = if (dragging) 0.98f else 0.90f),
-                        topLeft = Offset.Zero,
-                        size = Size(fillW, size.height),
-                        cornerRadius = CornerRadius(r, r)
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = formatDurationMs(shownPos).ifEmpty { "0:00" },
-                style = MaterialTheme.typography.labelMedium.tabular.copy(fontSize = 12.sp),
-                color = Color.White.copy(alpha = 0.54f)
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .clickable(onClick = onSpecClick)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = (audioFormatSpec?.takeIf { it.isNotBlank() } ?: "OPUS · 48 kHz").uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        letterSpacing = 0.4.sp
-                    ),
-                    color = Color.White.copy(alpha = 0.56f),
-                    maxLines = 1
-                )
-            }
-            Text(
-                text = if (durationMs > 0L) "-${formatDurationMs(remaining)}" else "0:00",
-                style = MaterialTheme.typography.labelMedium.tabular.copy(fontSize = 12.sp),
-                color = Color.White.copy(alpha = 0.54f)
-            )
-        }
-    }
-}
-
-@Composable
 private fun TransportIconButton(
     iconRes: Int,
     contentDescription: String,
     tint: Color,
     iconSize: Dp,
     hitSize: Dp = 48.dp,
+    circleWash: Boolean = false,
     showActiveDot: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -792,15 +631,22 @@ private fun TransportIconButton(
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.86f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
-        label = "transport_press"
+        label = "np_transport_scale"
     )
+    val shape = if (circleWash) CircleShape else RoundedCornerShape(12.dp)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .size(hitSize)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (pressed) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .clip(shape)
+            .background(
+                when {
+                    pressed -> Color.White.copy(alpha = 0.16f)
+                    circleWash -> Color.White.copy(alpha = 0.08f)
+                    else -> Color.Transparent
+                }
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -831,7 +677,8 @@ private fun TransportIconButton(
 }
 
 @Composable
-private fun BottomUtilityRow(
+private fun FloatingUtilityDock(
+    lyricsAvailable: Boolean,
     sleepTimerEndAtMs: Long,
     sleepTimerEndOfTrack: Boolean,
     eqActive: Boolean,
@@ -860,24 +707,27 @@ private fun BottomUtilityRow(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier = Modifier
+            .height(54.dp)
+            .specularGlass(CircleShape)
+            .padding(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        UtilityIcon(SonoraIcons.Quotes, "Synced Lyrics", active = false, onClick = onLyrics)
-        UtilityIcon(SonoraIcons.Sliders, "Equalizer", active = eqActive, onClick = onEqualizer)
+        DockIcon(SonoraIcons.Quotes, "Synced Lyrics", active = lyricsAvailable, onClick = onLyrics)
+        DockIcon(SonoraIcons.Sliders, "Equalizer", active = eqActive, onClick = onEqualizer)
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (sleepBadge != null) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                 .clickable(onClick = onSleepTimer)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PhIcon(
                 SonoraIcons.Timer,
                 "Sleep Timer",
-                tint = if (sleepBadge != null) Color.White else Color.White.copy(alpha = 0.62f),
+                tint = if (sleepBadge != null) Color.White else Color.White.copy(alpha = 0.65f),
                 size = 21.dp
             )
             if (sleepBadge != null) {
@@ -889,12 +739,12 @@ private fun BottomUtilityRow(
                 )
             }
         }
-        UtilityIcon(SonoraIcons.Queue, "Queue", active = false, onClick = onQueue)
+        DockIcon(SonoraIcons.Queue, "Queue", active = false, onClick = onQueue)
     }
 }
 
 @Composable
-private fun UtilityIcon(
+private fun DockIcon(
     iconRes: Int,
     label: String,
     active: Boolean,
@@ -903,15 +753,15 @@ private fun UtilityIcon(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         PhIcon(
             iconRes,
             label,
-            tint = if (active) Color.White else Color.White.copy(alpha = 0.62f),
+            tint = if (active) Color.White else Color.White.copy(alpha = 0.65f),
             size = 21.dp
         )
     }

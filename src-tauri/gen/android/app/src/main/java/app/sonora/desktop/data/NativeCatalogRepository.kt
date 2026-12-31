@@ -30,7 +30,8 @@ data class NativeTrackItem(
     val collectionId: String? = null,
     val sourceType: String = "catalog",
     val streamRef: String? = null,
-    val trackNumber: Int = 0
+    val trackNumber: Int = 0,
+    val matchedVideoId: String? = null
 ) {
     fun toAndroidQueueTrack(offlinePath: String? = null): AndroidQueueTrack {
         val uri = when {
