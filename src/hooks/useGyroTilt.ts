@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { androidBridge } from '@/services/androidBridge';
 import { useUiStore } from '@/stores/uiStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 import { useMotionSafe } from '@/utils/motion';
 
 export interface GyroTiltState {
@@ -56,13 +57,13 @@ export function useGyroTilt(enabled = true, maxDeg = 5): GyroTiltState {
     let rafId = 0;
     let hasReading = false;
     let lastEmit = 0;
-
-    const isHidden = () => typeof document !== 'undefined' && document.hidden;
+    let orientationAttached = false;
+    const useWebFallback = !androidBridge.isAndroid();
 
     const startLoop = () => {
-      if (rafId || isHidden()) return;
+      if (rafId || !isAppForeground()) return;
       const tick = (now: number) => {
-        if (isHidden()) {
+        if (!isAppForeground()) {
           rafId = 0;
           return;
         }
@@ -92,7 +93,7 @@ export function useGyroTilt(enabled = true, maxDeg = 5): GyroTiltState {
 
     const onAndroidGyro = (evt: Event) => {
       const detail = (evt as CustomEvent<{ x?: number; y?: number; pitch?: number; roll?: number }>).detail;
-      if (!detail || isHidden()) return;
+      if (!detail || !isAppForeground()) return;
       const rawRoll = typeof detail.x === 'number' ? detail.x : (detail.roll ?? 0) / 18;
       const rawPitch = typeof detail.y === 'number' ? detail.y : (detail.pitch ?? 0) / 18;
       hasReading = true;
@@ -102,7 +103,7 @@ export function useGyroTilt(enabled = true, maxDeg = 5): GyroTiltState {
     };
 
     const onDeviceOrientation = (evt: DeviceOrientationEvent) => {
-      if (isHidden()) return;
+      if (!isAppForeground()) return;
       if (evt.gamma === null && evt.beta === null) return;
       hasReading = true;
       const gamma = evt.gamma ?? 0; // left/right tilt -90..90
@@ -112,34 +113,48 @@ export function useGyroTilt(enabled = true, maxDeg = 5): GyroTiltState {
       startLoop();
     };
 
-    const onVisibility = () => {
-      if (isHidden()) {
+    const attachOrientation = () => {
+      if (useWebFallback && !orientationAttached) {
+        window.addEventListener('deviceorientation', onDeviceOrientation, { passive: true });
+        orientationAttached = true;
+      }
+    };
+
+    const detachOrientation = () => {
+      if (useWebFallback && orientationAttached) {
+        window.removeEventListener('deviceorientation', onDeviceOrientation);
+        orientationAttached = false;
+      }
+    };
+
+    if (isAppForeground()) {
+      androidBridge.setGyroEnabled(true);
+      attachOrientation();
+    } else {
+      androidBridge.setGyroEnabled(false);
+    }
+
+    window.addEventListener('sonora:android-gyro', onAndroidGyro);
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible) {
         if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
         }
+        detachOrientation();
         androidBridge.setGyroEnabled(false);
       } else {
+        attachOrientation();
         androidBridge.setGyroEnabled(true);
       }
-    };
-
-    androidBridge.setGyroEnabled(true);
-    window.addEventListener('sonora:android-gyro', onAndroidGyro);
-    const useWebFallback = !androidBridge.isAndroid();
-    if (useWebFallback) {
-      window.addEventListener('deviceorientation', onDeviceOrientation, { passive: true });
-    }
-    document.addEventListener('visibilitychange', onVisibility);
+    });
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      detachOrientation();
       androidBridge.setGyroEnabled(false);
       window.removeEventListener('sonora:android-gyro', onAndroidGyro);
-      if (useWebFallback) {
-        window.removeEventListener('deviceorientation', onDeviceOrientation);
-      }
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubVis();
     };
   }, [enabled, gyroTiltEnabled, liteMode, motionSafe, maxDeg]);
 

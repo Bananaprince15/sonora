@@ -32,11 +32,9 @@ object LyricsTranslator {
     private const val MAX_LINES_PER_CHUNK = 15
     private const val MAX_CHARS_PER_CHUNK = 1400
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val client: OkHttpClient by lazy {
+        SonoraHttpClient.withTimeouts(connectSec = 10, readSec = 12, writeSec = 10)
+    }
 
     suspend fun translateLines(
         context: Context,

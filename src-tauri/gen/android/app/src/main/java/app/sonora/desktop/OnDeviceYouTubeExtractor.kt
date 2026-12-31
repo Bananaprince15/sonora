@@ -34,14 +34,8 @@ object OnDeviceYouTubeExtractor {
     private var initialized = false
     private val initLock = Any()
 
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
-    }
+    private val httpClient: OkHttpClient
+        get() = SonoraHttpClient.shared
 
     private class SonoraNewPipeDownloader : Downloader() {
         @Throws(IOException::class, ReCaptchaException::class)

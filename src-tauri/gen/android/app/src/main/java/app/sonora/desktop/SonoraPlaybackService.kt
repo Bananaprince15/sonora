@@ -1,6 +1,7 @@
 package app.sonora.desktop
 
 import android.Manifest
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -10,11 +11,16 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.media.audiofx.Visualizer
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.annotation.OptIn
@@ -31,6 +37,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -57,6 +64,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -98,8 +106,10 @@ data class WidgetTrackSnapshot(
  */
 object SonoraPlaybackCoordinator {
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
     var service: SonoraPlaybackService? = null
     var snapshotListener: ((String) -> Unit)? = null
+    var fullSnapshotListener: ((String) -> Unit)? = null
     var downloadProgressListener: ((String) -> Unit)? = null
     var likedSongsListener: ((String) -> Unit)? = null
     var openNowPlayingListener: (() -> Unit)? = null
@@ -111,6 +121,58 @@ object SonoraPlaybackCoordinator {
         put("durationMs", 0)
     }.toString()
 
+    @Volatile
+    var latestFullSnapshotJson: String = JSONObject().apply {
+        put("currentTrack", JSONObject.NULL)
+        put("queue", JSONArray())
+        put("currentIndex", -1)
+        put("queueIndex", -1)
+        put("positionMs", 0L)
+        put("durationMs", 0L)
+        put("syncEpochMs", System.currentTimeMillis())
+        put("status", "stopped")
+        put("isPlaying", false)
+        put("isBuffering", false)
+        put("isLiked", false)
+        put("shuffleMode", false)
+        put("shuffle", false)
+        put("repeatMode", "off")
+        put("autoplayEnabled", true)
+        put("audioFormatSpec", JSONObject.NULL)
+        put("audioQualityLabel", JSONObject.NULL)
+        put("sleepTimerRemainingMs", 0L)
+        put("activeEqPreset", "Flat")
+        put("playbackSpeed", 1.0)
+        put("volume", 0.85)
+        put("muted", false)
+        put("error", JSONObject.NULL)
+    }.toString()
+
+    fun getAdjustedFullSnapshotJson(): String {
+        return try {
+            val obj = JSONObject(latestFullSnapshotJson)
+            val now = System.currentTimeMillis()
+            val syncEpoch = obj.optLong("syncEpochMs", now)
+            val delta = (now - syncEpoch).coerceIn(0L, 12 * 3_600_000L)
+            val isPlaying = obj.optBoolean("isPlaying", false)
+            val speed = obj.optDouble("playbackSpeed", 1.0).coerceIn(0.5, 2.0)
+            val dur = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
+            if (isPlaying && delta > 0L) {
+                val adv = obj.optLong("positionMs", 0L) + (delta * speed).toLong()
+                obj.put("positionMs", if (dur > 0L) adv.coerceAtMost(dur) else adv)
+                obj.put("syncEpochMs", now)
+            }
+            val sleepEndAt = if (obj.has("sleepTimerEndAtMs") && !obj.isNull("sleepTimerEndAtMs")) {
+                obj.optLong("sleepTimerEndAtMs", 0L)
+            } else 0L
+            val sleepRem = if (sleepEndAt > now) (sleepEndAt - now) else 0L
+            obj.put("sleepTimerRemainingMs", sleepRem)
+            obj.toString()
+        } catch (_: Throwable) {
+            latestFullSnapshotJson
+        }
+    }
+
     fun ensureServiceStarted(context: Context, onReady: (SonoraPlaybackService) -> Unit) {
         mainHandler.post {
             val existing = service
@@ -119,13 +181,23 @@ object SonoraPlaybackCoordinator {
                 return@post
             }
             pendingActions.add(onReady)
-            val intent = Intent(context.applicationContext, SonoraPlaybackService::class.java)
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, SonoraPlaybackService::class.java)
             try {
-                context.applicationContext.startService(intent)
-            } catch (_: Throwable) {
-                try {
-                    ContextCompat.startForegroundService(context.applicationContext, intent)
-                } catch (_: Throwable) {
+                appCtx.startService(intent)
+            } catch (err: Throwable) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && err is ForegroundServiceStartNotAllowedException) {
+                    Log.w("SonoraFGS", "startService blocked by OS background policy", err)
+                } else {
+                    try {
+                        ContextCompat.startForegroundService(appCtx, intent)
+                    } catch (fgsErr: Throwable) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && fgsErr is ForegroundServiceStartNotAllowedException) {
+                            Log.w("SonoraFGS", "startForegroundService blocked by OS background policy", fgsErr)
+                        } else {
+                            Log.w("SonoraFGS", "Unable to start playback service: ${fgsErr.message}")
+                        }
+                    }
                 }
             }
         }
@@ -151,6 +223,13 @@ object SonoraPlaybackCoordinator {
     fun emitSnapshot(json: String) {
         latestSnapshotJson = json
         snapshotListener?.invoke(json)
+    }
+
+    fun emitFullSnapshot(compactJson: String, fullJson: String) {
+        latestSnapshotJson = compactJson
+        latestFullSnapshotJson = fullJson
+        snapshotListener?.invoke(compactJson)
+        fullSnapshotListener?.invoke(fullJson)
     }
 
     fun emitDownloadProgress(json: String) {
@@ -238,6 +317,172 @@ class SonoraPlaybackService : MediaSessionService() {
     private var activeTrackLastTickMs: Long = 0L
     private var activeTrackHistoryRowId: Long = -1L
     private var activeTrackRef: AndroidQueueTrack? = null
+
+    // Production hardening: monotonic requestId, single-retry stream refresh, pause age, thread-safe caches
+    private val activeRequestId = AtomicLong(0L)
+    private val streamRefreshRetriedByTrack = mutableSetOf<String>()
+    private var pausedAtElapsedMs: Long = 0L
+    @Volatile
+    private var cachedWidgetSnapshot: WidgetTrackSnapshot? = null
+    @Volatile
+    private var isPlayerCurrentlyPlaying: Boolean = false
+    private var autoplayEnabled: Boolean = true
+    private var activeEqPresetName: String = "Flat"
+
+    // ConnectivityManager Wi-Fi <-> Mobile Data handoff monitoring (active ONLY while remote item loaded)
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallbackRegistered: Boolean = false
+    private var lastValidatedNetworkHandle: Long? = null
+    private var pendingNetworkRecoveryTrackId: String? = null
+    private var pendingNetworkRecoveryPosMs: Long = 0L
+    private var pendingNetworkRecoveryWasPlaying: Boolean = true
+    private var pendingNetworkRecoveryReqId: Long = -1L
+
+    private val networkHandoffRecoveryRunnable = Runnable {
+        if (!this::activePlayer.isInitialized) return@Runnable
+        val idx = activePlayer.currentMediaItemIndex
+        val track = queueTracks.getOrNull(idx) ?: return@Runnable
+        if (track.sourceUri.startsWith("file://") || track.sourceUri.startsWith("content://")) return@Runnable
+        val stalled = (activePlayer.playbackState == Player.STATE_BUFFERING || activePlayer.playbackState == Player.STATE_IDLE) &&
+            activePlayer.playWhenReady
+        if (!stalled) return@Runnable
+        if (streamRefreshRetriedByTrack.add(track.id)) {
+            val resumePos = activePlayer.currentPosition.coerceAtLeast(0L)
+            val reqId = activeRequestId.get()
+            Log.i(TAG, "Network handoff stall recovery triggered for track=${track.id} at ${resumePos}ms")
+            recoverTrackWithFreshStream(
+                idx = idx,
+                track = track,
+                resumePositionMs = resumePos,
+                wasPlaying = true,
+                requestId = reqId,
+                originalError = PlaybackException(
+                    "Network handoff stalled stream",
+                    null,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                )
+            )
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (!validated) return
+            val newHandle = network.networkHandle
+            handler.post {
+                val prevHandle = lastValidatedNetworkHandle
+                lastValidatedNetworkHandle = newHandle
+                if (!this@SonoraPlaybackService::activePlayer.isInitialized) return@post
+
+                // 1) Resume a deferred HTTP/IO error recovery captured while offline
+                val pendingId = pendingNetworkRecoveryTrackId
+                if (pendingId != null && pendingNetworkRecoveryReqId == activeRequestId.get()) {
+                    val idx = activePlayer.currentMediaItemIndex
+                    val track = queueTracks.getOrNull(idx)
+                    val pos = pendingNetworkRecoveryPosMs
+                    val wasPlaying = pendingNetworkRecoveryWasPlaying
+                    val reqId = pendingNetworkRecoveryReqId
+                    clearPendingNetworkRecovery()
+                    if (track != null && track.id == pendingId) {
+                        recoverTrackWithFreshStream(
+                            idx = idx,
+                            track = track,
+                            resumePositionMs = pos,
+                            wasPlaying = wasPlaying,
+                            requestId = reqId,
+                            originalError = PlaybackException(
+                                "Stream interrupted during network switch",
+                                null,
+                                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                            )
+                        )
+                    }
+                    return@post
+                }
+
+                // 2) Detect Wi-Fi <-> Mobile Data handoff while actively buffering/stalled on remote stream
+                if (prevHandle != null && prevHandle != newHandle) {
+                    val track = queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
+                    val isRemote = track != null &&
+                        !track.sourceUri.startsWith("file://") &&
+                        !track.sourceUri.startsWith("content://")
+                    if (isRemote && activePlayer.playWhenReady && activePlayer.playbackState != Player.STATE_READY) {
+                        handler.removeCallbacks(networkHandoffRecoveryRunnable)
+                        handler.postDelayed(networkHandoffRecoveryRunnable, 1_800L)
+                    }
+                }
+            }
+        }
+    }
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            handler.post { block() }
+        }
+    }
+
+    private fun clearPendingNetworkRecovery() {
+        pendingNetworkRecoveryTrackId = null
+        pendingNetworkRecoveryPosMs = 0L
+        pendingNetworkRecoveryWasPlaying = true
+        pendingNetworkRecoveryReqId = -1L
+    }
+
+    private fun isNetworkValidated(): Boolean {
+        return try {
+            val cm = connectivityManager ?: (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                .also { connectivityManager = it } ?: return true
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    private fun updateNetworkCallbackRegistration() {
+        val active = if (this::activePlayer.isInitialized) {
+            queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
+        } else null
+        val shouldRegister = active != null &&
+            !active.sourceUri.startsWith("file://") &&
+            !active.sourceUri.startsWith("content://")
+
+        val cm = connectivityManager ?: (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+            .also { connectivityManager = it } ?: return
+
+        if (shouldRegister && !networkCallbackRegistered) {
+            try {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, networkCallback)
+                networkCallbackRegistered = true
+                lastValidatedNetworkHandle = cm.activeNetwork?.networkHandle
+            } catch (err: Throwable) {
+                Log.w(TAG, "registerNetworkCallback failed: ${err.message}")
+            }
+        } else if (!shouldRegister && networkCallbackRegistered) {
+            unregisterNetworkCallbackSafely()
+        }
+    }
+
+    private fun unregisterNetworkCallbackSafely() {
+        handler.removeCallbacks(networkHandoffRecoveryRunnable)
+        clearPendingNetworkRecovery()
+        if (!networkCallbackRegistered) return
+        try {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
+        } catch (_: Throwable) {
+        } finally {
+            networkCallbackRegistered = false
+        }
+    }
 
     private val sleepTimerTicker = object : Runnable {
         override fun run() {
@@ -388,9 +633,12 @@ class SonoraPlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (instance !== activePlayer) return
+                isPlayerCurrentlyPlaying = isPlaying
                 handler.removeCallbacks(progressTicker)
                 if (isPlaying) {
+                    pausedAtElapsedMs = 0L
                     handler.removeCallbacks(startupStallWatchdog)
+                    handler.removeCallbacks(networkHandoffRecoveryRunnable)
                     audioEffects.attachToSession(activePlayer.audioSessionId)
                     attachOptionalVisualizer(activePlayer.audioSessionId)
                     if (activeTrackStartedAtMs == 0L) {
@@ -400,6 +648,9 @@ class SonoraPlaybackService : MediaSessionService() {
                     activeTrackLastTickMs = System.currentTimeMillis()
                     handler.post(progressTicker)
                 } else {
+                    if (activePlayer.mediaItemCount > 0) {
+                        pausedAtElapsedMs = SystemClock.elapsedRealtime()
+                    }
                     if (activeTrackLastTickMs > 0L) {
                         activeTrackAccumulatedMs += (System.currentTimeMillis() - activeTrackLastTickMs).coerceIn(0L, 1_500L)
                         activeTrackLastTickMs = 0L
@@ -421,9 +672,11 @@ class SonoraPlaybackService : MediaSessionService() {
                     }
                     Player.STATE_READY -> {
                         handler.removeCallbacks(startupStallWatchdog)
+                        handler.removeCallbacks(networkHandoffRecoveryRunnable)
                     }
                     Player.STATE_ENDED -> {
                         handler.removeCallbacks(startupStallWatchdog)
+                        handler.removeCallbacks(networkHandoffRecoveryRunnable)
                         maybeRecordPlayHistory(completed = true)
                         flushActiveListeningEvent()
                         if (sleepTimerEndOfTrack) {
@@ -449,7 +702,11 @@ class SonoraPlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (instance !== activePlayer) return
+                activeRequestId.incrementAndGet()
+                pausedAtElapsedMs = 0L
                 handler.removeCallbacks(startupStallWatchdog)
+                handler.removeCallbacks(networkHandoffRecoveryRunnable)
+                clearPendingNetworkRecovery()
                 val dur = activePlayer.duration
                 val wasNearEnd = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || (dur > 0L && activeTrackAccumulatedMs >= (dur * 9L) / 10L)
                 maybeRecordPlayHistory(completed = wasNearEnd)
@@ -467,6 +724,7 @@ class SonoraPlaybackService : MediaSessionService() {
                 val nextTrack = queueTracks.getOrNull(curIdx)
                 activeTrackRef = nextTrack
                 activeTrackStartedAtMs = if (activePlayer.isPlaying) System.currentTimeMillis() else 0L
+                updateNetworkCallbackRegistration()
                 extractPaletteAsync(nextTrack?.artworkPath)
                 refreshActiveTrackLikeState()
                 refreshUsbBitPerfectMixer()
@@ -514,6 +772,9 @@ class SonoraPlaybackService : MediaSessionService() {
         skipSilenceEnabled = RemoteServerPrefs.getSkipSilenceEnabled(this)
         usbBitPerfectEnabled = RemoteServerPrefs.getUsbBitPerfectEnabled(this)
         currentNormalizationEnabled = RemoteServerPrefs.getNormalizationEnabled(this)
+        autoplayEnabled = RemoteServerPrefs.getAutoplayEnabled(this)
+        activeEqPresetName = RemoteServerPrefs.getEqPresetName(this)
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         audioManagerRef = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -662,17 +923,7 @@ class SonoraPlaybackService : MediaSessionService() {
     }
 
     fun getWidgetSnapshot(): WidgetTrackSnapshot? {
-        if (!this::activePlayer.isInitialized) return null
-        val active = queueTracks.getOrNull(activePlayer.currentMediaItemIndex) ?: return null
-        return WidgetTrackSnapshot(
-            trackId = active.id,
-            title = active.title,
-            artist = active.artistName,
-            artworkUrl = active.artworkPath,
-            isPlaying = activePlayer.isPlaying,
-            dominantHex = activePalette?.dominantHex,
-            vibrantHex = activePalette?.vibrantHex
-        )
+        return cachedWidgetSnapshot
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -695,6 +946,7 @@ class SonoraPlaybackService : MediaSessionService() {
         handler.removeCallbacks(progressTicker)
         handler.removeCallbacks(crossfadeRampRunnable)
         handler.removeCallbacks(sleepTimerTicker)
+        unregisterNetworkCallbackSafely()
         try {
             audioManagerRef?.unregisterAudioDeviceCallback(usbDeviceCallback)
         } catch (_: Throwable) {
@@ -729,13 +981,14 @@ class SonoraPlaybackService : MediaSessionService() {
     }
 
     fun syncLikeStatusFromBridge(canonicalId: String, liked: Boolean) {
-        handler.post {
+        runOnMain {
             val active = if (this::activePlayer.isInitialized) {
                 queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
             } else null
             if (active != null && active.id == canonicalId) {
                 activeTrackLiked = liked
                 updateMediaSessionLikeButton(liked)
+                broadcastSnapshot(persist = false)
             }
             SonoraWidgetProvider.pushUpdate(applicationContext)
         }
@@ -759,6 +1012,7 @@ class SonoraPlaybackService : MediaSessionService() {
                 if (cur?.id == active.id) {
                     activeTrackLiked = liked
                     updateMediaSessionLikeButton(liked)
+                    broadcastSnapshot(persist = false)
                     SonoraWidgetProvider.pushUpdate(applicationContext)
                 }
             }
@@ -766,63 +1020,66 @@ class SonoraPlaybackService : MediaSessionService() {
     }
 
     fun toggleActiveTrackLikeFromNative() {
-        if (!this::activePlayer.isInitialized) return
-        val active = queueTracks.getOrNull(activePlayer.currentMediaItemIndex) ?: return
-        serviceScope.launch {
-            try {
-                val dao = SonoraDatabase.getInstance(applicationContext).likedSongDao()
-                val already = dao.isLiked(active.id)
-                val nextLiked = !already
-                if (already) {
-                    dao.deleteById(active.id)
-                } else {
-                    dao.upsert(
-                        LikedSongEntity(
-                            canonicalId = active.id,
-                            title = active.title.ifBlank { "Untitled" },
-                            artist = active.artistName.ifBlank { "Unknown Artist" },
-                            album = active.albumTitle.ifBlank { "Single" },
-                            artworkUrl = active.artworkPath,
-                            durationMs = active.durationMs.coerceAtLeast(0L),
-                            collectionId = null,
-                            sourceType = active.providerId.ifBlank { "remote_api" },
-                            streamRef = active.matchedRemoteId ?: active.sourceUri.takeIf { it.isNotBlank() && !it.startsWith(PENDING_SCHEME_PREFIX) },
-                            likedAt = System.currentTimeMillis()
+        runOnMain {
+            if (!this::activePlayer.isInitialized) return@runOnMain
+            val active = queueTracks.getOrNull(activePlayer.currentMediaItemIndex) ?: return@runOnMain
+            serviceScope.launch {
+                try {
+                    val dao = SonoraDatabase.getInstance(applicationContext).likedSongDao()
+                    val already = dao.isLiked(active.id)
+                    val nextLiked = !already
+                    if (already) {
+                        dao.deleteById(active.id)
+                    } else {
+                        dao.upsert(
+                            LikedSongEntity(
+                                canonicalId = active.id,
+                                title = active.title.ifBlank { "Untitled" },
+                                artist = active.artistName.ifBlank { "Unknown Artist" },
+                                album = active.albumTitle.ifBlank { "Single" },
+                                artworkUrl = active.artworkPath,
+                                durationMs = active.durationMs.coerceAtLeast(0L),
+                                collectionId = null,
+                                sourceType = active.providerId.ifBlank { "remote_api" },
+                                streamRef = active.matchedRemoteId ?: active.sourceUri.takeIf { it.isNotBlank() && !it.startsWith(PENDING_SCHEME_PREFIX) },
+                                likedAt = System.currentTimeMillis()
+                            )
                         )
-                    )
-                }
-                val all = dao.getAll()
-                val arr = JSONArray()
-                for (it in all) {
-                    arr.put(JSONObject().apply {
-                        put("canonicalId", it.canonicalId)
-                        put("title", it.title)
-                        put("artist", it.artist)
-                        put("album", it.album)
-                        put("artworkUrl", it.artworkUrl ?: JSONObject.NULL)
-                        put("durationMs", it.durationMs)
-                        put("collectionId", it.collectionId ?: JSONObject.NULL)
-                        put("sourceType", it.sourceType)
-                        put("streamRef", it.streamRef ?: JSONObject.NULL)
-                        put("likedAt", it.likedAt)
-                    })
-                }
-                val payload = JSONObject().apply {
-                    put("ok", true)
-                    put("canonicalId", active.id)
-                    put("liked", nextLiked)
-                    put("count", all.size)
-                    put("items", arr)
-                }.toString()
+                    }
+                    val all = dao.getAll()
+                    val arr = JSONArray()
+                    for (it in all) {
+                        arr.put(JSONObject().apply {
+                            put("canonicalId", it.canonicalId)
+                            put("title", it.title)
+                            put("artist", it.artist)
+                            put("album", it.album)
+                            put("artworkUrl", it.artworkUrl ?: JSONObject.NULL)
+                            put("durationMs", it.durationMs)
+                            put("collectionId", it.collectionId ?: JSONObject.NULL)
+                            put("sourceType", it.sourceType)
+                            put("streamRef", it.streamRef ?: JSONObject.NULL)
+                            put("likedAt", it.likedAt)
+                        })
+                    }
+                    val payload = JSONObject().apply {
+                        put("ok", true)
+                        put("canonicalId", active.id)
+                        put("liked", nextLiked)
+                        put("count", all.size)
+                        put("items", arr)
+                    }.toString()
 
-                handler.post {
-                    activeTrackLiked = nextLiked
-                    updateMediaSessionLikeButton(nextLiked)
-                    SonoraPlaybackCoordinator.emitLikedSongs(payload)
-                    SonoraWidgetProvider.pushUpdate(applicationContext)
+                    handler.post {
+                        activeTrackLiked = nextLiked
+                        updateMediaSessionLikeButton(nextLiked)
+                        SonoraPlaybackCoordinator.emitLikedSongs(payload)
+                        broadcastSnapshot(persist = false)
+                        SonoraWidgetProvider.pushUpdate(applicationContext)
+                    }
+                } catch (err: Throwable) {
+                    Log.e("SonoraLibrary", "toggleActiveTrackLikeFromNative failed", err)
                 }
-            } catch (err: Throwable) {
-                Log.e("SonoraLibrary", "toggleActiveTrackLikeFromNative failed", err)
             }
         }
     }
@@ -846,7 +1103,7 @@ class SonoraPlaybackService : MediaSessionService() {
                 setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
                     override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-                        if (fft == null || fft.size < 16 || !activePlayer.isPlaying) {
+                        if (fft == null || fft.size < 16 || !isPlayerCurrentlyPlaying) {
                             currentBassEnergy = 0f
                             return
                         }
@@ -880,18 +1137,96 @@ class SonoraPlaybackService : MediaSessionService() {
     }
 
     // =========================================================================
-    // Auto-Retry, Mid-Song IO Recovery & Multi-Server Failover
+    // Auto-Retry, Transparent HTTP 403/410 Recovery & Multi-Server Failover
     // =========================================================================
+
+    private fun isExpiredHttpOrNetworkError(error: PlaybackException): Boolean {
+        if (error.errorCode in 2000..2008) return true
+        var cause: Throwable? = error.cause
+        var depth = 0
+        while (cause != null && depth < 6) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                if (cause.responseCode == 403 || cause.responseCode == 410 || cause.responseCode == 404) {
+                    return true
+                }
+            }
+            if (cause is HttpDataSource.HttpDataSourceException) {
+                return true
+            }
+            cause = cause.cause
+            depth++
+        }
+        val msg = error.localizedMessage.orEmpty()
+        return msg.contains("403") || msg.contains("410") || msg.contains("404") ||
+            msg.contains("timeout", ignoreCase = true)
+    }
+
+    private fun recoverTrackWithFreshStream(
+        idx: Int,
+        track: AndroidQueueTrack,
+        resumePositionMs: Long,
+        wasPlaying: Boolean,
+        requestId: Long,
+        originalError: PlaybackException
+    ) {
+        serviceScope.launch {
+            val repo = RemoteAudioSourceRepository(applicationContext)
+            val refreshed = repo.refreshExpiredTrackStream(track)
+            handler.post {
+                if (!this@SonoraPlaybackService::activePlayer.isInitialized) return@post
+                if (requestId != activeRequestId.get()) {
+                    Log.i(TAG, "Discarding stale stream recovery for track=${track.id} (req=$requestId)")
+                    return@post
+                }
+                if (idx !in queueTracks.indices || queueTracks[idx].id != track.id) return@post
+
+                refreshed.onSuccess { matched ->
+                    val updated = queueTracks[idx].copy(
+                        sourceUri = matched.stream.url,
+                        codec = matched.stream.mimeType ?: track.codec,
+                        bitrateKbps = matched.stream.bitrateKbps ?: track.bitrateKbps,
+                        sampleRateHz = matched.stream.sampleRateHz ?: track.sampleRateHz,
+                        matchedRemoteId = matched.matchedTrackId.ifBlank { track.matchedRemoteId },
+                        serverIndex = matched.serverIndex,
+                        fallbackStreamUris = matched.fallbackStreams.map { it.url },
+                        fallbackMimeTypes = matched.fallbackStreams.map { it.mimeType },
+                        loudnessDb = matched.stream.loudnessDb ?: track.loudnessDb,
+                        sourceTag = matched.stream.sourceTag ?: track.sourceTag,
+                        bitDepth = matched.stream.bitDepth ?: track.bitDepth
+                    )
+                    queueTracks[idx] = updated
+                    lastError = null
+                    activePlayer.replaceMediaItem(idx, buildMediaItem(updated))
+                    activePlayer.seekTo(idx, resumePositionMs)
+                    activePlayer.prepare()
+                    activePlayer.playWhenReady = wasPlaying
+                    updateNetworkCallbackRegistration()
+                    broadcastSnapshot(persist = true)
+                    Log.i(TAG, "Transparent stream recovery succeeded for track=${track.id} at ${resumePositionMs}ms")
+                }.onFailure { err ->
+                    Log.e(TAG, "Transparent stream recovery failed for track=${track.id}: ${err.localizedMessage}")
+                    lastError = err.localizedMessage
+                        ?: formatCompactPlaybackError(originalError, originalError.localizedMessage ?: "Stream unavailable")
+                    broadcastSnapshot(persist = false)
+                }
+            }
+        }
+    }
 
     private fun handlePlaybackErrorWithFailover(error: PlaybackException) {
         val idx = activePlayer.currentMediaItemIndex
         val track = queueTracks.getOrNull(idx)
         val resumePos = activePlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = activePlayer.playWhenReady
+        val reqId = activeRequestId.get()
+        val pausedDurationMs = if (pausedAtElapsedMs > 0L) {
+            (SystemClock.elapsedRealtime() - pausedAtElapsedMs).coerceAtLeast(0L)
+        } else 0L
         val errMsg = error.localizedMessage ?: "Audio playback error"
         val candidateId = track?.matchedRemoteId ?: track?.id ?: "unknown"
         Log.e(
             TAG,
-            "PlaybackException candidate=$candidateId code=${error.errorCode} (${error.errorCodeName}) pos=$resumePos msg=$errMsg",
+            "PlaybackException candidate=$candidateId code=${error.errorCode} (${error.errorCodeName}) pos=$resumePos pausedMs=$pausedDurationMs msg=$errMsg",
             error
         )
 
@@ -903,8 +1238,37 @@ class SonoraPlaybackService : MediaSessionService() {
 
         // If this track was queued lazily with a pending URI, resolve it now instead of failing
         if (isPendingTrack(track)) {
-            resolveQueuedTrackAsync(track, playWhenReady = true)
+            resolveQueuedTrackAsync(track, playWhenReady = wasPlaying)
             return
+        }
+
+        val isLocal = track.sourceUri.startsWith("file://") || track.sourceUri.startsWith("content://")
+        val isExpiredOrHttpErr = isExpiredHttpOrNetworkError(error)
+
+        // Transparent silent recovery for expired HTTP 403/410/404 or dead sockets mid-track / after >5m pause
+        if (!isLocal && isExpiredOrHttpErr && (resumePos > 0L || pausedDurationMs > 5L * 60_000L)) {
+            if (streamRefreshRetriedByTrack.add(track.id)) {
+                lastError = null
+                if (!isNetworkValidated()) {
+                    Log.i(TAG, "Deferring stream recovery for track=${track.id} until network is validated")
+                    pendingNetworkRecoveryTrackId = track.id
+                    pendingNetworkRecoveryPosMs = resumePos
+                    pendingNetworkRecoveryWasPlaying = wasPlaying
+                    pendingNetworkRecoveryReqId = reqId
+                    updateNetworkCallbackRegistration()
+                    return
+                }
+                Log.i(TAG, "Transparent expired/IO recovery for track=${track.id} at ${resumePos}ms")
+                recoverTrackWithFreshStream(
+                    idx = idx,
+                    track = track,
+                    resumePositionMs = resumePos,
+                    wasPlaying = wasPlaying,
+                    requestId = reqId,
+                    originalError = error
+                )
+                return
+            }
         }
 
         val isTransientIo = error.errorCode in 2000..2008
@@ -914,7 +1278,7 @@ class SonoraPlaybackService : MediaSessionService() {
             lastError = null
             activePlayer.prepare()
             activePlayer.seekTo(idx, resumePos)
-            activePlayer.playWhenReady = true
+            activePlayer.playWhenReady = wasPlaying
             broadcastSnapshot(persist = false)
             return
         }
@@ -924,10 +1288,10 @@ class SonoraPlaybackService : MediaSessionService() {
             error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
-            errMsg.contains("403") || errMsg.contains("404") || errMsg.contains("416") ||
+            errMsg.contains("403") || errMsg.contains("410") || errMsg.contains("404") || errMsg.contains("416") ||
             errMsg.contains("timeout", ignoreCase = true)
 
-        if (!isRecoverable || track.sourceUri.startsWith("file://") || track.sourceUri.startsWith("content://")) {
+        if (!isRecoverable || isLocal) {
             lastError = formatCompactPlaybackError(error, errMsg)
             broadcastSnapshot(persist = false)
             return
@@ -1209,209 +1573,266 @@ class SonoraPlaybackService : MediaSessionService() {
     // =========================================================================
 
     fun stopAndClearForNewTrack() {
-        handler.post {
+        runOnMain {
+            activeRequestId.incrementAndGet()
+            pausedAtElapsedMs = 0L
+            clearPendingNetworkRecovery()
             cancelCrossfade()
             handler.removeCallbacks(startupStallWatchdog)
-            activePlayer.playWhenReady = false
-            activePlayer.stop()
-            activePlayer.clearMediaItems()
+            handler.removeCallbacks(networkHandoffRecoveryRunnable)
+            if (this::activePlayer.isInitialized) {
+                activePlayer.playWhenReady = false
+                activePlayer.stop()
+                activePlayer.clearMediaItems()
+            }
+            unregisterNetworkCallbackSafely()
         }
     }
 
     fun loadQueueAndPlay(tracks: List<AndroidQueueTrack>, startIndex: Int, autoPlay: Boolean) {
-        cancelCrossfade()
-        handler.removeCallbacks(startupStallWatchdog)
-        flushActiveListeningEvent()
-        lastError = null
-        preloadedNextIndex = -1
-        retryAttemptsByTrack.clear()
-        midSongIoRecoveredByTrack.clear()
-        triedCandidateIdsByTrack.clear()
-        triedStreamUrlsByTrack.clear()
-        queueTracks = tracks.toMutableList()
-        val mediaItems = tracks.map { buildMediaItem(it) }
-        val safeIdx = if (mediaItems.isEmpty()) 0 else startIndex.coerceIn(0, mediaItems.size - 1)
+        runOnMain {
+            activeRequestId.incrementAndGet()
+            pausedAtElapsedMs = 0L
+            clearPendingNetworkRecovery()
+            cancelCrossfade()
+            handler.removeCallbacks(startupStallWatchdog)
+            handler.removeCallbacks(networkHandoffRecoveryRunnable)
+            flushActiveListeningEvent()
+            lastError = null
+            preloadedNextIndex = -1
+            retryAttemptsByTrack.clear()
+            midSongIoRecoveredByTrack.clear()
+            streamRefreshRetriedByTrack.clear()
+            triedCandidateIdsByTrack.clear()
+            triedStreamUrlsByTrack.clear()
+            queueTracks = tracks.toMutableList()
+            val mediaItems = tracks.map { buildMediaItem(it) }
+            val safeIdx = if (mediaItems.isEmpty()) 0 else startIndex.coerceIn(0, mediaItems.size - 1)
 
-        if (mediaItems.isEmpty()) {
-            activePlayer.stop()
-            activePlayer.clearMediaItems()
-            activeTrackRef = null
-            activeTrackLiked = false
-            updateMediaSessionLikeButton(false)
+            if (mediaItems.isEmpty()) {
+                activePlayer.stop()
+                activePlayer.clearMediaItems()
+                activeTrackRef = null
+                activeTrackLiked = false
+                updateMediaSessionLikeButton(false)
+                updateNetworkCallbackRegistration()
+                broadcastSnapshot(persist = true)
+                SonoraWidgetProvider.pushUpdate(applicationContext)
+                return@runOnMain
+            }
+
+            activePlayer.setMediaItems(mediaItems, safeIdx, 0L)
+            activePlayer.prepare()
+            activePlayer.playWhenReady = autoPlay
+            activePlayer.volume = if (isMuted) 0f else userVolume
+            audioEffects.attachToSession(activePlayer.audioSessionId)
+            val active = queueTracks.getOrNull(safeIdx)
+            activeTrackRef = active
+            activeTrackStartedAtMs = if (autoPlay) System.currentTimeMillis() else 0L
+            updateNetworkCallbackRegistration()
+            extractPaletteAsync(active?.artworkPath)
+            refreshActiveTrackLikeState()
+            if (active != null && isPendingTrack(active)) {
+                resolveQueuedTrackAsync(active, playWhenReady = autoPlay)
+            } else {
+                prefetchUpcomingPendingTrack()
+            }
             broadcastSnapshot(persist = true)
             SonoraWidgetProvider.pushUpdate(applicationContext)
-            return
         }
-
-        activePlayer.setMediaItems(mediaItems, safeIdx, 0L)
-        activePlayer.prepare()
-        activePlayer.playWhenReady = autoPlay
-        activePlayer.volume = if (isMuted) 0f else userVolume
-        audioEffects.attachToSession(activePlayer.audioSessionId)
-        val active = queueTracks.getOrNull(safeIdx)
-        activeTrackRef = active
-        activeTrackStartedAtMs = if (autoPlay) System.currentTimeMillis() else 0L
-        extractPaletteAsync(active?.artworkPath)
-        refreshActiveTrackLikeState()
-        if (active != null && isPendingTrack(active)) {
-            resolveQueuedTrackAsync(active, playWhenReady = autoPlay)
-        } else {
-            prefetchUpcomingPendingTrack()
-        }
-        broadcastSnapshot(persist = true)
-        SonoraWidgetProvider.pushUpdate(applicationContext)
     }
 
     /** Appends a track to the end of the queue IN PLACE without restarting or stuttering active playback. */
     fun addTrackToQueueInPlace(track: AndroidQueueTrack) {
-        if (activePlayer.mediaItemCount == 0 || queueTracks.isEmpty()) {
-            loadQueueAndPlay(listOf(track), 0, false)
-            return
-        }
-        queueTracks.add(track)
-        activePlayer.addMediaItem(buildMediaItem(track))
-        preloadedNextIndex = -1
-        if (queueTracks.size == activePlayer.currentMediaItemIndex + 2 && isPendingTrack(track)) {
-            resolveQueuedTrackAsync(track, playWhenReady = false)
-        }
-        broadcastSnapshot(persist = true)
-    }
-
-    /** Inserts a track immediately after the active track IN PLACE without interrupting playback. */
-    fun playNextInQueueInPlace(track: AndroidQueueTrack) {
-        if (activePlayer.mediaItemCount == 0 || queueTracks.isEmpty()) {
-            loadQueueAndPlay(listOf(track), 0, false)
-            return
-        }
-        val insertIdx = (activePlayer.currentMediaItemIndex + 1).coerceIn(0, queueTracks.size)
-        queueTracks.add(insertIdx, track)
-        activePlayer.addMediaItem(insertIdx, buildMediaItem(track))
-        preloadedNextIndex = -1
-        if (isPendingTrack(track)) {
-            resolveQueuedTrackAsync(track, playWhenReady = false)
-        }
-        broadcastSnapshot(persist = true)
-    }
-
-    /** Removes a queued track IN PLACE without disturbing active audio (unless removing the active track itself). */
-    fun removeQueueItemInPlace(index: Int) {
-        if (index !in queueTracks.indices || index >= activePlayer.mediaItemCount) return
-        queueTracks.removeAt(index)
-        activePlayer.removeMediaItem(index)
-        preloadedNextIndex = -1
-        if (queueTracks.isEmpty()) {
-            activeTrackRef = null
-            activeTrackLiked = false
-            updateMediaSessionLikeButton(false)
-            SonoraWidgetProvider.pushUpdate(applicationContext)
-        }
-        broadcastSnapshot(persist = true)
-    }
-
-    /** Moves a queued track IN PLACE without calling setMediaItems() or prepare(). */
-    fun moveQueueItemInPlace(fromIndex: Int, toIndex: Int) {
-        if (
-            fromIndex == toIndex ||
-            fromIndex !in queueTracks.indices ||
-            toIndex !in queueTracks.indices ||
-            fromIndex >= activePlayer.mediaItemCount ||
-            toIndex >= activePlayer.mediaItemCount
-        ) {
-            return
-        }
-        val moved = queueTracks.removeAt(fromIndex)
-        queueTracks.add(toIndex, moved)
-        activePlayer.moveMediaItem(fromIndex, toIndex)
-        preloadedNextIndex = -1
-        broadcastSnapshot(persist = true)
-    }
-
-    fun playPause(shouldPlay: Boolean?) {
-        val target = shouldPlay ?: !activePlayer.isPlaying
-        if (target && activePlayer.playbackState == Player.STATE_IDLE && activePlayer.mediaItemCount > 0) {
-            activePlayer.prepare()
-        }
-        if (target && activePlayer.playbackState == Player.STATE_ENDED) {
-            activePlayer.seekTo(activePlayer.currentMediaItemIndex, 0L)
-        }
-        activePlayer.playWhenReady = target
-        broadcastSnapshot(persist = true)
-        SonoraWidgetProvider.pushUpdate(applicationContext)
-    }
-
-    fun stopPlayback() {
-        cancelCrossfade()
-        handler.removeCallbacks(startupStallWatchdog)
-        flushActiveListeningEvent()
-        activePlayer.playWhenReady = false
-        activePlayer.seekTo(0L)
-        currentBassEnergy = 0f
-        broadcastSnapshot(persist = true)
-        SonoraWidgetProvider.pushUpdate(applicationContext)
-    }
-
-    fun seekToMs(positionMs: Long) {
-        if (activePlayer.mediaItemCount > 0) {
-            cancelCrossfade()
-            handler.removeCallbacks(startupStallWatchdog)
-            activePlayer.seekTo(positionMs.coerceAtLeast(0L))
+        runOnMain {
+            if (activePlayer.mediaItemCount == 0 || queueTracks.isEmpty()) {
+                loadQueueAndPlay(listOf(track), 0, false)
+                return@runOnMain
+            }
+            queueTracks.add(track)
+            activePlayer.addMediaItem(buildMediaItem(track))
+            preloadedNextIndex = -1
+            if (queueTracks.size == activePlayer.currentMediaItemIndex + 2 && isPendingTrack(track)) {
+                resolveQueuedTrackAsync(track, playWhenReady = false)
+            }
             broadcastSnapshot(persist = true)
         }
     }
 
-    fun skipNext() {
-        cancelCrossfade()
-        handler.removeCallbacks(startupStallWatchdog)
-        flushActiveListeningEvent()
-        if (activePlayer.hasNextMediaItem()) {
-            activePlayer.seekToNextMediaItem()
-        } else if (activePlayer.mediaItemCount > 0) {
-            activePlayer.seekTo(0, 0L)
+    /** Inserts a track immediately after the active track IN PLACE without interrupting playback. */
+    fun playNextInQueueInPlace(track: AndroidQueueTrack) {
+        runOnMain {
+            if (activePlayer.mediaItemCount == 0 || queueTracks.isEmpty()) {
+                loadQueueAndPlay(listOf(track), 0, false)
+                return@runOnMain
+            }
+            val insertIdx = (activePlayer.currentMediaItemIndex + 1).coerceIn(0, queueTracks.size)
+            queueTracks.add(insertIdx, track)
+            activePlayer.addMediaItem(insertIdx, buildMediaItem(track))
+            preloadedNextIndex = -1
+            if (isPendingTrack(track)) {
+                resolveQueuedTrackAsync(track, playWhenReady = false)
+            }
+            broadcastSnapshot(persist = true)
         }
-        broadcastSnapshot(persist = true)
+    }
+
+    /** Removes a queued track IN PLACE without disturbing active audio (unless removing the active track itself). */
+    fun removeQueueItemInPlace(index: Int) {
+        runOnMain {
+            if (index !in queueTracks.indices || index >= activePlayer.mediaItemCount) return@runOnMain
+            queueTracks.removeAt(index)
+            activePlayer.removeMediaItem(index)
+            preloadedNextIndex = -1
+            if (queueTracks.isEmpty()) {
+                activeTrackRef = null
+                activeTrackLiked = false
+                updateMediaSessionLikeButton(false)
+                updateNetworkCallbackRegistration()
+                SonoraWidgetProvider.pushUpdate(applicationContext)
+            }
+            broadcastSnapshot(persist = true)
+        }
+    }
+
+    /** Moves a queued track IN PLACE without calling setMediaItems() or prepare(). */
+    fun moveQueueItemInPlace(fromIndex: Int, toIndex: Int) {
+        runOnMain {
+            if (
+                fromIndex == toIndex ||
+                fromIndex !in queueTracks.indices ||
+                toIndex !in queueTracks.indices ||
+                fromIndex >= activePlayer.mediaItemCount ||
+                toIndex >= activePlayer.mediaItemCount
+            ) {
+                return@runOnMain
+            }
+            val moved = queueTracks.removeAt(fromIndex)
+            queueTracks.add(toIndex, moved)
+            activePlayer.moveMediaItem(fromIndex, toIndex)
+            preloadedNextIndex = -1
+            broadcastSnapshot(persist = true)
+        }
+    }
+
+    fun playPause(shouldPlay: Boolean?) {
+        runOnMain {
+            val target = shouldPlay ?: !activePlayer.isPlaying
+            if (target && activePlayer.playbackState == Player.STATE_IDLE && activePlayer.mediaItemCount > 0) {
+                activePlayer.prepare()
+            }
+            if (target && activePlayer.playbackState == Player.STATE_ENDED) {
+                activePlayer.seekTo(activePlayer.currentMediaItemIndex, 0L)
+            }
+            activePlayer.playWhenReady = target
+            if (target) {
+                updateNetworkCallbackRegistration()
+            }
+            broadcastSnapshot(persist = true)
+            SonoraWidgetProvider.pushUpdate(applicationContext)
+        }
+    }
+
+    fun stopPlayback() {
+        runOnMain {
+            cancelCrossfade()
+            handler.removeCallbacks(startupStallWatchdog)
+            handler.removeCallbacks(networkHandoffRecoveryRunnable)
+            clearPendingNetworkRecovery()
+            flushActiveListeningEvent()
+            activePlayer.playWhenReady = false
+            activePlayer.seekTo(0L)
+            currentBassEnergy = 0f
+            isPlayerCurrentlyPlaying = false
+            broadcastSnapshot(persist = true)
+            SonoraWidgetProvider.pushUpdate(applicationContext)
+        }
+    }
+
+    fun seekToMs(positionMs: Long) {
+        runOnMain {
+            if (activePlayer.mediaItemCount > 0) {
+                cancelCrossfade()
+                handler.removeCallbacks(startupStallWatchdog)
+                activePlayer.seekTo(positionMs.coerceAtLeast(0L))
+                broadcastSnapshot(persist = true)
+            }
+        }
+    }
+
+    fun skipNext() {
+        runOnMain {
+            activeRequestId.incrementAndGet()
+            pausedAtElapsedMs = 0L
+            clearPendingNetworkRecovery()
+            cancelCrossfade()
+            handler.removeCallbacks(startupStallWatchdog)
+            handler.removeCallbacks(networkHandoffRecoveryRunnable)
+            flushActiveListeningEvent()
+            if (activePlayer.hasNextMediaItem()) {
+                activePlayer.seekToNextMediaItem()
+            } else if (activePlayer.mediaItemCount > 0) {
+                activePlayer.seekTo(0, 0L)
+            }
+            broadcastSnapshot(persist = true)
+        }
     }
 
     fun skipPrevious() {
-        cancelCrossfade()
-        handler.removeCallbacks(startupStallWatchdog)
-        if (activePlayer.currentPosition > 3500L) {
-            activePlayer.seekTo(0L)
-        } else if (activePlayer.hasPreviousMediaItem()) {
-            flushActiveListeningEvent()
-            activePlayer.seekToPreviousMediaItem()
-        } else if (activePlayer.mediaItemCount > 0) {
-            activePlayer.seekTo(0, 0L)
+        runOnMain {
+            cancelCrossfade()
+            handler.removeCallbacks(startupStallWatchdog)
+            if (activePlayer.currentPosition > 3500L) {
+                activePlayer.seekTo(0L)
+            } else {
+                activeRequestId.incrementAndGet()
+                pausedAtElapsedMs = 0L
+                clearPendingNetworkRecovery()
+                handler.removeCallbacks(networkHandoffRecoveryRunnable)
+                if (activePlayer.hasPreviousMediaItem()) {
+                    flushActiveListeningEvent()
+                    activePlayer.seekToPreviousMediaItem()
+                } else if (activePlayer.mediaItemCount > 0) {
+                    activePlayer.seekTo(0, 0L)
+                }
+            }
+            broadcastSnapshot(persist = true)
         }
-        broadcastSnapshot(persist = true)
     }
 
     fun setVolumeAndMute(volume: Float, muted: Boolean) {
-        userVolume = volume.coerceIn(0f, 1f)
-        isMuted = muted
-        if (!isCrossfading) {
-            activePlayer.volume = if (isMuted) 0f else userVolume
+        runOnMain {
+            userVolume = volume.coerceIn(0f, 1f)
+            isMuted = muted
+            if (!isCrossfading) {
+                activePlayer.volume = if (isMuted) 0f else userVolume
+            }
+            broadcastSnapshot(persist = true)
         }
-        broadcastSnapshot(persist = true)
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.0f)
-        activePlayer.playbackParameters = PlaybackParameters(clamped)
-        standbyPlayer.playbackParameters = PlaybackParameters(clamped)
-        broadcastSnapshot(persist = true)
+        runOnMain {
+            val clamped = speed.coerceIn(0.5f, 2.0f)
+            activePlayer.playbackParameters = PlaybackParameters(clamped)
+            standbyPlayer.playbackParameters = PlaybackParameters(clamped)
+            broadcastSnapshot(persist = true)
+        }
     }
 
     fun setShuffleAndRepeat(shuffle: Boolean, repeatModeStr: String) {
-        val rep = when (repeatModeStr) {
-            "one" -> Player.REPEAT_MODE_ONE
-            "all" -> Player.REPEAT_MODE_ALL
-            else -> Player.REPEAT_MODE_OFF
+        runOnMain {
+            val rep = when (repeatModeStr) {
+                "one" -> Player.REPEAT_MODE_ONE
+                "all" -> Player.REPEAT_MODE_ALL
+                else -> Player.REPEAT_MODE_OFF
+            }
+            activePlayer.shuffleModeEnabled = shuffle
+            activePlayer.repeatMode = rep
+            standbyPlayer.shuffleModeEnabled = shuffle
+            standbyPlayer.repeatMode = rep
+            broadcastSnapshot(persist = true)
         }
-        activePlayer.shuffleModeEnabled = shuffle
-        activePlayer.repeatMode = rep
-        standbyPlayer.shuffleModeEnabled = shuffle
-        standbyPlayer.repeatMode = rep
-        broadcastSnapshot(persist = true)
     }
 
     private var currentBalance: Float = 0f
@@ -1496,83 +1917,109 @@ class SonoraPlaybackService : MediaSessionService() {
         }
     }
 
-    fun setSleepTimerEndOfTrack(enabled: Boolean) {
-        sleepTimerEndOfTrack = enabled
-        if (enabled) {
-            sleepTimerEndAtMs = 0L
-            handler.removeCallbacks(sleepTimerTicker)
-            if (this::activePlayer.isInitialized) {
-                activePlayer.volume = if (isMuted) 0f else userVolume
-            }
+    fun setAutoplayEnabled(enabled: Boolean) {
+        runOnMain {
+            autoplayEnabled = enabled
+            RemoteServerPrefs.setAutoplayEnabled(applicationContext, enabled)
+            broadcastSnapshot(persist = false)
         }
-        broadcastSnapshot(persist = false)
+    }
+
+    fun setSleepTimerEndOfTrack(enabled: Boolean) {
+        runOnMain {
+            sleepTimerEndOfTrack = enabled
+            if (enabled) {
+                sleepTimerEndAtMs = 0L
+                handler.removeCallbacks(sleepTimerTicker)
+                if (this::activePlayer.isInitialized) {
+                    activePlayer.volume = if (isMuted) 0f else userVolume
+                }
+            }
+            broadcastSnapshot(persist = false)
+        }
     }
 
     fun setSleepTimerDurationMs(durationMs: Long) {
-        handler.removeCallbacks(sleepTimerTicker)
-        if (durationMs > 0L) {
-            sleepTimerEndOfTrack = false
-            sleepTimerEndAtMs = System.currentTimeMillis() + durationMs
-            handler.post(sleepTimerTicker)
-        } else {
-            sleepTimerEndAtMs = 0L
-            if (this::activePlayer.isInitialized) {
-                activePlayer.volume = if (isMuted) 0f else userVolume
+        runOnMain {
+            handler.removeCallbacks(sleepTimerTicker)
+            if (durationMs > 0L) {
+                sleepTimerEndOfTrack = false
+                sleepTimerEndAtMs = System.currentTimeMillis() + durationMs
+                handler.post(sleepTimerTicker)
+            } else {
+                sleepTimerEndAtMs = 0L
+                if (this::activePlayer.isInitialized) {
+                    activePlayer.volume = if (isMuted) 0f else userVolume
+                }
             }
+            broadcastSnapshot(persist = false)
         }
-        broadcastSnapshot(persist = false)
     }
 
     fun setSkipSilenceEnabled(enabled: Boolean) {
-        skipSilenceEnabled = enabled
-        RemoteServerPrefs.setSkipSilenceEnabled(applicationContext, enabled)
-        if (this::activePlayer.isInitialized) {
-            activePlayer.skipSilenceEnabled = enabled && !isCurrentQueueStudioAlbum()
+        runOnMain {
+            skipSilenceEnabled = enabled
+            RemoteServerPrefs.setSkipSilenceEnabled(applicationContext, enabled)
+            if (this::activePlayer.isInitialized) {
+                activePlayer.skipSilenceEnabled = enabled && !isCurrentQueueStudioAlbum()
+            }
+            broadcastSnapshot(persist = false)
         }
-        broadcastSnapshot(persist = false)
     }
 
     fun setUsbBitPerfectEnabled(enabled: Boolean) {
-        usbBitPerfectEnabled = enabled
-        RemoteServerPrefs.setUsbBitPerfectEnabled(applicationContext, enabled)
-        refreshUsbBitPerfectMixer()
-        broadcastSnapshot(persist = false)
+        runOnMain {
+            usbBitPerfectEnabled = enabled
+            RemoteServerPrefs.setUsbBitPerfectEnabled(applicationContext, enabled)
+            refreshUsbBitPerfectMixer()
+            broadcastSnapshot(persist = false)
+        }
     }
 
     fun applyDspSettings(dspJson: JSONObject) {
-        val eqEnabled = dspJson.optBoolean("eqEnabled", false)
-        val bandsArr = dspJson.optJSONArray("bandsDb") ?: JSONArray()
-        val bands = FloatArray(bandsArr.length().coerceAtLeast(10)) { idx ->
-            if (idx < bandsArr.length()) bandsArr.optDouble(idx, 0.0).toFloat() else 0f
+        runOnMain {
+            val eqEnabled = dspJson.optBoolean("eqEnabled", false)
+            val bandsArr = dspJson.optJSONArray("bandsDb") ?: JSONArray()
+            val bands = FloatArray(bandsArr.length().coerceAtLeast(10)) { idx ->
+                if (idx < bandsArr.length()) bandsArr.optDouble(idx, 0.0).toFloat() else 0f
+            }
+            val preampDb = dspJson.optDouble("preampDb", 0.0).toFloat()
+            val bassDb = dspJson.optDouble("bassBoostDb", 0.0).toFloat()
+            val trebleDb = dspJson.optDouble("trebleBoostDb", 0.0).toFloat()
+            val balance = dspJson.optDouble("balance", 0.0).toFloat()
+            val mono = dspJson.optBoolean("monoDownmix", false)
+            val norm = dspJson.optBoolean("normalizationEnabled", true)
+            val replayGain = dspJson.optDouble("replaygainDb", 0.0).toFloat()
+            crossfadeMs = dspJson.optInt("crossfadeMs", 0).coerceIn(0, 12000)
+
+            val presetName = dspJson.optString("presetName", dspJson.optString("eqPresetName", "")).trim()
+            if (presetName.isNotEmpty()) {
+                activeEqPresetName = presetName
+                RemoteServerPrefs.setEqPresetName(applicationContext, presetName)
+            }
+
+            currentBalance = balance
+            currentMonoDownmix = mono
+            currentPreampDb = preampDb
+            currentNormalizationEnabled = norm
+            RemoteServerPrefs.setNormalizationEnabled(applicationContext, norm)
+            RemoteServerPrefs.setEqStateJson(applicationContext, dspJson.toString())
+
+            val active = if (this::activePlayer.isInitialized) queueTracks.getOrNull(activePlayer.currentMediaItemIndex) else null
+            balanceProcessor.updateParameters(
+                balanceValue = balance,
+                mono = mono,
+                preampDb = preampDb,
+                normalizationEnabled = norm,
+                replayGainDb = replayGain,
+                trackLoudnessDb = active?.loudnessDb
+            )
+            if (this::activePlayer.isInitialized) {
+                audioEffects.attachToSession(activePlayer.audioSessionId)
+            }
+            audioEffects.updateDsp(eqEnabled, bands, bassDb, trebleDb, norm, preampDb)
+            broadcastSnapshot(persist = false)
         }
-        val preampDb = dspJson.optDouble("preampDb", 0.0).toFloat()
-        val bassDb = dspJson.optDouble("bassBoostDb", 0.0).toFloat()
-        val trebleDb = dspJson.optDouble("trebleBoostDb", 0.0).toFloat()
-        val balance = dspJson.optDouble("balance", 0.0).toFloat()
-        val mono = dspJson.optBoolean("monoDownmix", false)
-        val norm = dspJson.optBoolean("normalizationEnabled", true)
-        val replayGain = dspJson.optDouble("replaygainDb", 0.0).toFloat()
-        crossfadeMs = dspJson.optInt("crossfadeMs", 0).coerceIn(0, 12000)
-
-        currentBalance = balance
-        currentMonoDownmix = mono
-        currentPreampDb = preampDb
-        currentNormalizationEnabled = norm
-        RemoteServerPrefs.setNormalizationEnabled(applicationContext, norm)
-        RemoteServerPrefs.setEqStateJson(applicationContext, dspJson.toString())
-
-        val active = if (this::activePlayer.isInitialized) queueTracks.getOrNull(activePlayer.currentMediaItemIndex) else null
-        balanceProcessor.updateParameters(
-            balanceValue = balance,
-            mono = mono,
-            preampDb = preampDb,
-            normalizationEnabled = norm,
-            replayGainDb = replayGain,
-            trackLoudnessDb = active?.loudnessDb
-        )
-        audioEffects.attachToSession(activePlayer.audioSessionId)
-        audioEffects.updateDsp(eqEnabled, bands, bassDb, trebleDb, norm, preampDb)
-        broadcastSnapshot(persist = false)
     }
 
     private fun extractPaletteAsync(artworkUri: String?) {
@@ -1673,8 +2120,19 @@ class SonoraPlaybackService : MediaSessionService() {
             try {
                 if (art.startsWith("data:image/") && art.contains(";base64,")) {
                     val b64 = art.substringAfter(";base64,")
-                    val bytes = Base64.decode(b64, Base64.DEFAULT)
-                    metaBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    val rawBytes = Base64.decode(b64, Base64.DEFAULT)
+                    val safeBytes = if (rawBytes.size > WidgetArtRenderer.MAX_ARTWORK_IPC_BYTES) {
+                        WidgetArtRenderer.downscaleAndCompressInlineArtwork(
+                            rawBytes,
+                            maxPx = WidgetArtRenderer.MAX_MEDIA_SESSION_PX,
+                            maxBytes = WidgetArtRenderer.MAX_ARTWORK_IPC_BYTES
+                        ) ?: rawBytes
+                    } else {
+                        rawBytes
+                    }
+                    if (safeBytes.size <= WidgetArtRenderer.MAX_ARTWORK_IPC_BYTES * 2) {
+                        metaBuilder.setArtworkData(safeBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
                 } else if (art.startsWith("http://") || art.startsWith("https://")) {
                     val upgraded = ArtworkUrlResolver.resolve(art, ArtworkSlot.LOCK_SCREEN) ?: art
                     metaBuilder.setArtworkUri(Uri.parse(upgraded))
@@ -1844,12 +2302,84 @@ class SonoraPlaybackService : MediaSessionService() {
         }.toString()
     }
 
+    private fun serializeQueueTrackJson(t: AndroidQueueTrack, liked: Boolean = false): JSONObject {
+        return JSONObject().apply {
+            put("id", t.id)
+            put("title", t.title)
+            put("artistName", t.artistName)
+            put("albumTitle", t.albumTitle)
+            put("sourceUri", t.sourceUri)
+            put("artworkPath", t.artworkPath ?: JSONObject.NULL)
+            put("durationMs", t.durationMs)
+            put("codec", t.codec ?: JSONObject.NULL)
+            put("bitrateKbps", t.bitrateKbps ?: JSONObject.NULL)
+            put("sampleRateHz", t.sampleRateHz ?: JSONObject.NULL)
+            put("matchedRemoteId", t.matchedRemoteId ?: JSONObject.NULL)
+            put("providerId", t.providerId)
+            put("sourceTag", t.sourceTag ?: JSONObject.NULL)
+            put("bitDepth", t.bitDepth ?: JSONObject.NULL)
+            put("liked", liked)
+        }
+    }
+
+    fun buildFullPlaybackSnapshotJson(): String {
+        val compact = JSONObject(buildSnapshotJsonString())
+        val idx = if (this::activePlayer.isInitialized && activePlayer.mediaItemCount > 0) {
+            activePlayer.currentMediaItemIndex
+        } else -1
+        val activeTrack = queueTracks.getOrNull(idx)
+        val queueArr = JSONArray()
+        for (i in 0 until queueTracks.size.coerceAtMost(250)) {
+            val t = queueTracks[i]
+            queueArr.put(serializeQueueTrackJson(t, liked = (i == idx && activeTrackLiked)))
+        }
+        val now = System.currentTimeMillis()
+        val sleepRem = if (sleepTimerEndAtMs > now) (sleepTimerEndAtMs - now) else 0L
+        val statusStr = compact.optString("status", "stopped")
+        val audioSpec = if (compact.has("audioQualityLabel") && !compact.isNull("audioQualityLabel")) {
+            compact.opt("audioQualityLabel")
+        } else JSONObject.NULL
+
+        return compact.apply {
+            put("currentTrack", if (activeTrack != null) serializeQueueTrackJson(activeTrack, liked = activeTrackLiked) else JSONObject.NULL)
+            put("queue", queueArr)
+            put("currentIndex", idx)
+            put("isBuffering", statusStr == "buffering")
+            put("isLiked", activeTrackLiked)
+            put("shuffleMode", compact.optBoolean("shuffle", false))
+            put("autoplayEnabled", autoplayEnabled)
+            put("audioFormatSpec", audioSpec)
+            put("sleepTimerRemainingMs", sleepRem)
+            put("activeEqPreset", activeEqPresetName)
+        }.toString()
+    }
+
+    private fun updateCachedWidgetSnapshot() {
+        val active = if (this::activePlayer.isInitialized) {
+            queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
+        } else null
+        cachedWidgetSnapshot = if (active != null) {
+            WidgetTrackSnapshot(
+                trackId = active.id,
+                title = active.title,
+                artist = active.artistName,
+                artworkUrl = active.artworkPath,
+                isPlaying = isPlayerCurrentlyPlaying,
+                dominantHex = activePalette?.dominantHex,
+                vibrantHex = activePalette?.vibrantHex
+            )
+        } else null
+    }
+
     private fun broadcastSnapshot(persist: Boolean) {
         if (!this::activePlayer.isInitialized) return
+        updateCachedWidgetSnapshot()
         if (persist) {
             saveSessionState()
         }
-        SonoraPlaybackCoordinator.emitSnapshot(buildSnapshotJsonString())
+        val compactJson = buildSnapshotJsonString()
+        val fullJson = buildFullPlaybackSnapshotJson()
+        SonoraPlaybackCoordinator.emitFullSnapshot(compactJson, fullJson)
     }
 
     private fun saveSessionState() {

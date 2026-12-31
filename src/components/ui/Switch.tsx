@@ -1,4 +1,5 @@
 import React from 'react';
+import { androidBridge } from '@/services/androidBridge';
 
 export interface SwitchProps {
   checked: boolean;
@@ -24,14 +25,7 @@ export const Switch: React.FC<SwitchProps> = ({
   const handleToggle = () => {
     if (disabled) return;
     try {
-      if (typeof window !== 'undefined' && window.__SONORA_ANDROID__) {
-        const bridge = window.__SONORA_ANDROID__ as unknown as Record<string, (() => unknown) | undefined>;
-        if (typeof bridge.performHaptic === 'function') {
-          bridge.performHaptic();
-        }
-      } else if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(8);
-      }
+      androidBridge.haptic();
     } catch {
       // ignore haptic failure
     }

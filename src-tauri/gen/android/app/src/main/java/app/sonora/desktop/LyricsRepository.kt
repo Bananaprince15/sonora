@@ -51,11 +51,7 @@ class LyricsRepository(
         private const val MOBILE_USER_AGENT = "SONORA/0.5.7 (Android; Hi-Fi Audio)"
 
         private val httpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .build()
+            SonoraHttpClient.withTimeouts(connectSec = 10, readSec = 12, writeSec = 10)
         }
 
         private val HANGUL_INITIALS = arrayOf(

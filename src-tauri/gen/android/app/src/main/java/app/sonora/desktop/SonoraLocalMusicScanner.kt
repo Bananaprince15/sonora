@@ -232,7 +232,11 @@ object SonoraLocalMusicScanner {
 
         try {
             val bmp = context.contentResolver.loadThumbnail(audioUri, Size(300, 300), null)
-            val encoded = bitmapToDataUrl(bmp, quality = 80)
+            val encoded = try {
+                bitmapToDataUrl(bmp, quality = 80)
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
             albumThumbCache[key] = encoded
             return encoded
         } catch (_: Throwable) {

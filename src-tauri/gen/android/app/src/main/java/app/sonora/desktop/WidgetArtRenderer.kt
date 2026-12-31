@@ -23,35 +23,49 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.InputStream
 import kotlin.math.min
 
 /**
  * Off-main-thread bitmap renderer & memory-safe LRU cache for:
- * 1) 4x2 Liquid Glass AppWidget backgrounds and 240x240 rounded album artwork
- * 2) 720x720 center-cropped artwork Bitmaps for Media3 MediaSession (Lock Screen, Notification, Bluetooth AVRCP)
+ * 1) 4x2 / 4x1 Liquid Glass AppWidget backgrounds and <= 240x240 rounded album artwork
+ * 2) <= 512x512 center-cropped artwork Bitmaps for Media3 MediaSession (Lock Screen, Notification, Bluetooth AVRCP)
  */
 object WidgetArtRenderer {
 
-    private const val MAX_CACHE_BYTES = 10 * 1024 * 1024 // 10 MB cap
+    private const val MAX_CACHE_BYTES = 8 * 1024 * 1024 // 8 MB cap
+    private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024 // 8 MB download cap
+    const val MAX_MEDIA_SESSION_PX = 512
+    const val MAX_WIDGET_ART_PX = 240
+    const val MAX_ARTWORK_IPC_BYTES = 240_000
+
+    private val httpClient by lazy {
+        SonoraHttpClient.withTimeouts(connectSec = 6, readSec = 8, writeSec = 6)
+    }
 
     private val bitmapCache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
+    private val glassBgCache = object : LruCache<String, Bitmap>(3 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
     fun loadCenterCroppedBitmap(context: Context, artworkUri: String?, sizePx: Int): Bitmap? {
         if (artworkUri.isNullOrBlank()) return null
-        val key = "$artworkUri@$sizePx"
+        val cappedPx = sizePx.coerceIn(64, MAX_MEDIA_SESSION_PX)
+        val key = "$artworkUri@$cappedPx"
         bitmapCache.get(key)?.let { cached ->
             if (!cached.isRecycled) return cached
         }
 
-        val (raw, cropLetterbox) = decodeBestRawBitmap(context, artworkUri, sizePx) ?: return null
+        val (raw, cropLetterbox) = decodeBestRawBitmap(context, artworkUri, cappedPx) ?: return null
         return try {
-            val cropped = centerCropSquare(raw, sizePx, cropLetterbox)
-            if (cropped !== raw) raw.recycle()
+            val cropped = centerCropSquare(raw, cappedPx, cropLetterbox)
+            if (cropped !== raw && !raw.isRecycled) raw.recycle()
             bitmapCache.put(key, cropped)
             cropped
         } catch (_: Throwable) {
@@ -60,14 +74,43 @@ object WidgetArtRenderer {
         }
     }
 
+    fun downscaleAndCompressInlineArtwork(rawBytes: ByteArray, maxPx: Int = MAX_MEDIA_SESSION_PX, maxBytes: Int = MAX_ARTWORK_IPC_BYTES): ByteArray? {
+        val raw = decodeBytesSampled(rawBytes, maxPx) ?: return null
+        return try {
+            val cropped = centerCropSquare(raw, min(maxPx, min(raw.width, raw.height).coerceAtLeast(1)), false)
+            if (cropped !== raw && !raw.isRecycled) raw.recycle()
+            try {
+                encodeJpegUnderBytes(cropped, maxBytes)
+            } finally {
+                if (!cropped.isRecycled) cropped.recycle()
+            }
+        } catch (_: Throwable) {
+            if (!raw.isRecycled) raw.recycle()
+            null
+        }
+    }
+
+    fun encodeJpegUnderBytes(bitmap: Bitmap, maxBytes: Int = MAX_ARTWORK_IPC_BYTES): ByteArray {
+        val qualities = intArrayOf(86, 76, 66, 54, 42)
+        var last = ByteArray(0)
+        for (q in qualities) {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, q, out)
+            val bytes = out.toByteArray()
+            last = bytes
+            if (bytes.size <= maxBytes) return bytes
+        }
+        return last
+    }
+
     private fun decodeBestRawBitmap(context: Context, uriStr: String, sizePx: Int): Pair<Bitmap, Boolean>? {
         val trimmed = uriStr.trim()
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            val primarySlot = if (sizePx >= 600) ArtworkSlot.LOCK_SCREEN else ArtworkSlot.WIDGET
+            val primarySlot = if (sizePx >= 480) ArtworkSlot.LOCK_SCREEN else ArtworkSlot.WIDGET
             val candidates = linkedSetOf<String>()
             ArtworkUrlResolver.resolve(trimmed, primarySlot)?.let { candidates.add(it) }
             if (trimmed.contains("mzstatic.com", ignoreCase = true)) {
-                ArtworkUrlResolver.resolve(trimmed, ArtworkSlot.HERO_FALLBACK)?.let { candidates.add(it) }
+                ArtworkUrlResolver.resolve(trimmed, ArtworkSlot.CARD)?.let { candidates.add(it) }
             }
             if (ArtworkUrlResolver.isYouTubeThumbnail(trimmed)) {
                 candidates.addAll(ArtworkUrlResolver.getYouTubeCandidates(trimmed))
@@ -75,7 +118,7 @@ object WidgetArtRenderer {
             candidates.add(trimmed)
 
             for (cand in candidates) {
-                val bmp = decodeRawBitmap(context, cand)
+                val bmp = decodeRawBitmap(context, cand, sizePx)
                 if (bmp != null) {
                     val crop = ArtworkUrlResolver.isLetterboxedYouTubeFallback(cand)
                     return bmp to crop
@@ -84,56 +127,86 @@ object WidgetArtRenderer {
             return null
         }
 
-        // Prefer 1200x1200 embedded/MediaStore cover art for local audio content:// URIs
+        // Prefer embedded/MediaStore cover art capped to safe IPC size for local audio content:// URIs
         if (trimmed.startsWith("content://") &&
             (trimmed.contains("/audio/", ignoreCase = true) || trimmed.contains("externalstorage", ignoreCase = true))
         ) {
             val hiRes = SonoraLocalMusicScanner.extractHighResLocalArtworkBitmap(
                 context,
                 Uri.parse(trimmed),
-                maxSide = 1200
+                maxSide = sizePx.coerceAtMost(MAX_MEDIA_SESSION_PX)
             )
             if (hiRes != null) return hiRes to false
         }
 
-        val fallback = decodeRawBitmap(context, trimmed) ?: return null
+        val fallback = decodeRawBitmap(context, trimmed, sizePx) ?: return null
         return fallback to false
     }
 
-    private fun decodeRawBitmap(context: Context, uriStr: String): Bitmap? {
+    private fun readBoundedBytes(input: InputStream, maxBytes: Int = MAX_IMAGE_BYTES): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun decodeBytesSampled(bytes: ByteArray, targetPx: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > targetPx * 2 || bounds.outHeight / sample > targetPx * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun decodeRawBitmap(context: Context, uriStr: String, targetPx: Int): Bitmap? {
         return try {
             val trimmed = uriStr.trim()
             if (trimmed.startsWith("data:image/") && trimmed.contains(";base64,")) {
                 val bytes = Base64.decode(trimmed.substringAfter(";base64,"), Base64.DEFAULT)
-                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                return decodeBytesSampled(bytes, targetPx)
             }
-            val stream = when {
+            val bytes = when {
                 trimmed.startsWith("http://") || trimmed.startsWith("https://") -> {
-                    val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 6_000
-                        readTimeout = 8_000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile)")
+                    val req = Request.Builder()
+                        .url(trimmed)
+                        .header("User-Agent", OnDeviceYouTubeExtractor.DESKTOP_USER_AGENT)
+                        .get()
+                        .build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return null
+                        resp.body?.byteStream()?.use { input -> readBoundedBytes(input) }
                     }
-                    if (conn.responseCode in 200..299) conn.inputStream else null
                 }
                 trimmed.startsWith("content://") -> {
-                    context.contentResolver.openInputStream(Uri.parse(trimmed))
+                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { input ->
+                        readBoundedBytes(input)
+                    }
                 }
                 trimmed.startsWith("file://") -> {
                     val path = Uri.parse(trimmed).path ?: return null
-                    File(path).takeIf { it.exists() }?.inputStream()
+                    File(path).takeIf { it.exists() }?.inputStream()?.use { input -> readBoundedBytes(input) }
                 }
                 else -> {
-                    File(trimmed).takeIf { it.exists() }?.inputStream()
+                    File(trimmed).takeIf { it.exists() }?.inputStream()?.use { input -> readBoundedBytes(input) }
                 }
             } ?: return null
 
-            stream.use { input ->
-                BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                })
-            }
+            decodeBytesSampled(bytes, targetPx)
         } catch (_: Throwable) {
             null
         }
@@ -156,10 +229,11 @@ object WidgetArtRenderer {
         return out
     }
 
-    fun renderRoundedArtwork(source: Bitmap, sizePx: Int = 240, cornerRadiusPx: Float = 36f): Bitmap {
-        val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    fun renderRoundedArtwork(source: Bitmap, sizePx: Int = MAX_WIDGET_ART_PX, cornerRadiusPx: Float = 36f): Bitmap {
+        val cappedPx = sizePx.coerceIn(48, MAX_WIDGET_ART_PX)
+        val out = Bitmap.createBitmap(cappedPx, cappedPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val rect = RectF(1f, 1f, sizePx - 1f, sizePx - 1f)
+        val rect = RectF(1f, 1f, cappedPx - 1f, cappedPx - 1f)
         val path = Path().apply {
             addRoundRect(rect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
         }
@@ -184,13 +258,20 @@ object WidgetArtRenderer {
     fun renderGlassCardBackground(
         dominantHex: String?,
         vibrantHex: String?,
-        widthPx: Int = 520,
-        heightPx: Int = 240
+        widthPx: Int = 400,
+        heightPx: Int = 184
     ): Bitmap {
-        val out = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val safeW = widthPx.coerceIn(120, 440)
+        val safeH = heightPx.coerceIn(64, 220)
+        val cacheKey = "${dominantHex ?: ""}:${vibrantHex ?: ""}:${safeW}x${safeH}"
+        glassBgCache.get(cacheKey)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+
+        val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val rect = RectF(1.5f, 1.5f, widthPx - 1.5f, heightPx - 1.5f)
-        val radius = 44f
+        val rect = RectF(1.5f, 1.5f, safeW - 1.5f, safeH - 1.5f)
+        val radius = 34f
 
         val path = Path().apply {
             addRoundRect(rect, radius, radius, Path.Direction.CW)
@@ -207,10 +288,10 @@ object WidgetArtRenderer {
 
         val blob1Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                widthPx * 0.22f,
-                heightPx * 0.28f,
-                widthPx * 0.56f,
-                withAlpha(domColor, 94), // ~37% alpha
+                safeW * 0.22f,
+                safeH * 0.28f,
+                safeW * 0.56f,
+                withAlpha(domColor, 94),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
@@ -219,10 +300,10 @@ object WidgetArtRenderer {
 
         val blob2Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                widthPx * 0.82f,
-                heightPx * 0.78f,
-                widthPx * 0.52f,
-                withAlpha(vibColor, 76), // ~30% alpha
+                safeW * 0.82f,
+                safeH * 0.78f,
+                safeW * 0.52f,
+                withAlpha(vibColor, 76),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
@@ -233,10 +314,11 @@ object WidgetArtRenderer {
         // Crisp 1dp specular hairline stroke (#2EFFFFFF)
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.5f
+            strokeWidth = 2f
             color = Color.parseColor("#2EFFFFFF")
         }
         canvas.drawRoundRect(rect, radius, radius, strokePaint)
+        glassBgCache.put(cacheKey, out)
         return out
     }
 
@@ -255,8 +337,8 @@ object WidgetArtRenderer {
 }
 
 /**
- * Media3 BitmapLoader producing 720x720 center-cropped bitmaps for Lock Screen,
- * Notification Shade, and Bluetooth AVRCP / Android Auto (within safe binder limits).
+ * Media3 BitmapLoader producing <= 512x512 center-cropped bitmaps for Lock Screen,
+ * Notification Shade, and Bluetooth AVRCP / Android Auto (strictly within Binder IPC limits).
  */
 @OptIn(UnstableApi::class)
 class SonoraBitmapLoader(private val context: Context) : BitmapLoader {
@@ -270,23 +352,35 @@ class SonoraBitmapLoader(private val context: Context) : BitmapLoader {
         val future = SettableFuture.create<Bitmap>()
         loaderScope.launch {
             try {
-                val raw = BitmapFactory.decodeByteArray(data, 0, data.size)
+                val maxPx = WidgetArtRenderer.MAX_MEDIA_SESSION_PX
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > maxPx * 2 || bounds.outHeight / sample > maxPx * 2) {
+                    sample *= 2
+                }
+                val raw = BitmapFactory.decodeByteArray(
+                    data,
+                    0,
+                    data.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                )
                 if (raw == null) {
                     future.setException(IllegalArgumentException("Unable to decode image bytes"))
                     return@launch
                 }
                 val side = min(raw.width, raw.height).coerceAtLeast(1)
-                val out = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888)
+                val out = Bitmap.createBitmap(maxPx, maxPx, Bitmap.Config.ARGB_8888)
                 val c = Canvas(out)
                 val left = ((raw.width - side) / 2).coerceAtLeast(0)
                 val top = ((raw.height - side) / 2).coerceAtLeast(0)
                 c.drawBitmap(
                     raw,
                     Rect(left, top, left + side, top + side),
-                    Rect(0, 0, 720, 720),
+                    Rect(0, 0, maxPx, maxPx),
                     Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 )
-                raw.recycle()
+                if (!raw.isRecycled) raw.recycle()
                 future.set(out)
             } catch (err: Throwable) {
                 future.setException(err)
@@ -299,7 +393,11 @@ class SonoraBitmapLoader(private val context: Context) : BitmapLoader {
         val future = SettableFuture.create<Bitmap>()
         loaderScope.launch {
             try {
-                val bmp = WidgetArtRenderer.loadCenterCroppedBitmap(context, uri.toString(), 720)
+                val bmp = WidgetArtRenderer.loadCenterCroppedBitmap(
+                    context,
+                    uri.toString(),
+                    WidgetArtRenderer.MAX_MEDIA_SESSION_PX
+                )
                 if (bmp != null) {
                     future.set(bmp)
                 } else {

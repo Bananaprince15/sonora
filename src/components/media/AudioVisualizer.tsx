@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { androidBridge } from '@/services/androidBridge';
 import { usePlayerStore } from '@/stores/playerStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 import { useMotionSafe } from '@/utils/motion';
 
 export type VisualizerMode = 'spectrum' | 'waveform' | 'orbital';
@@ -211,26 +212,34 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
       }
 
       frame += 1;
-      if (isPlaying && motionSafe && !document.hidden) {
+      if (isPlaying && motionSafe && isAppForeground()) {
         rafId = window.requestAnimationFrame(drawFrame);
-      } else if (frame < 2) {
+      } else if (frame < 2 && isAppForeground()) {
         rafId = window.requestAnimationFrame(drawFrame);
+      } else {
+        rafId = 0;
       }
     };
 
-    rafId = window.requestAnimationFrame(drawFrame);
+    if (isAppForeground()) {
+      rafId = window.requestAnimationFrame(drawFrame);
+    }
 
-    const onVis = () => {
-      if (!document.hidden && isPlaying && motionSafe) {
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (isPlaying && motionSafe) {
         window.cancelAnimationFrame(rafId);
         rafId = window.requestAnimationFrame(drawFrame);
       }
-    };
-    document.addEventListener('visibilitychange', onVis);
+    });
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      document.removeEventListener('visibilitychange', onVis);
+      unsubVis();
     };
   }, [isPlaying, trackId, height, bars, mode, motionSafe]);
 

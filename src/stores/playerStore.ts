@@ -1,6 +1,11 @@
 import { create } from 'zustand';
-import { androidBridge } from '@/services/androidBridge';
+import {
+  androidBridge,
+  type AndroidFullPlaybackSnapshot,
+  type AndroidSerializedQueueTrack,
+} from '@/services/androidBridge';
 import { tauriClient } from '@/services/tauriClient';
+import { useUiStore } from '@/stores/uiStore';
 import { parseYouTubeVideoId, youtubePlayer } from '@/services/youtubePlayer';
 import type { PlaybackStatus, RepeatMode, Track } from '@/types/domain';
 import type { DspSettingsIpc } from '@/types/ipc';
@@ -240,6 +245,7 @@ export interface PlayerState {
       sleepTimerEndAtMs?: number | null;
     }
   ) => void;
+  hydrateFromNativeSnapshot: (snap: import('@/services/androidBridge').AndroidFullPlaybackSnapshot) => void;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -1235,4 +1241,168 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         sleepTimerMode: nextSleepMode,
       };
     }),
+
+  hydrateFromNativeSnapshot: (snap: AndroidFullPlaybackSnapshot) => {
+    const hydrateSerializedTrack = (
+      raw: AndroidSerializedQueueTrack,
+      existing?: Track,
+      likedOverride?: boolean
+    ): Track => ({
+      ...(existing ?? {}),
+      id: raw.id,
+      providerId: raw.providerId ?? existing?.providerId ?? 'remote_api',
+      externalId: existing?.externalId ?? raw.matchedRemoteId ?? null,
+      albumId: existing?.albumId ?? null,
+      artistId: existing?.artistId ?? null,
+      title: raw.title || existing?.title || 'Untitled',
+      artistName: raw.artistName || existing?.artistName || 'Unknown Artist',
+      albumTitle: raw.albumTitle || existing?.albumTitle || 'Single',
+      trackNumber: existing?.trackNumber ?? null,
+      discNumber: existing?.discNumber ?? 1,
+      durationMs: raw.durationMs > 0 ? raw.durationMs : (existing?.durationMs ?? 0),
+      releaseYear: existing?.releaseYear ?? null,
+      genre: existing?.genre ?? null,
+      sampleRate: raw.sampleRateHz ?? existing?.sampleRate ?? null,
+      bitDepth: raw.bitDepth ?? existing?.bitDepth ?? null,
+      bitrateKbps: raw.bitrateKbps ?? existing?.bitrateKbps ?? null,
+      codec: raw.codec ?? existing?.codec ?? null,
+      artworkPath: raw.artworkPath ?? existing?.artworkPath ?? null,
+      sourceUri: raw.sourceUri || existing?.sourceUri || '',
+      fullDurationMs: existing?.fullDurationMs,
+      isPreview: existing?.isPreview,
+      youtubeVideoId: existing?.youtubeVideoId ?? null,
+      youtubeCandidates: existing?.youtubeCandidates,
+      previewFallbackUri: existing?.previewFallbackUri ?? null,
+      youtubeTried: existing?.youtubeTried,
+      matchedRemoteId: raw.matchedRemoteId ?? existing?.matchedRemoteId ?? null,
+      fallbackStreams: existing?.fallbackStreams,
+      liked: typeof likedOverride === 'boolean' ? likedOverride : Boolean(raw.liked ?? existing?.liked),
+      playCount: existing?.playCount ?? 0,
+      dateAdded: existing?.dateAdded ?? new Date().toISOString(),
+    });
+
+    set((s) => {
+      const existingById = new Map<string, Track>();
+      for (const item of s.queue) {
+        existingById.set(item.id, item);
+      }
+      if (s.currentTrack) {
+        existingById.set(s.currentTrack.id, s.currentTrack);
+      }
+
+      let nextQueue = s.queue;
+      let nextIndex = s.queueIndex;
+      let nextCurrent = s.currentTrack;
+
+      if (Array.isArray(snap.queue) && snap.queue.length > 0) {
+        nextQueue = snap.queue.map((raw, idx) => {
+          const isCur = idx === snap.currentIndex || (snap.currentTrack?.id != null && raw.id === snap.currentTrack.id);
+          return hydrateSerializedTrack(
+            raw,
+            existingById.get(raw.id),
+            isCur && typeof snap.isLiked === 'boolean' ? snap.isLiked : undefined
+          );
+        });
+        if (snap.currentIndex >= 0 && snap.currentIndex < nextQueue.length) {
+          nextIndex = snap.currentIndex;
+        } else if (snap.currentTrack) {
+          const foundIdx = nextQueue.findIndex((t) => t.id === snap.currentTrack?.id);
+          nextIndex = foundIdx >= 0 ? foundIdx : 0;
+        } else {
+          nextIndex = 0;
+        }
+        nextCurrent = nextQueue[nextIndex] ?? null;
+      } else if (snap.currentTrack) {
+        const hydratedCurrent = hydrateSerializedTrack(
+          snap.currentTrack,
+          existingById.get(snap.currentTrack.id),
+          typeof snap.isLiked === 'boolean' ? snap.isLiked : undefined
+        );
+        nextQueue = [hydratedCurrent];
+        nextIndex = 0;
+        nextCurrent = hydratedCurrent;
+      } else if (s.status !== 'buffering') {
+        nextQueue = s.queue;
+        nextIndex = s.queueIndex;
+        nextCurrent = s.currentTrack;
+      }
+
+      const nextStatus: PlaybackStatus = snap.isBuffering
+        ? 'buffering'
+        : snap.status ?? (typeof snap.isPlaying === 'boolean' ? (snap.isPlaying ? 'playing' : 'paused') : s.status);
+
+      const nowMs = Date.now();
+      let nextSleepEndAt: number | null = s.sleepTimerEndAt;
+      let nextSleepMode: PlayerState['sleepTimerMode'] = s.sleepTimerMode;
+      if (snap.sleepTimerEndOfTrack) {
+        nextSleepEndAt = null;
+        nextSleepMode = 'end_of_track';
+      } else if (typeof snap.sleepTimerRemainingMs === 'number' && snap.sleepTimerRemainingMs > 0) {
+        nextSleepEndAt = nowMs + snap.sleepTimerRemainingMs;
+        nextSleepMode = 'duration';
+      } else if (typeof snap.sleepTimerEndAtMs === 'number' && snap.sleepTimerEndAtMs > nowMs) {
+        nextSleepEndAt = snap.sleepTimerEndAtMs;
+        nextSleepMode = 'duration';
+      } else {
+        nextSleepEndAt = null;
+        nextSleepMode = 'off';
+      }
+
+      return {
+        queue: nextQueue,
+        queueIndex: nextIndex,
+        currentTrack: nextCurrent,
+        status: nextStatus,
+        positionMs: typeof snap.positionMs === 'number' ? Math.max(0, snap.positionMs) : s.positionMs,
+        positionSyncPerfMs: nowPerfMs(),
+        bufferedPositionMs:
+          typeof snap.bufferedPositionMs === 'number' ? Math.max(0, snap.bufferedPositionMs) : s.bufferedPositionMs,
+        durationMs:
+          typeof snap.durationMs === 'number' && snap.durationMs > 0
+            ? snap.durationMs
+            : (nextCurrent?.durationMs ?? s.durationMs),
+        volume: typeof snap.volume === 'number' ? snap.volume : s.volume,
+        muted: typeof snap.muted === 'boolean' ? snap.muted : s.muted,
+        playbackSpeed:
+          typeof snap.playbackSpeed === 'number' && snap.playbackSpeed > 0 ? snap.playbackSpeed : s.playbackSpeed,
+        shuffle:
+          typeof snap.shuffleMode === 'boolean'
+            ? snap.shuffleMode
+            : typeof snap.shuffle === 'boolean'
+              ? snap.shuffle
+              : s.shuffle,
+        repeatMode: snap.repeatMode ?? s.repeatMode,
+        audioQualityLabel:
+          snap.audioFormatSpec !== undefined
+            ? (snap.audioFormatSpec ?? null)
+            : snap.audioQualityLabel !== undefined
+              ? (snap.audioQualityLabel ?? null)
+              : s.audioQualityLabel,
+        isLossless: typeof snap.isLossless === 'boolean' ? snap.isLossless : s.isLossless,
+        isHiRes: typeof snap.isHiRes === 'boolean' ? snap.isHiRes : s.isHiRes,
+        limiterActive: typeof snap.limiterActive === 'boolean' ? snap.limiterActive : s.limiterActive,
+        skipSilenceEnabled:
+          typeof snap.skipSilenceEnabled === 'boolean' ? snap.skipSilenceEnabled : s.skipSilenceEnabled,
+        usbBitPerfectActive:
+          typeof snap.usbBitPerfectActive === 'boolean' ? snap.usbBitPerfectActive : s.usbBitPerfectActive,
+        activeSourceTag: snap.activeSourceTag !== undefined ? (snap.activeSourceTag ?? null) : s.activeSourceTag,
+        nativePalette: snap.palette !== undefined ? (snap.palette ?? null) : s.nativePalette,
+        playbackError: snap.error !== undefined ? (snap.error ?? null) : s.playbackError,
+        eqPresetName:
+          typeof snap.activeEqPreset === 'string' && snap.activeEqPreset.trim().length > 0
+            ? snap.activeEqPreset
+            : s.eqPresetName,
+        sleepTimerEndAt: nextSleepEndAt,
+        sleepTimerMode: nextSleepMode,
+      };
+    });
+
+    // Update autoplaySimilar directly without echoing back to native prefs
+    if (
+      typeof snap.autoplayEnabled === 'boolean' &&
+      useUiStore.getState().autoplaySimilar !== snap.autoplayEnabled
+    ) {
+      useUiStore.setState({ autoplaySimilar: snap.autoplayEnabled });
+    }
+  },
 }));

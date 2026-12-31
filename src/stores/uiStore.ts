@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { androidBridge } from '@/services/androidBridge';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 export type ToastIconKind = 'queue' | 'next' | 'like' | 'pin' | 'midnight' | 'info' | 'success' | 'warning' | 'error';
@@ -194,6 +195,13 @@ export const useUiStore = create<UiState>((set, get) => ({
       };
       savePrefs(next);
       applyUiPrefsToDom(next);
+      if (patch.autoplaySimilar !== undefined) {
+        try {
+          androidBridge.setAutoplayEnabled(next.autoplaySimilar);
+        } catch {
+          // ignore if bridge unavailable
+        }
+      }
       return {
         ...patch,
         animationsEnabled: next.liteMode ? false : state.animationsEnabled,

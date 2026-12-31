@@ -166,8 +166,28 @@ class SonoraAudioDspEngine {
                 dp.enabled = true
                 limiterActiveFlag = true
             } catch (err: Throwable) {
-                Log.w(TAG, "Failed applying DynamicsProcessing: ${err.message}")
+                Log.w(TAG, "Failed applying DynamicsProcessing, falling back to legacy EQ: ${err.message}")
+                val sessionId = currentSessionId
+                try {
+                    dp.enabled = false
+                    dp.release()
+                } catch (_: Throwable) {
+                }
+                dynamicsProcessing = null
                 limiterActiveFlag = false
+                if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
+                    legacyFallback = runCatching {
+                        SonoraAudioEffectsController().also { it.attachToSession(sessionId) }
+                    }.getOrNull()
+                    legacyFallback?.updateDsp(
+                        enabled = eqEnabled,
+                        newBandsDb = bandsDb,
+                        bassDb = bassBoostDb,
+                        trebleDb = trebleBoostDb,
+                        normalization = normalizationEnabled,
+                        preamp = preampDb
+                    )
+                }
             }
             return
         }

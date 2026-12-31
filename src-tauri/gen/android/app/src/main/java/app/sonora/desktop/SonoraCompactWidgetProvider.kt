@@ -159,12 +159,25 @@ class SonoraCompactWidgetProvider : AppWidgetProvider() {
             act == SonoraWidgetProvider.ACTION_WIDGET_PREV ||
             act == SonoraWidgetProvider.ACTION_WIDGET_TOGGLE_LIKE
         ) {
-            val svcIntent = Intent(context, SonoraPlaybackService::class.java).apply {
-                action = act
+            val liveService = SonoraPlaybackCoordinator.service
+            if (liveService != null) {
+                liveService.handleWidgetAction(act)
+                return
             }
-            runCatching {
-                ContextCompat.startForegroundService(context.applicationContext, svcIntent)
+            if (act == SonoraWidgetProvider.ACTION_WIDGET_TOGGLE_LIKE) {
+                val pending = goAsync()
+                val appCtx = context.applicationContext
+                widgetScope.launch {
+                    try {
+                        SonoraWidgetProvider.togglePersistedActiveLikeOffline(appCtx)
+                        SonoraWidgetProvider.pushUpdate(appCtx)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+                return
             }
+            SonoraWidgetProvider.safeStartServiceForWidgetAction(context, act)
         }
     }
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useUiStore } from '@/stores/uiStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 import type { AmbientPalette } from '@/utils/colorExtract';
 import { useMotionSafe } from '@/utils/motion';
 
@@ -188,7 +189,7 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
       }
       ctx2d.globalCompositeOperation = 'source-over';
 
-      if (!document.hidden && (motionSafeRef.current || fadeT < 1)) {
+      if (isAppForeground() && (motionSafeRef.current || fadeT < 1)) {
         loopRunning = true;
         rafId = window.requestAnimationFrame(renderFrame);
       } else {
@@ -197,16 +198,20 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
     };
 
     wakeRenderRef.current = () => {
-      if (!active || document.hidden || loopRunning) return;
+      if (!active || !isAppForeground() || loopRunning) return;
       loopRunning = true;
       lastNow = performance.now();
       rafId = window.requestAnimationFrame(renderFrame);
     };
 
-    rafId = window.requestAnimationFrame(renderFrame);
+    if (isAppForeground()) {
+      rafId = window.requestAnimationFrame(renderFrame);
+    } else {
+      loopRunning = false;
+    }
 
-    const onVisibility = () => {
-      if (document.hidden) {
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible) {
         if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
@@ -218,14 +223,13 @@ export const FluidMeshBackground: React.FC<FluidMeshBackgroundProps> = ({
         window.cancelAnimationFrame(rafId);
         rafId = window.requestAnimationFrame(renderFrame);
       }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+    });
 
     return () => {
       active = false;
       wakeRenderRef.current = null;
       window.cancelAnimationFrame(rafId);
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubVis();
     };
   }, [liteMode]);
 

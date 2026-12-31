@@ -1,13 +1,12 @@
 # SONORA Android ProGuard / R8 Rules
--keepattributes JavascriptInterface
+-keepattributes JavascriptInterface,AnnotationDefault,RuntimeVisibleAnnotations,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 -keepattributes *Annotation*
--keepattributes SourceFile,LineNumberTable
 
-# Preserve Tauri Rust JNI & Plugin classes
+# Preserve Tauri Rust JNI, Plugin & app classes
 -keep class app.tauri.** { *; }
 -keep class app.sonora.desktop.** { *; }
 
-# Preserve @JavascriptInterface methods exposed on SonoraAndroidBridge
+# Preserve @JavascriptInterface methods exposed on SonoraAndroidBridge and any WebView bridge
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
@@ -18,9 +17,16 @@
 
 # Preserve Room database, entities, DAOs, and generated implementations
 -keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Database class * { *; }
 -keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
 -keep class app.sonora.desktop.db.** { *; }
 -dontwarn androidx.room.**
+
+# Networking & JSON serialization models
+-keep class org.json.** { *; }
+-keep class com.google.gson.** { *; }
+-dontwarn com.google.gson.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
 

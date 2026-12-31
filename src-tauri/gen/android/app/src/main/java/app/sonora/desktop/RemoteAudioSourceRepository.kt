@@ -33,10 +33,47 @@ object RemoteServerPrefs {
     private const val KEY_USB_BIT_PERFECT = "audio_usb_bit_perfect"
     private const val KEY_NORMALIZATION = "audio_normalization"
     private const val KEY_EQ_STATE_JSON = "audio_eq_state_json"
+    private const val KEY_AUTOPLAY_ENABLED = "audio_autoplay_enabled"
+    private const val KEY_EQ_PRESET_NAME = "audio_eq_preset_name"
     const val MODE_ON_DEVICE = "on_device"
     const val MODE_REMOTE = "remote"
     const val CODEC_OPUS = "opus"
     const val CODEC_AAC = "aac"
+
+    fun getAutoplayEnabled(context: Context): Boolean {
+        return try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTOPLAY_ENABLED, true)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    fun setAutoplayEnabled(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_AUTOPLAY_ENABLED, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getEqPresetName(context: Context): String {
+        return try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_EQ_PRESET_NAME, "Flat")?.takeIf { it.isNotBlank() } ?: "Flat"
+        } catch (_: Throwable) {
+            "Flat"
+        }
+    }
+
+    fun setEqPresetName(context: Context, name: String) {
+        val clean = name.trim().ifBlank { "Flat" }
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_EQ_PRESET_NAME, clean).apply()
+        } catch (_: Throwable) {
+        }
+    }
 
     fun getCodecPreference(context: Context): String {
         return try {
@@ -353,14 +390,7 @@ class RemoteAudioSourceRepository(
         }
 
         private val sharedHttpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(12, TimeUnit.SECONDS)
-                .callTimeout(18, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .build()
+            SonoraHttpClient.withTimeouts(connectSec = 12, readSec = 15, writeSec = 12, callSec = 18)
         }
 
         fun extractTrackIdFromUrl(rawUrl: String): String {
@@ -1217,6 +1247,81 @@ class RemoteAudioSourceRepository(
         return resolveStreamUrl(trackId, startServerIndex = 0)
     }
 
+    suspend fun refreshExpiredTrackStream(track: AndroidQueueTrack): Result<ResolvedOfficialTrack> =
+        withContext(Dispatchers.IO) {
+            SonoraMediaCache.evictTrack(context, track.id)
+
+            // 1) Offline download short-circuit
+            OfflineDownloadManager.getLocalAudioUri(context, track.id)?.let { localUri ->
+                return@withContext Result.success(
+                    ResolvedOfficialTrack(
+                        matchedTrackId = track.matchedRemoteId ?: track.id,
+                        matchedTitle = track.title,
+                        matchedChannel = "Offline Cache",
+                        serverUrl = "local://offline",
+                        serverIndex = -1,
+                        stream = AudioStream(url = localUri, mimeType = track.codec, bitrateKbps = track.bitrateKbps, sampleRateHz = track.sampleRateHz)
+                    )
+                )
+            }
+
+            val mode = RemoteServerPrefs.getPlaybackMode(context)
+            val codecPref = RemoteServerPrefs.getCodecPreference(context)
+            val servers = RemoteServerPrefs.getAllConfiguredServers(context)
+            val vidId = track.matchedRemoteId?.takeIf { it.isNotBlank() && !it.startsWith("itunes:") }
+
+            // 2) Fast path: re-extract fresh 48 kHz Opus (or preferred codec) directly by videoId
+            if (mode == RemoteServerPrefs.MODE_ON_DEVICE && vidId != null) {
+                val fastRes = OnDeviceYouTubeExtractor.resolveByVideoId(vidId, codecPref)
+                if (fastRes.isSuccess) {
+                    val streams = fastRes.getOrThrow()
+                    if (streams.isNotEmpty()) {
+                        return@withContext Result.success(
+                            ResolvedOfficialTrack(
+                                matchedTrackId = vidId,
+                                matchedTitle = track.title,
+                                matchedChannel = track.artistName,
+                                serverUrl = "device://newpipe",
+                                serverIndex = -1,
+                                stream = streams.first(),
+                                fallbackStreams = streams.drop(1).take(5)
+                            )
+                        )
+                    }
+                }
+            }
+
+            // 3) Full resolution path (on-device first, optional remote fallback ONLY if serverUrl is configured)
+            val fullRes = matchAndResolveOfficialTrackDetailed(
+                officialTrackId = track.id,
+                title = track.title,
+                artist = track.artistName,
+                durationMs = track.durationMs
+            )
+            if (fullRes.isSuccess) return@withContext fullRes
+
+            if (servers.isEmpty()) {
+                return@withContext fullRes
+            }
+            if (vidId != null) {
+                val remoteRes = resolveStreamUrl(vidId, startServerIndex = 0)
+                if (remoteRes.isSuccess) {
+                    val stream = remoteRes.getOrThrow()
+                    return@withContext Result.success(
+                        ResolvedOfficialTrack(
+                            matchedTrackId = vidId,
+                            matchedTitle = track.title,
+                            matchedChannel = track.artistName,
+                            serverUrl = servers.firstOrNull().orEmpty(),
+                            serverIndex = 0,
+                            stream = stream
+                        )
+                    )
+                }
+            }
+            fullRes
+        }
+
     suspend fun resolveStreamUrl(trackId: String, startServerIndex: Int = 0): Result<AudioStream> =
         withContext(Dispatchers.IO) {
             OfflineDownloadManager.getLocalAudioUri(context, trackId)?.let { localUri ->
@@ -1225,14 +1330,29 @@ class RemoteAudioSourceRepository(
                 )
             }
 
-            val servers = RemoteServerPrefs.getAllConfiguredServers(context)
-            if (servers.isEmpty()) {
-                return@withContext Result.failure(ServerUrlNotConfiguredException())
-            }
-
             val cleanId = trackId.removePrefix("remote:").trim()
             if (cleanId.isEmpty()) {
                 return@withContext Result.failure(IllegalArgumentException("Empty trackId"))
+            }
+
+            val mode = RemoteServerPrefs.getPlaybackMode(context)
+            val codecPref = RemoteServerPrefs.getCodecPreference(context)
+            val servers = RemoteServerPrefs.getAllConfiguredServers(context)
+            var onDeviceError: String? = null
+
+            if (mode == RemoteServerPrefs.MODE_ON_DEVICE) {
+                val localRes = OnDeviceYouTubeExtractor.resolveByVideoId(cleanId, codecPref)
+                if (localRes.isSuccess) {
+                    val first = localRes.getOrNull()?.firstOrNull()
+                    if (first != null) return@withContext Result.success(first)
+                }
+                onDeviceError = localRes.exceptionOrNull()?.localizedMessage?.trim().takeUnless { it.isNullOrEmpty() }
+                    ?: "On-device extraction failed"
+                if (servers.isEmpty()) {
+                    return@withContext Result.failure(IOException("On-device: $onDeviceError"))
+                }
+            } else if (servers.isEmpty()) {
+                return@withContext Result.failure(ServerUrlNotConfiguredException())
             }
 
             val errors = mutableListOf<String>()
@@ -1248,7 +1368,8 @@ class RemoteAudioSourceRepository(
                 errors.add("$baseUrl → $errMsg")
             }
 
-            Result.failure(IOException(errors.joinToString(" | ")))
+            val prefix = if (onDeviceError != null) "On-device: $onDeviceError | Remote: " else ""
+            Result.failure(IOException(prefix + errors.joinToString(" | ")))
         }
 
     private fun resolveStreamsOnSingleServerWithRetry(baseUrl: String, cleanId: String): Result<List<AudioStream>> {

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useUiStore } from '@/stores/uiStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 import { useMotionSafe } from '@/utils/motion';
 
 const SNOW_PARTICLES = [
@@ -21,8 +22,14 @@ export const SnowBokehOverlay: React.FC = () => {
   const christmasSnow = useUiStore((s) => s.christmasSnow);
   const liteMode = useUiStore((s) => s.liteMode);
   const motionSafe = useMotionSafe();
+  const [foreground, setForeground] = useState<boolean>(() => isAppForeground());
 
-  if (!christmasSnow || liteMode || !motionSafe) return null;
+  useEffect(() => {
+    setForeground(isAppForeground());
+    return subscribeAppVisibility(setForeground);
+  }, []);
+
+  if (!christmasSnow || liteMode || !motionSafe || !foreground) return null;
 
   return (
     <div className="sn-snow-overlay" aria-hidden="true">

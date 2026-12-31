@@ -107,16 +107,6 @@
             </intent-filter>
         </service>
 
-        <!-- Decoupled Reactive Media3 MusicPlaybackService -->
-        <service
-            android:name=".MusicPlaybackService"
-            android:foregroundServiceType="mediaPlayback"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="androidx.media3.session.MediaSessionService" />
-            </intent-filter>
-        </service>
-
         <!-- Hardware Bluetooth / Wired Headset Media Button Receiver -->
         <receiver
             android:name="androidx.media3.session.MediaButtonReceiver"

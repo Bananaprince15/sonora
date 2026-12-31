@@ -3,15 +3,25 @@ package app.sonora.desktop
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -20,6 +30,10 @@ import org.json.JSONObject
 import kotlin.math.max
 
 class MainActivity : TauriActivity(), SensorEventListener {
+
+    companion object {
+        private const val TAG = "SonoraWebView"
+    }
 
     override val handleBackNavigation: Boolean = false
 
@@ -35,13 +49,14 @@ class MainActivity : TauriActivity(), SensorEventListener {
     private val rotMatrix = FloatArray(9)
     private val orientationAngles = FloatArray(3)
     private var pendingOpenNowPlaying: Boolean = false
+    private var recreatingAfterWebViewCrash: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
             OnDeviceYouTubeExtractor.ensureInitialized()
         } catch (err: Throwable) {
-            android.util.Log.e("SonoraExtractor", "Deferred NewPipe init failed onCreate", err)
+            Log.e("SonoraExtractor", "Deferred NewPipe init failed onCreate", err)
         }
         applyDarkSystemChrome()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -97,6 +112,27 @@ class MainActivity : TauriActivity(), SensorEventListener {
         }
     }
 
+    private fun emitAppVisibility(visible: Boolean) {
+        val wv = activeWebView ?: return
+        if (isFinishing || isDestroyed) return
+        wv.post {
+            if (!isFinishing && !isDestroyed) {
+                try {
+                    wv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('sonora:app-visibility', { detail: { visible: $visible } }));",
+                        null
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        emitAppVisibility(true)
+    }
+
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
@@ -106,12 +142,21 @@ class MainActivity : TauriActivity(), SensorEventListener {
             ViewCompat.requestApplyInsets(window.decorView)
         }
         updateGyroRegistration()
+        emitAppVisibility(true)
+        androidBridge?.pushFullSnapshotNow()
     }
 
     override fun onPause() {
         isActivityResumed = false
         sensorManager?.unregisterListener(this)
+        emitAppVisibility(false)
         super.onPause()
+    }
+
+    override fun onStop() {
+        sensorManager?.unregisterListener(this)
+        emitAppVisibility(false)
+        super.onStop()
     }
 
     fun setGyroEnabled(enabled: Boolean) {
@@ -203,9 +248,102 @@ class MainActivity : TauriActivity(), SensorEventListener {
         }
     }
 
+    private inner class SonoraWebViewClientWrapper(
+        private val delegate: WebViewClient?
+    ) : WebViewClient() {
+
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest
+        ): WebResourceResponse? = delegate?.shouldInterceptRequest(view, request)
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest
+        ): Boolean = delegate?.shouldOverrideUrlLoading(view, request) ?: false
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            delegate?.onPageStarted(view, url, favicon)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            delegate?.doUpdateVisitedHistory(view, url, isReload)
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            delegate?.onPageFinished(view, url)
+            emitAppVisibility(isActivityResumed)
+            androidBridge?.pushFullSnapshotNow()
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError
+        ) {
+            delegate?.onReceivedError(view, request, error)
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse
+        ) {
+            delegate?.onReceivedHttpError(view, request, errorResponse)
+        }
+
+        override fun onReceivedSslError(
+            view: WebView,
+            handler: SslErrorHandler,
+            error: SslError
+        ) {
+            if (delegate != null) {
+                delegate.onReceivedSslError(view, handler, error)
+            } else {
+                super.onReceivedSslError(view, handler, error)
+            }
+        }
+
+        override fun onLoadResource(view: WebView, url: String) {
+            delegate?.onLoadResource(view, url)
+        }
+
+        override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+            delegate?.onScaleChanged(view, oldScale, newScale)
+        }
+
+        override fun onRenderProcessGone(
+            view: WebView,
+            detail: RenderProcessGoneDetail
+        ): Boolean {
+            Log.e(
+                TAG,
+                "WebView render process gone (didCrash=${detail.didCrash()}, priority=${detail.rendererPriorityAtExit()}); recreating Activity without stopping MediaSessionService"
+            )
+            if (recreatingAfterWebViewCrash) return true
+            recreatingAfterWebViewCrash = true
+            try {
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+            } catch (err: Throwable) {
+                Log.w(TAG, "Error cleaning up crashed WebView: ${err.message}")
+            }
+            activeWebView = null
+            androidBridge?.destroy()
+            androidBridge = null
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    recreate()
+                }
+            }
+            return true
+        }
+    }
+
     @SuppressLint("JavascriptInterface", "SetJavaScriptEnabled")
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
+        recreatingAfterWebViewCrash = false
         activeWebView = webView
         webView.setBackgroundColor(Color.parseColor("#09090B"))
         webView.settings.domStorageEnabled = true
@@ -228,6 +366,14 @@ class MainActivity : TauriActivity(), SensorEventListener {
         val bridge = SonoraAndroidBridge(this, webView)
         androidBridge = bridge
         webView.addJavascriptInterface(bridge, "__SONORA_ANDROID__")
+
+        // Wrap Tauri's RustWebViewClient to inject onPageFinished rehydration & onRenderProcessGone recovery
+        val existingClient = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { webView.webViewClient }.getOrNull()
+        } else {
+            null
+        }
+        webView.webViewClient = SonoraWebViewClientWrapper(existingClient)
 
         applyPhysicalSystemBarMargins(webView, ViewCompat.getRootWindowInsets(window.decorView))
 

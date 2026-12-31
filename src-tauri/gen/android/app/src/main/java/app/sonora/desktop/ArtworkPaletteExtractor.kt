@@ -8,8 +8,7 @@ import android.net.Uri
 import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Request
 
 data class ArtworkDynamicPalette(
     val dominantHex: String,
@@ -28,6 +27,10 @@ object ArtworkPaletteExtractor {
         darkMutedHex = "#1A120E",
         vibrantHex = "#FA2D48"
     )
+
+    private val httpClient by lazy {
+        SonoraHttpClient.withTimeouts(connectSec = 5, readSec = 6, writeSec = 5)
+    }
 
     suspend fun extractFromUri(context: Context, artworkUri: String?): ArtworkDynamicPalette =
         withContext(Dispatchers.IO) {
@@ -69,27 +72,25 @@ object ArtworkPaletteExtractor {
 
     private fun loadScaledBitmap(context: Context, uriStr: String): Bitmap? {
         return try {
-            val stream = when {
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = 4
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            when {
                 uriStr.startsWith("http://") || uriStr.startsWith("https://") -> {
-                    val conn = (URL(uriStr).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5_000
-                        readTimeout = 6_000
-                        instanceFollowRedirects = true
+                    val req = Request.Builder().url(uriStr).get().build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return null
+                        val bodyStream = resp.body?.byteStream() ?: return null
+                        bodyStream.use { input -> BitmapFactory.decodeStream(input, null, opts) }
                     }
-                    if (conn.responseCode in 200..299) conn.inputStream else null
                 }
                 uriStr.startsWith("content://") -> {
-                    context.contentResolver.openInputStream(Uri.parse(uriStr))
+                    context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { input ->
+                        BitmapFactory.decodeStream(input, null, opts)
+                    }
                 }
                 else -> null
-            } ?: return null
-
-            stream.use { input ->
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = 4
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                }
-                BitmapFactory.decodeStream(input, null, opts)
             }
         } catch (_: Throwable) {
             null

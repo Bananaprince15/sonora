@@ -16,6 +16,7 @@ import { useLyricsStore } from '@/stores/lyricsStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
 import { isYouTubeTrack, usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
+import { subscribeAppVisibility } from '@/utils/appVisibility';
 
 /**
  * Synchronizes the React playerStore, lyricsStore, & libraryStore with:
@@ -379,14 +380,39 @@ export function useAudioSync(): void {
       });
     };
 
+    const onAndroidFullSnapshot = (evt: Event) => {
+      const detail = (evt as CustomEvent<import('@/services/androidBridge').AndroidFullPlaybackSnapshot>).detail;
+      if (!detail) return;
+      if (isYouTubeTrack(usePlayerStore.getState().currentTrack)) return;
+      usePlayerStore.getState().hydrateFromNativeSnapshot(detail);
+    };
+
     window.addEventListener('sonora:android-playback', onAndroidPlayback);
+    window.addEventListener('sonora:android-full-snapshot', onAndroidFullSnapshot);
     window.addEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
     window.addEventListener('sonora:android-scan-result', onAndroidScan);
     window.addEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
     window.addEventListener('sonora:android-pinned-items', onAndroidPinnedItems);
     window.addEventListener('sonora:android-restore-result', onAndroidRestore);
+
+    let unsubVis: (() => void) | undefined;
+    if (androidBridge.isAndroid()) {
+      const hydrateNow = () => {
+        const snap = androidBridge.getFullPlaybackSnapshot();
+        if (snap && !isYouTubeTrack(usePlayerStore.getState().currentTrack)) {
+          usePlayerStore.getState().hydrateFromNativeSnapshot(snap);
+        }
+      };
+      hydrateNow();
+      unsubVis = subscribeAppVisibility((visible) => {
+        if (visible) hydrateNow();
+      });
+    }
+
     return () => {
+      unsubVis?.();
       window.removeEventListener('sonora:android-playback', onAndroidPlayback);
+      window.removeEventListener('sonora:android-full-snapshot', onAndroidFullSnapshot);
       window.removeEventListener('sonora:android-download-progress', onAndroidDownloadProgress);
       window.removeEventListener('sonora:android-scan-result', onAndroidScan);
       window.removeEventListener('sonora:android-liked-songs', onAndroidLikedSongs);
@@ -467,8 +493,10 @@ export function useAudioSync(): void {
     };
   }, []);
 
-  // Poll CPAL device list (desktop), playback clock, and sleep timer (Desktop, Web & Android)
+  // Poll CPAL device list (desktop), playback clock, and sleep timer (Desktop & Web only; Android pushes natively)
   useEffect(() => {
+    if (androidBridge.isAndroid()) return;
+
     if (tauriClient.isDesktop()) {
       void tauriClient.audioListDevices().then((res) => {
         if (res.ok && res.data.length > 0) {
@@ -480,7 +508,7 @@ export function useAudioSync(): void {
     const interval = window.setInterval(() => {
       const player = usePlayerStore.getState();
 
-      if (!androidBridge.isAndroid() && player.sleepTimerEndAt && Date.now() >= player.sleepTimerEndAt) {
+      if (player.sleepTimerEndAt && Date.now() >= player.sleepTimerEndAt) {
         player.setSleepTimerMinutes(null);
         if (player.status === 'playing') {
           player.togglePlayPause();
@@ -492,9 +520,6 @@ export function useAudioSync(): void {
 
       // YouTube IFrame Player emits its own 250ms progress snapshots
       if (isYouTubeTrack(player.currentTrack)) return;
-
-      // On Android, SonoraPlaybackService pushes live snapshots via sonora:android-playback
-      if (androidBridge.isAndroid()) return;
 
       // On Desktop / Web, if an HTTP/HTTPS stream (Audius / Jamendo / Radio / Podcast / Preview) is playing:
       if (androidBridge.isDesktopStreamActive()) {

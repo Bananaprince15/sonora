@@ -15,10 +15,21 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 val keystorePath: String? = System.getenv("SONORA_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-val keystorePassword: String? = System.getenv("SONORA_KEYSTORE_PASSWORD")
-val keyAliasEnv: String? = System.getenv("SONORA_KEY_ALIAS")
-val keyPasswordEnv: String? = System.getenv("SONORA_KEY_PASSWORD")
+    ?: keystoreProperties.getProperty("storeFile")?.trim()?.takeIf { it.isNotEmpty() }
+val keystorePassword: String? = System.getenv("SONORA_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+    ?: keystoreProperties.getProperty("storePassword")?.takeIf { it.isNotEmpty() }
+val keyAliasEnv: String? = System.getenv("SONORA_KEY_ALIAS")?.takeIf { it.isNotEmpty() }
+    ?: keystoreProperties.getProperty("keyAlias")?.trim()?.takeIf { it.isNotEmpty() }
+val keyPasswordEnv: String? = System.getenv("SONORA_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+    ?: keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotEmpty() }
 
 android {
     compileSdk = 36
@@ -30,14 +41,15 @@ android {
         applicationId = "app.sonora.desktop"
         minSdk = 30
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "508").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.5.8")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "603").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.6.3")
     }
 
     signingConfigs {
         if (keystorePath != null && !keystorePassword.isNullOrEmpty() && !keyAliasEnv.isNullOrEmpty()) {
             create("release") {
-                storeFile = file(keystorePath)
+                val rawStore = File(keystorePath)
+                storeFile = if (rawStore.isAbsolute) rawStore else rootProject.file(keystorePath)
                 storePassword = keystorePassword
                 keyAlias = keyAliasEnv
                 keyPassword = if (!keyPasswordEnv.isNullOrEmpty()) keyPasswordEnv else keystorePassword
@@ -66,14 +78,11 @@ android {
             signingConfigs.findByName("release")?.let {
                 signingConfig = it
             }
-            optimization {
-                enable = true
-            }
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
-                *fileTree(".") {
-                    include("**/*.pro")
-                    exclude("build/**")
-                }.files.toTypedArray()
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
             )
         }
     }
@@ -99,6 +108,8 @@ rust {
     rootDirRel = "../../../"
 }
 
+val media3Version = "1.11.2"
+
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 
@@ -121,13 +132,13 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
 
     // Native Android Background Audio, Foreground Service, Lock-Screen & Bluetooth MediaSession
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-datasource:1.4.1")
-    implementation("androidx.media3:media3-database:1.4.1")
-    implementation("androidx.media3:media3-session:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    implementation("androidx.media3:media3-common:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-datasource:$media3Version")
+    implementation("androidx.media3:media3-database:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("androidx.media3:media3-common:$media3Version")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")

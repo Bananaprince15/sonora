@@ -38,13 +38,7 @@ object OfflineDownloadManager {
     private const val ART_DIR_NAME = "sonora_offline_art"
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        SonoraHttpClient.withTimeouts(connectSec = 15, readSec = 30, writeSec = 30)
     }
 
     private fun getOfflineAudioDir(context: Context): File {

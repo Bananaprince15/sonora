@@ -1,13 +1,17 @@
 package app.sonora.desktop
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.Log
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import app.sonora.desktop.db.LikedSongEntity
 import app.sonora.desktop.db.SonoraDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +26,7 @@ import org.json.JSONArray
 class SonoraWidgetProvider : AppWidgetProvider() {
 
     companion object {
+        private const val TAG = "SonoraFGS"
         const val ACTION_WIDGET_PLAY_PAUSE = "app.sonora.desktop.action.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "app.sonora.desktop.action.WIDGET_NEXT"
         const val ACTION_WIDGET_PREV = "app.sonora.desktop.action.WIDGET_PREV"
@@ -30,6 +35,61 @@ class SonoraWidgetProvider : AppWidgetProvider() {
 
         private const val RECOVERY_PREFS = "sonora_playback_recovery"
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        internal fun togglePersistedActiveLikeOffline(context: Context) {
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences(RECOVERY_PREFS, Context.MODE_PRIVATE)
+            val rawQueue = prefs.getString("queue", null) ?: return
+            try {
+                val arr = JSONArray(rawQueue)
+                if (arr.length() == 0) return
+                val idx = prefs.getInt("index", 0).coerceIn(0, arr.length() - 1)
+                val obj = arr.optJSONObject(idx) ?: return
+                val id = obj.optString("id", "").trim()
+                if (id.isEmpty()) return
+                kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                    val dao = SonoraDatabase.getInstance(appCtx).likedSongDao()
+                    if (dao.isLiked(id)) {
+                        dao.deleteById(id)
+                    } else {
+                        dao.upsert(
+                            LikedSongEntity(
+                                canonicalId = id,
+                                title = obj.optString("title", "Untitled").ifBlank { "Untitled" },
+                                artist = obj.optString("artistName", "Unknown Artist").ifBlank { "Unknown Artist" },
+                                album = obj.optString("albumTitle", "Single").ifBlank { "Single" },
+                                artworkUrl = obj.optString("artworkPath").takeIf { it.isNotBlank() && it != "null" },
+                                durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
+                                collectionId = null,
+                                sourceType = obj.optString("providerId", "remote_api").ifBlank { "remote_api" },
+                                streamRef = obj.optString("matchedRemoteId").takeIf { it.isNotBlank() && it != "null" },
+                                likedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            } catch (err: Throwable) {
+                Log.w(TAG, "Offline widget like toggle failed: ${err.message}")
+            }
+        }
+
+        internal fun safeStartServiceForWidgetAction(context: Context, action: String) {
+            val appCtx = context.applicationContext
+            val svcIntent = Intent(appCtx, SonoraPlaybackService::class.java).apply {
+                this.action = action
+            }
+            try {
+                ContextCompat.startForegroundService(appCtx, svcIntent)
+            } catch (err: Throwable) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && err is ForegroundServiceStartNotAllowedException) {
+                    Log.w(TAG, "Background FGS start blocked by OS for widget action=$action", err)
+                } else if (err is IllegalStateException || err is SecurityException) {
+                    Log.w(TAG, "Could not start FGS for widget action=$action: ${err.message}")
+                } else {
+                    Log.e(TAG, "Unexpected error starting service for widget action=$action", err)
+                }
+            }
+        }
 
         fun pushUpdate(context: Context) {
             val appCtx = context.applicationContext
@@ -213,14 +273,20 @@ class SonoraWidgetProvider : AppWidgetProvider() {
             return
         }
 
-        // Safely cold-start SonoraPlaybackService to resume last persisted track
-        val svcIntent = Intent(context.applicationContext, SonoraPlaybackService::class.java).apply {
-            this.action = action
+        if (action == ACTION_WIDGET_TOGGLE_LIKE) {
+            val pending = goAsync()
+            val appCtx = context.applicationContext
+            widgetScope.launch {
+                try {
+                    togglePersistedActiveLikeOffline(appCtx)
+                    pushUpdate(appCtx)
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
         }
-        try {
-            ContextCompat.startForegroundService(context.applicationContext, svcIntent)
-        } catch (_: Throwable) {
-            runCatching { context.applicationContext.startService(svcIntent) }
-        }
+
+        safeStartServiceForWidgetAction(context, action)
     }
 }

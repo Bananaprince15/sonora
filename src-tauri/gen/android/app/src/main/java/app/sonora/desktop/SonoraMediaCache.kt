@@ -96,6 +96,27 @@ object SonoraMediaCache {
     }
 
     @Synchronized
+    fun evictTrack(context: Context, trackId: String) {
+        if (trackId.isBlank()) return
+        try {
+            val cache = cacheInstance ?: return
+            val prefix = "sonora:$trackId:"
+            for (key in cache.keys.toList()) {
+                if (key.startsWith(prefix)) {
+                    try {
+                        cache.removeResource(key)
+                        Log.i(TAG, "Evicted cached stream key=$key")
+                    } catch (err: Throwable) {
+                        Log.w(TAG, "Failed evicting cached resource $key: ${err.message}")
+                    }
+                }
+            }
+        } catch (err: Throwable) {
+            Log.w(TAG, "evictTrack failed for $trackId: ${err.message}")
+        }
+    }
+
+    @Synchronized
     fun clearAudioCache(context: Context): Long {
         return try {
             val cache = cacheInstance

@@ -5,6 +5,7 @@ import { androidBridge } from '@/services/androidBridge';
 import { useNewYearStore } from '@/stores/newYearStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
 
 interface FireworkSpark {
@@ -86,7 +87,7 @@ export const MidnightCelebrationOverlay: React.FC = () => {
     let running = true;
 
     const tick = () => {
-      if (!running || document.hidden) {
+      if (!running || !isAppForeground()) {
         rafId = 0;
         return;
       }
@@ -123,23 +124,24 @@ export const MidnightCelebrationOverlay: React.FC = () => {
       rafId = window.requestAnimationFrame(tick);
     };
 
-    const onVisibility = () => {
-      if (document.hidden && rafId) {
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible && rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
-      } else if (!document.hidden && running && !rafId) {
+      } else if (visible && running && !rafId) {
         rafId = window.requestAnimationFrame(tick);
       }
-    };
+    });
 
-    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('resize', resize);
-    rafId = window.requestAnimationFrame(tick);
+    if (isAppForeground()) {
+      rafId = window.requestAnimationFrame(tick);
+    }
 
     return () => {
       running = false;
       if (rafId) window.cancelAnimationFrame(rafId);
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubVis();
       window.removeEventListener('resize', resize);
     };
   }, [celebrationOpen, liteMode, motionSafe]);

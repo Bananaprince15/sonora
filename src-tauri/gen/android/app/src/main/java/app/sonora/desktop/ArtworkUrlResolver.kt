@@ -17,7 +17,7 @@ enum class ArtworkSlot(
 ) {
     HERO("1400x1400bb", 1200, 1400),
     HERO_FALLBACK("1200x1200bb", 1200, 1200),
-    LOCK_SCREEN("1200x1200bb", 1200, 720),
+    LOCK_SCREEN("600x600bb", 600, 512),
     CARD("600x600bb", 600, 600),
     THUMB("300x300bb", 400, 300),
     WIDGET("600x600bb", 400, 240)
@@ -40,11 +40,7 @@ object ArtworkUrlResolver {
     private val memoryCache = ConcurrentHashMap<String, String>()
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+        SonoraHttpClient.withTimeouts(connectSec = 6, readSec = 8, writeSec = 6)
     }
 
     fun isYouTubeThumbnail(url: String?): Boolean {

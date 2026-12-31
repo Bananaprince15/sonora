@@ -37,12 +37,7 @@ object OpenSubsonicClient {
     private const val KEY_PREFER_FIRST = "prefer_cloud_first"
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        SonoraHttpClient.withTimeouts(connectSec = 10, readSec = 15, writeSec = 10)
     }
 
     fun getConfig(context: Context): OpenSubsonicConfig {

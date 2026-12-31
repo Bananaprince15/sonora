@@ -11,6 +11,7 @@ import {
   useNewYearStore,
 } from '@/stores/newYearStore';
 import { useUiStore } from '@/stores/uiStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
 
 function splitRemaining(ms: number) {
@@ -63,8 +64,33 @@ export const NewYearCountdownCard: React.FC = () => {
 
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      if (!isAppForeground() || id !== null) return;
+      setNowMs(Date.now());
+      id = window.setInterval(() => {
+        if (!isAppForeground()) {
+          stop();
+          return;
+        }
+        setNowMs(Date.now());
+      }, 1000);
+    };
+    start();
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible) stop();
+      else start();
+    });
+    return () => {
+      stop();
+      unsubVis();
+    };
   }, [active]);
 
   // 12 subtle warm gold/silver bokeh embers pausing on hidden/offscreen/lite/reduced-motion
@@ -108,7 +134,7 @@ export const NewYearCountdownCard: React.FC = () => {
     };
 
     const tick = () => {
-      if (!running || document.hidden || !isVisibleRef.current) {
+      if (!running || !isAppForeground() || !isVisibleRef.current) {
         rafId = 0;
         return;
       }
@@ -135,7 +161,7 @@ export const NewYearCountdownCard: React.FC = () => {
     };
 
     const maybeStart = () => {
-      if (running && !rafId && !document.hidden && isVisibleRef.current) {
+      if (running && !rafId && isAppForeground() && isVisibleRef.current) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -153,11 +179,10 @@ export const NewYearCountdownCard: React.FC = () => {
       io.observe(card);
     }
 
-    const onVisibility = () => {
-      if (document.hidden) stopLoop();
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible) stopLoop();
       else maybeStart();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+    });
     window.addEventListener('resize', resize);
     maybeStart();
 
@@ -165,7 +190,7 @@ export const NewYearCountdownCard: React.FC = () => {
       running = false;
       stopLoop();
       io?.disconnect();
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubVis();
       window.removeEventListener('resize', resize);
     };
   }, [active, liteMode, motionSafe]);

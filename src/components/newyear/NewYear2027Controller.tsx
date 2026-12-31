@@ -14,6 +14,7 @@ import {
 } from '@/stores/newYearStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useUiStore } from '@/stores/uiStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 import { SONORA_SPRING_SNAPPY, useMotionSafe } from '@/utils/motion';
 
 /**
@@ -97,8 +98,35 @@ export const NewYear2027Controller: React.FC = () => {
       }
     };
 
-    const interval = window.setInterval(checkTick, 500);
-    return () => window.clearInterval(interval);
+    let interval: number | null = null;
+    const stop = () => {
+      if (interval !== null) {
+        window.clearInterval(interval);
+        interval = null;
+      }
+    };
+    const start = () => {
+      if (!armedDrop && !isAppForeground()) {
+        stop();
+        return;
+      }
+      if (interval !== null) return;
+      interval = window.setInterval(checkTick, 500);
+    };
+
+    start();
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible && !armedDrop) stop();
+      else {
+        checkTick();
+        start();
+      }
+    });
+
+    return () => {
+      stop();
+      unsubVis();
+    };
   }, [armedDrop, celebrated2027, newYearOverride, disarmMidnightDrop, triggerCelebration]);
 
   return (

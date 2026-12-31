@@ -36,6 +36,37 @@ export interface AndroidPlaybackSnapshot {
   error: string | null;
 }
 
+export interface AndroidSerializedQueueTrack {
+  id: string;
+  title: string;
+  artistName: string;
+  albumTitle: string;
+  sourceUri: string;
+  artworkPath?: string | null;
+  durationMs: number;
+  codec?: string | null;
+  bitrateKbps?: number | null;
+  sampleRateHz?: number | null;
+  matchedRemoteId?: string | null;
+  providerId?: string | null;
+  sourceTag?: string | null;
+  bitDepth?: number | null;
+  liked?: boolean;
+}
+
+export interface AndroidFullPlaybackSnapshot extends AndroidPlaybackSnapshot {
+  currentTrack: AndroidSerializedQueueTrack | null;
+  queue: AndroidSerializedQueueTrack[];
+  currentIndex: number;
+  isBuffering?: boolean;
+  isLiked?: boolean;
+  shuffleMode?: boolean;
+  autoplayEnabled?: boolean;
+  audioFormatSpec?: string | null;
+  sleepTimerRemainingMs?: number;
+  activeEqPreset?: string | null;
+}
+
 export interface AndroidPinnedItemPayload {
   pinId: string;
   itemType: 'LIKED_SONGS' | 'PLAYLIST' | 'ALBUM' | 'ARTIST';
@@ -110,9 +141,12 @@ interface NativeAndroidInterface {
   setVolume: (volume: number, muted: boolean) => void;
   setSpeed: (speed: number) => void;
   setShuffleRepeat: (shuffle: boolean, repeatMode: string) => void;
+  setAutoplayEnabled?: (enabled: boolean) => void;
+  getAutoplayEnabled?: () => boolean;
   setSleepTimerEndOfTrack?: (enabled: boolean) => void;
   setDsp: (dspJson: string) => void;
   getSnapshotJson: () => string;
+  getFullPlaybackSnapshot?: () => string;
   scanDeviceMusic: () => void;
   pickSafMusicFolder: () => void;
   pickSafAudioFiles: () => void;
@@ -485,6 +519,34 @@ export const androidBridge = {
 
   setShuffleRepeat(shuffle: boolean, repeatMode: RepeatMode): void {
     invokeNative('setShuffleRepeat', shuffle, repeatMode);
+  },
+
+  setAutoplayEnabled(enabled: boolean): void {
+    try {
+      invokeNative('setAutoplayEnabled', enabled);
+    } catch {
+      // ignore if older bridge
+    }
+  },
+
+  getAutoplayEnabled(): boolean {
+    try {
+      const res = invokeNative('getAutoplayEnabled');
+      if (res.called && typeof res.value === 'boolean') return res.value;
+    } catch {
+      // ignore
+    }
+    return true;
+  },
+
+  getFullPlaybackSnapshot(): AndroidFullPlaybackSnapshot | null {
+    try {
+      const res = invokeNative('getFullPlaybackSnapshot');
+      if (!res.called || !res.value) return null;
+      return JSON.parse(res.value) as AndroidFullPlaybackSnapshot;
+    } catch {
+      return null;
+    }
   },
 
   setSleepTimerEndOfTrack(enabled: boolean): void {

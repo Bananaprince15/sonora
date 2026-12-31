@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { usePlayerStore } from '@/stores/playerStore';
+import { isAppForeground, subscribeAppVisibility } from '@/utils/appVisibility';
 
 export interface LivePlaybackClockOptions {
   active: boolean;
@@ -72,7 +73,7 @@ export function useLivePlaybackClock({
           durationMs: s.durationMs || 0,
         };
       }
-      if (active) {
+      if (active && isAppForeground()) {
         onFrameRef.current?.(computeLiveMs(), {
           isPlaying: anchorRef.current.isPlaying,
           durationMs: anchorRef.current.durationMs,
@@ -93,7 +94,7 @@ export function useLivePlaybackClock({
 
     const tick = () => {
       rafId = null;
-      if (!active || (typeof document !== 'undefined' && document.hidden)) return;
+      if (!active || !isAppForeground()) return;
       onFrameRef.current?.(computeLiveMs(), {
         isPlaying: anchorRef.current.isPlaying,
         durationMs: anchorRef.current.durationMs,
@@ -104,7 +105,7 @@ export function useLivePlaybackClock({
     };
 
     const startIfNeeded = () => {
-      if (!active || (typeof document !== 'undefined' && document.hidden)) {
+      if (!active || !isAppForeground()) {
         stopLoop();
         return;
       }
@@ -127,21 +128,16 @@ export function useLivePlaybackClock({
       else stopLoop();
     });
 
-    const onVisibility = () => {
-      if (typeof document !== 'undefined' && document.hidden) stopLoop();
+    const unsubVis = subscribeAppVisibility((visible) => {
+      if (!visible) stopLoop();
       else startIfNeeded();
-    };
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisibility);
-    }
+    });
 
     return () => {
       stopLoop();
       unsub();
       unsubLoop();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibility);
-      }
+      unsubVis();
     };
   }, [active, syncOffsetMs]);
 

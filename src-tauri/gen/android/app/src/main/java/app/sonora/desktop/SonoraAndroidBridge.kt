@@ -55,6 +55,9 @@ class SonoraAndroidBridge(
         SonoraPlaybackCoordinator.snapshotListener = { snapshotJson ->
             emitEventToWebView("sonora:android-playback", snapshotJson)
         }
+        SonoraPlaybackCoordinator.fullSnapshotListener = { fullJson ->
+            emitEventToWebView("sonora:android-full-snapshot", fullJson)
+        }
         SonoraPlaybackCoordinator.downloadProgressListener = { progressJson ->
             emitEventToWebView("sonora:android-download-progress", progressJson)
         }
@@ -68,12 +71,34 @@ class SonoraAndroidBridge(
         // Start/bind playback service eagerly so any persisted session is immediately available
         SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
             emitEventToWebView("sonora:android-playback", svc.buildSnapshotJsonString())
+            emitEventToWebView("sonora:android-full-snapshot", svc.buildFullPlaybackSnapshotJson())
+        }
+    }
+
+    fun pushFullSnapshotNow() {
+        try {
+            val svc = SonoraPlaybackCoordinator.service
+            if (svc != null) {
+                activity.runOnUiThread {
+                    runCatching {
+                        emitEventToWebView("sonora:android-full-snapshot", svc.buildFullPlaybackSnapshotJson())
+                    }
+                }
+            } else {
+                emitEventToWebView(
+                    "sonora:android-full-snapshot",
+                    SonoraPlaybackCoordinator.getAdjustedFullSnapshotJson()
+                )
+            }
+        } catch (err: Throwable) {
+            Log.w("SonoraBridge", "pushFullSnapshotNow failed: ${err.message}")
         }
     }
 
     fun destroy() {
         audioRouteMonitor.stop()
         SonoraPlaybackCoordinator.snapshotListener = null
+        SonoraPlaybackCoordinator.fullSnapshotListener = null
         SonoraPlaybackCoordinator.downloadProgressListener = null
         SonoraPlaybackCoordinator.likedSongsListener = null
         SonoraPlaybackCoordinator.openNowPlayingListener = null
@@ -97,16 +122,21 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getPlatformMetaJson(): String {
-        return JSONObject().apply {
-            put("platform", "android")
-            put("sdkInt", Build.VERSION.SDK_INT)
-            put("release", Build.VERSION.RELEASE ?: "11+")
-            put("manufacturer", Build.MANUFACTURER ?: "Android")
-            put("model", Build.MODEL ?: "Device")
-            put("versionName", BuildConfig.VERSION_NAME)
-            put("versionCode", BuildConfig.VERSION_CODE)
-            put("creator", "Created by Banana Prince")
-        }.toString()
+        return try {
+            JSONObject().apply {
+                put("platform", "android")
+                put("sdkInt", Build.VERSION.SDK_INT)
+                put("release", Build.VERSION.RELEASE ?: "11+")
+                put("manufacturer", Build.MANUFACTURER ?: "Android")
+                put("model", Build.MODEL ?: "Device")
+                put("versionName", BuildConfig.VERSION_NAME)
+                put("versionCode", BuildConfig.VERSION_CODE)
+                put("creator", "Created by Banana Prince")
+            }.toString()
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getPlatformMetaJson failed", err)
+            """{"platform":"android"}"""
+        }
     }
 
     // =========================================================================
@@ -150,119 +180,194 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun loadQueue(tracksJson: String, startIndex: Int, autoPlay: Boolean) {
-        val parsed = mutableListOf<AndroidQueueTrack>()
         try {
+            val parsed = mutableListOf<AndroidQueueTrack>()
             val arr = JSONArray(tracksJson)
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 parsed.add(parseQueueTrack(o))
             }
-        } catch (_: Throwable) {
-        }
-
-        requestNotificationPermissionIfNeeded()
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.loadQueueAndPlay(parsed, startIndex, autoPlay)
+            requestNotificationPermissionIfNeeded()
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.loadQueueAndPlay(parsed, startIndex, autoPlay)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "loadQueue failed", err)
         }
     }
 
     @JavascriptInterface
     fun addToQueue(trackJson: String) {
-        val track = runCatching { parseQueueTrack(JSONObject(trackJson)) }.getOrNull() ?: return
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.addTrackToQueueInPlace(track)
+        try {
+            val track = parseQueueTrack(JSONObject(trackJson))
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.addTrackToQueueInPlace(track)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "addToQueue failed", err)
         }
     }
 
     @JavascriptInterface
     fun playNextInQueue(trackJson: String) {
-        val track = runCatching { parseQueueTrack(JSONObject(trackJson)) }.getOrNull() ?: return
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.playNextInQueueInPlace(track)
+        try {
+            val track = parseQueueTrack(JSONObject(trackJson))
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.playNextInQueueInPlace(track)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "playNextInQueue failed", err)
         }
     }
 
     @JavascriptInterface
     fun removeQueueItem(index: Int) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.removeQueueItemInPlace(index)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.removeQueueItemInPlace(index)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "removeQueueItem failed", err)
         }
     }
 
     @JavascriptInterface
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.moveQueueItemInPlace(fromIndex, toIndex)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.moveQueueItemInPlace(fromIndex, toIndex)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "moveQueueItem failed", err)
         }
     }
 
     @JavascriptInterface
     fun playPause() {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.playPause(null)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.playPause(null)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "playPause failed", err)
         }
     }
 
     @JavascriptInterface
     fun setPlaying(playing: Boolean) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.playPause(playing)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.playPause(playing)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setPlaying failed", err)
         }
     }
 
     @JavascriptInterface
     fun stop() {
-        SonoraPlaybackCoordinator.service?.let { svc ->
-            activity.runOnUiThread { svc.stopPlayback() }
+        try {
+            SonoraPlaybackCoordinator.service?.let { svc ->
+                activity.runOnUiThread { svc.stopPlayback() }
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "stop failed", err)
         }
     }
 
     @JavascriptInterface
     fun seekTo(positionMs: Long) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.seekToMs(positionMs)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.seekToMs(positionMs)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "seekTo failed", err)
         }
     }
 
     @JavascriptInterface
     fun next() {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.skipNext()
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.skipNext()
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "next failed", err)
         }
     }
 
     @JavascriptInterface
     fun previous() {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.skipPrevious()
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.skipPrevious()
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "previous failed", err)
         }
     }
 
     @JavascriptInterface
     fun setVolume(volume: Float, muted: Boolean) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.setVolumeAndMute(volume, muted)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.setVolumeAndMute(volume, muted)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setVolume failed", err)
         }
     }
 
     @JavascriptInterface
     fun setSpeed(speed: Float) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.setPlaybackSpeed(speed)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.setPlaybackSpeed(speed)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setSpeed failed", err)
         }
     }
 
     @JavascriptInterface
     fun setShuffleRepeat(shuffle: Boolean, repeatMode: String) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.setShuffleAndRepeat(shuffle, repeatMode)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.setShuffleAndRepeat(shuffle, repeatMode)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setShuffleRepeat failed", err)
+        }
+    }
+
+    @JavascriptInterface
+    fun setAutoplayEnabled(enabled: Boolean) {
+        try {
+            RemoteServerPrefs.setAutoplayEnabled(activity.applicationContext, enabled)
+            SonoraPlaybackCoordinator.service?.setAutoplayEnabled(enabled)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setAutoplayEnabled failed", err)
+        }
+    }
+
+    @JavascriptInterface
+    fun getAutoplayEnabled(): Boolean {
+        return try {
+            RemoteServerPrefs.getAutoplayEnabled(activity.applicationContext)
+        } catch (_: Throwable) {
+            true
         }
     }
 
     @JavascriptInterface
     fun setSleepTimerEndOfTrack(enabled: Boolean) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
-            svc.setSleepTimerEndOfTrack(enabled)
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
+                svc.setSleepTimerEndOfTrack(enabled)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setSleepTimerEndOfTrack failed", err)
         }
     }
 
@@ -273,13 +378,28 @@ class SonoraAndroidBridge(
             SonoraPlaybackCoordinator.ensureServiceStarted(activity) { svc ->
                 svc.applyDspSettings(obj)
             }
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setDsp failed", err)
         }
     }
 
     @JavascriptInterface
     fun getSnapshotJson(): String {
-        return SonoraPlaybackCoordinator.latestSnapshotJson
+        return try {
+            SonoraPlaybackCoordinator.latestSnapshotJson
+        } catch (_: Throwable) {
+            """{"status":"stopped","positionMs":0,"durationMs":0}"""
+        }
+    }
+
+    @JavascriptInterface
+    fun getFullPlaybackSnapshot(): String {
+        return try {
+            SonoraPlaybackCoordinator.getAdjustedFullSnapshotJson()
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getFullPlaybackSnapshot failed", err)
+            """{"currentTrack":null,"queue":[],"currentIndex":-1,"status":"stopped","isPlaying":false,"positionMs":0,"durationMs":0}"""
+        }
     }
 
     // =========================================================================
@@ -288,30 +408,38 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun scanDeviceMusic() {
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
+        try {
+            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
 
-        val alreadyGranted = ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED
-        if (alreadyGranted) {
-            runMediaStoreScanAsync()
-        } else {
-            activity.runOnUiThread {
-                activity.requestPermissions(arrayOf(perm)) { granted ->
-                    if (granted == true || ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED) {
-                        runMediaStoreScanAsync()
-                    } else {
-                        val denied = JSONObject().apply {
-                            put("ok", false)
-                            put("source", "mediastore")
-                            put("error", "Audio storage permission was not granted. You can still pick individual folders or files below.")
-                        }.toString()
-                        emitEventToWebView("sonora:android-scan-result", denied)
+            val alreadyGranted = ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED
+            if (alreadyGranted) {
+                runMediaStoreScanAsync()
+            } else {
+                activity.runOnUiThread {
+                    try {
+                        activity.requestPermissions(arrayOf(perm)) { granted ->
+                            if (granted == true || ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED) {
+                                runMediaStoreScanAsync()
+                            } else {
+                                val denied = JSONObject().apply {
+                                    put("ok", false)
+                                    put("source", "mediastore")
+                                    put("error", "Audio storage permission was not granted. You can still pick individual folders or files below.")
+                                }.toString()
+                                emitEventToWebView("sonora:android-scan-result", denied)
+                            }
+                        }
+                    } catch (err: Throwable) {
+                        Log.e("SonoraBridge", "scanDeviceMusic permission request failed", err)
                     }
                 }
             }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "scanDeviceMusic failed", err)
         }
     }
 
@@ -340,77 +468,101 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun pickSafMusicFolder() {
-        activity.runOnUiThread {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-                )
-            }
-            activity.launchActivityForResult(intent) { result ->
-                val treeUri = if (result?.resultCode == Activity.RESULT_OK) result.data?.data else null
-                if (treeUri == null) return@launchActivityForResult
+        try {
+            activity.runOnUiThread {
                 try {
-                    activity.contentResolver.takePersistableUriPermission(
-                        treeUri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (_: Throwable) {
-                }
-                bridgeScope.launch {
-                    val tracks = SonoraLocalMusicScanner.scanSafFolderTree(activity.applicationContext, treeUri)
-                    val label = treeUri.lastPathSegment?.substringAfterLast(':') ?: "Android Music Folder"
-                    val payload = JSONObject().apply {
-                        put("ok", true)
-                        put("source", "saf_folder")
-                        put("folderLabel", "Folder: $label")
-                        put("tracks", tracks)
-                    }.toString()
-                    emitEventToWebView("sonora:android-scan-result", payload)
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                        )
+                    }
+                    activity.launchActivityForResult(intent) { result ->
+                        val treeUri = if (result?.resultCode == Activity.RESULT_OK) result.data?.data else null
+                        if (treeUri == null) return@launchActivityForResult
+                        try {
+                            activity.contentResolver.takePersistableUriPermission(
+                                treeUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: Throwable) {
+                        }
+                        bridgeScope.launch {
+                            try {
+                                val tracks = SonoraLocalMusicScanner.scanSafFolderTree(activity.applicationContext, treeUri)
+                                val label = treeUri.lastPathSegment?.substringAfterLast(':') ?: "Android Music Folder"
+                                val payload = JSONObject().apply {
+                                    put("ok", true)
+                                    put("source", "saf_folder")
+                                    put("folderLabel", "Folder: $label")
+                                    put("tracks", tracks)
+                                }.toString()
+                                emitEventToWebView("sonora:android-scan-result", payload)
+                            } catch (err: Throwable) {
+                                Log.e("SonoraBridge", "pickSafMusicFolder scan failed", err)
+                            }
+                        }
+                    }
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "pickSafMusicFolder launch failed", err)
                 }
             }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "pickSafMusicFolder failed", err)
         }
     }
 
     @JavascriptInterface
     fun pickSafAudioFiles() {
-        activity.runOnUiThread {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "audio/*"
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            }
-            activity.launchActivityForResult(intent) { result ->
-                if (result?.resultCode != Activity.RESULT_OK || result.data == null) return@launchActivityForResult
-                val uris = mutableListOf<Uri>()
-                val clip = result.data?.clipData
-                if (clip != null) {
-                    for (i in 0 until clip.itemCount) {
-                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+        try {
+            activity.runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                     }
-                } else {
-                    result.data?.data?.let { uris.add(it) }
-                }
-                if (uris.isEmpty()) return@launchActivityForResult
-                for (u in uris) {
-                    try {
-                        activity.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    } catch (_: Throwable) {
+                    activity.launchActivityForResult(intent) { result ->
+                        if (result?.resultCode != Activity.RESULT_OK || result.data == null) return@launchActivityForResult
+                        val uris = mutableListOf<Uri>()
+                        val clip = result.data?.clipData
+                        if (clip != null) {
+                            for (i in 0 until clip.itemCount) {
+                                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                            }
+                        } else {
+                            result.data?.data?.let { uris.add(it) }
+                        }
+                        if (uris.isEmpty()) return@launchActivityForResult
+                        for (u in uris) {
+                            try {
+                                activity.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        bridgeScope.launch {
+                            try {
+                                val tracks = SonoraLocalMusicScanner.scanSafFiles(activity.applicationContext, uris)
+                                val payload = JSONObject().apply {
+                                    put("ok", true)
+                                    put("source", "saf_files")
+                                    put("folderLabel", "Imported Audio Files")
+                                    put("tracks", tracks)
+                                }.toString()
+                                emitEventToWebView("sonora:android-scan-result", payload)
+                            } catch (err: Throwable) {
+                                Log.e("SonoraBridge", "pickSafAudioFiles scan failed", err)
+                            }
+                        }
                     }
-                }
-                bridgeScope.launch {
-                    val tracks = SonoraLocalMusicScanner.scanSafFiles(activity.applicationContext, uris)
-                    val payload = JSONObject().apply {
-                        put("ok", true)
-                        put("source", "saf_files")
-                        put("folderLabel", "Imported Audio Files")
-                        put("tracks", tracks)
-                    }.toString()
-                    emitEventToWebView("sonora:android-scan-result", payload)
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "pickSafAudioFiles launch failed", err)
                 }
             }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "pickSafAudioFiles failed", err)
         }
     }
 
@@ -420,19 +572,32 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun performHaptic() {
-        activity.runOnUiThread {
-            webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        try {
+            activity.runOnUiThread {
+                try {
+                    webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "performHaptic UI call failed", err)
+                }
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "performHaptic failed", err)
         }
     }
 
     @JavascriptInterface
     fun setSystemBarColors(statusHex: String, navHex: String) {
-        activity.runOnUiThread {
-            try {
-                activity.window.statusBarColor = Color.parseColor(statusHex)
-                activity.window.navigationBarColor = Color.parseColor(navHex)
-            } catch (_: Throwable) {
+        try {
+            activity.runOnUiThread {
+                try {
+                    activity.window.statusBarColor = Color.parseColor(statusHex)
+                    activity.window.navigationBarColor = Color.parseColor(navHex)
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "setSystemBarColors parse/apply failed", err)
+                }
             }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setSystemBarColors failed", err)
         }
     }
 
@@ -442,19 +607,33 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getRemoteServerUrl(): String {
-        return RemoteServerPrefs.getServerUrl(activity.applicationContext)
+        return try {
+            RemoteServerPrefs.getServerUrl(activity.applicationContext)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getRemoteServerUrl failed", err)
+            ""
+        }
     }
 
     @JavascriptInterface
     fun setRemoteServerUrl(url: String) {
-        RemoteServerPrefs.setServerUrl(activity.applicationContext, url)
+        try {
+            RemoteServerPrefs.setServerUrl(activity.applicationContext, url)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setRemoteServerUrl failed", err)
+        }
     }
 
     @JavascriptInterface
     fun getBackupServerUrlsJson(): String {
-        val arr = JSONArray()
-        RemoteServerPrefs.getBackupServerUrls(activity.applicationContext).forEach { arr.put(it) }
-        return arr.toString()
+        return try {
+            val arr = JSONArray()
+            RemoteServerPrefs.getBackupServerUrls(activity.applicationContext).forEach { arr.put(it) }
+            arr.toString()
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getBackupServerUrlsJson failed", err)
+            "[]"
+        }
     }
 
     @JavascriptInterface
@@ -467,7 +646,8 @@ class SonoraAndroidBridge(
                 if (u.isNotEmpty()) list.add(u)
             }
             RemoteServerPrefs.setBackupServerUrls(activity.applicationContext, list)
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setBackupServerUrlsJson failed", err)
         }
     }
 
@@ -547,12 +727,21 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun getPlaybackMode(): String {
-        return RemoteServerPrefs.getPlaybackMode(activity.applicationContext)
+        return try {
+            RemoteServerPrefs.getPlaybackMode(activity.applicationContext)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getPlaybackMode failed", err)
+            RemoteServerPrefs.MODE_ON_DEVICE
+        }
     }
 
     @JavascriptInterface
     fun setPlaybackMode(mode: String) {
-        RemoteServerPrefs.setPlaybackMode(activity.applicationContext, mode)
+        try {
+            RemoteServerPrefs.setPlaybackMode(activity.applicationContext, mode)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setPlaybackMode failed", err)
+        }
     }
 
     @JavascriptInterface
@@ -592,14 +781,22 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun playTrackOnDevice(trackJson: String) {
-        val reqId = "native-${System.currentTimeMillis()}"
-        matchAndResolveOfficialTrack(reqId, trackJson)
+        try {
+            val reqId = "native-${System.currentTimeMillis()}"
+            matchAndResolveOfficialTrack(reqId, trackJson)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "playTrackOnDevice failed", err)
+        }
     }
 
     @JavascriptInterface
     fun matchAndResolveOfficialTrack(requestId: String, trackJson: String) {
         val mySeq = activeRequestId.incrementAndGet()
-        SonoraPlaybackService.instance?.stopAndClearForNewTrack()
+        try {
+            SonoraPlaybackService.instance?.stopAndClearForNewTrack()
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "stopAndClearForNewTrack failed", err)
+        }
         bridgeScope.launch {
             try {
                 val obj = JSONObject(trackJson)
@@ -951,7 +1148,11 @@ class SonoraAndroidBridge(
     @JavascriptInterface
     fun removeOfflineDownload(trackId: String) {
         bridgeScope.launch {
-            OfflineDownloadManager.removeDownload(activity.applicationContext, trackId)
+            try {
+                OfflineDownloadManager.removeDownload(activity.applicationContext, trackId)
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "removeOfflineDownload failed", err)
+            }
         }
     }
 
@@ -1361,44 +1562,55 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun performHapticPattern(patternName: String) {
-        activity.runOnUiThread {
-            try {
-                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val mgr = activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                    mgr?.defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                }
-                if (vibrator == null || !vibrator.hasVibrator()) {
-                    webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    return@runOnUiThread
-                }
-                when (patternName.lowercase()) {
-                    "double" -> vibrator.vibrate(
-                        VibrationEffect.createWaveform(longArrayOf(0, 18, 55, 22), intArrayOf(0, 160, 0, 185), -1)
-                    )
-                    "countdown" -> vibrator.vibrate(
-                        VibrationEffect.createOneShot(24, 150)
-                    )
-                    "midnight_fireworks" -> vibrator.vibrate(
-                        VibrationEffect.createWaveform(
-                            longArrayOf(0, 45, 70, 55, 80, 95, 110, 140),
-                            intArrayOf(0, 180, 0, 210, 0, 235, 0, 255),
-                            -1
+        try {
+            activity.runOnUiThread {
+                try {
+                    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val mgr = activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                        mgr?.defaultVibrator
+                    } else {
+                        @Suppress("DEPRECATION")
+                        activity.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    }
+                    if (vibrator == null || !vibrator.hasVibrator()) {
+                        webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        return@runOnUiThread
+                    }
+                    when (patternName.lowercase()) {
+                        "double" -> vibrator.vibrate(
+                            VibrationEffect.createWaveform(longArrayOf(0, 18, 55, 22), intArrayOf(0, 160, 0, 185), -1)
                         )
-                    )
-                    else -> webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        "countdown" -> vibrator.vibrate(
+                            VibrationEffect.createOneShot(24, 150)
+                        )
+                        "midnight_fireworks" -> vibrator.vibrate(
+                            VibrationEffect.createWaveform(
+                                longArrayOf(0, 45, 70, 55, 80, 95, 110, 140),
+                                intArrayOf(0, 180, 0, 210, 0, 235, 0, 255),
+                                -1
+                            )
+                        )
+                        else -> webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                } catch (_: Throwable) {
+                    try {
+                        webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    } catch (_: Throwable) {
+                    }
                 }
-            } catch (_: Throwable) {
-                webView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "performHapticPattern failed", err)
         }
     }
 
     @JavascriptInterface
     fun setGyroEnabled(enabled: Boolean) {
-        activity.setGyroEnabled(enabled)
+        try {
+            activity.setGyroEnabled(enabled)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setGyroEnabled failed", err)
+        }
     }
 
     @JavascriptInterface
@@ -1551,56 +1763,95 @@ class SonoraAndroidBridge(
     // =========================================================================
 
     @JavascriptInterface
-    fun getAudioCodecPreference(): String = RemoteServerPrefs.getCodecPreference(activity.applicationContext)
+    fun getAudioCodecPreference(): String {
+        return try {
+            RemoteServerPrefs.getCodecPreference(activity.applicationContext)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getAudioCodecPreference failed", err)
+            RemoteServerPrefs.CODEC_OPUS
+        }
+    }
 
     @JavascriptInterface
     fun setAudioCodecPreference(pref: String) {
-        val clean = RemoteServerPrefs.setCodecPreference(activity.applicationContext, pref)
-        PlaybackLogBuffer.log(source = "Settings", message = "Audio codec preference set to $clean")
+        try {
+            val clean = RemoteServerPrefs.setCodecPreference(activity.applicationContext, pref)
+            PlaybackLogBuffer.log(source = "Settings", message = "Audio codec preference set to $clean")
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setAudioCodecPreference failed", err)
+        }
     }
 
     @JavascriptInterface
     fun getAudioAdvancedPrefsJson(): String {
-        val ctx = activity.applicationContext
-        return JSONObject().apply {
-            put("codecPref", RemoteServerPrefs.getCodecPreference(ctx))
-            put("skipSilenceEnabled", RemoteServerPrefs.getSkipSilenceEnabled(ctx))
-            put("usbBitPerfectEnabled", RemoteServerPrefs.getUsbBitPerfectEnabled(ctx))
-            put("normalizationEnabled", RemoteServerPrefs.getNormalizationEnabled(ctx))
-            put("cacheCapMb", SonoraMediaCache.getCacheCapMb(ctx))
-            put("sdkInt", Build.VERSION.SDK_INT)
-        }.toString()
+        return try {
+            val ctx = activity.applicationContext
+            JSONObject().apply {
+                put("codecPref", RemoteServerPrefs.getCodecPreference(ctx))
+                put("skipSilenceEnabled", RemoteServerPrefs.getSkipSilenceEnabled(ctx))
+                put("usbBitPerfectEnabled", RemoteServerPrefs.getUsbBitPerfectEnabled(ctx))
+                put("normalizationEnabled", RemoteServerPrefs.getNormalizationEnabled(ctx))
+                put("cacheCapMb", SonoraMediaCache.getCacheCapMb(ctx))
+                put("sdkInt", Build.VERSION.SDK_INT)
+            }.toString()
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getAudioAdvancedPrefsJson failed", err)
+            """{"codecPref":"opus","skipSilenceEnabled":false,"usbBitPerfectEnabled":false,"normalizationEnabled":true,"cacheCapMb":1024,"sdkInt":${Build.VERSION.SDK_INT}}"""
+        }
     }
 
     @JavascriptInterface
     fun setSkipSilenceEnabled(enabled: Boolean) {
-        RemoteServerPrefs.setSkipSilenceEnabled(activity.applicationContext, enabled)
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity.applicationContext) { svc ->
-            svc.setSkipSilenceEnabled(enabled)
+        try {
+            RemoteServerPrefs.setSkipSilenceEnabled(activity.applicationContext, enabled)
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity.applicationContext) { svc ->
+                svc.setSkipSilenceEnabled(enabled)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setSkipSilenceEnabled failed", err)
         }
     }
 
     @JavascriptInterface
     fun setUsbBitPerfectEnabled(enabled: Boolean) {
-        RemoteServerPrefs.setUsbBitPerfectEnabled(activity.applicationContext, enabled)
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity.applicationContext) { svc ->
-            svc.setUsbBitPerfectEnabled(enabled)
+        try {
+            RemoteServerPrefs.setUsbBitPerfectEnabled(activity.applicationContext, enabled)
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity.applicationContext) { svc ->
+                svc.setUsbBitPerfectEnabled(enabled)
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setUsbBitPerfectEnabled failed", err)
         }
     }
 
     @JavascriptInterface
     fun setSleepTimerDurationMs(durationMs: Long) {
-        SonoraPlaybackCoordinator.ensureServiceStarted(activity.applicationContext) { svc ->
-            svc.setSleepTimerDurationMs(durationMs.coerceAtLeast(0L))
+        try {
+            SonoraPlaybackCoordinator.ensureServiceStarted(activity.applicationContext) { svc ->
+                svc.setSleepTimerDurationMs(durationMs.coerceAtLeast(0L))
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setSleepTimerDurationMs failed", err)
         }
     }
 
     @JavascriptInterface
-    fun getAudioCacheCapMb(): Long = SonoraMediaCache.getCacheCapMb(activity.applicationContext)
+    fun getAudioCacheCapMb(): Long {
+        return try {
+            SonoraMediaCache.getCacheCapMb(activity.applicationContext)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getAudioCacheCapMb failed", err)
+            1024L
+        }
+    }
 
     @JavascriptInterface
     fun setAudioCacheCapMb(capMb: Long) {
-        SonoraMediaCache.setCacheCapMb(activity.applicationContext, capMb)
+        try {
+            SonoraMediaCache.setCacheCapMb(activity.applicationContext, capMb)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "setAudioCacheCapMb failed", err)
+        }
     }
 
     @JavascriptInterface
@@ -1612,6 +1863,7 @@ class SonoraAndroidBridge(
                 put("freedBytes", freed)
             }.toString()
         } catch (err: Throwable) {
+            Log.e("SonoraBridge", "clearAudioStreamCache failed", err)
             JSONObject().apply {
                 put("ok", false)
                 put("error", err.localizedMessage ?: "Failed to clear audio cache")
@@ -1620,18 +1872,43 @@ class SonoraAndroidBridge(
     }
 
     @JavascriptInterface
-    fun getPlaybackLogsJson(): String = PlaybackLogBuffer.toJsonArrayString()
-
-    @JavascriptInterface
-    fun clearPlaybackLogs() {
-        PlaybackLogBuffer.clear()
+    fun getPlaybackLogsJson(): String {
+        return try {
+            PlaybackLogBuffer.toJsonArrayString()
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getPlaybackLogsJson failed", err)
+            "[]"
+        }
     }
 
     @JavascriptInterface
-    fun hasLocalAudioPermission(): Boolean = LocalAudioRepository.hasAudioPermission(activity.applicationContext)
+    fun clearPlaybackLogs() {
+        try {
+            PlaybackLogBuffer.clear()
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "clearPlaybackLogs failed", err)
+        }
+    }
 
     @JavascriptInterface
-    fun getOpenSubsonicConfigJson(): String = OpenSubsonicClient.configToJson(activity.applicationContext)
+    fun hasLocalAudioPermission(): Boolean {
+        return try {
+            LocalAudioRepository.hasAudioPermission(activity.applicationContext)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "hasLocalAudioPermission failed", err)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getOpenSubsonicConfigJson(): String {
+        return try {
+            OpenSubsonicClient.configToJson(activity.applicationContext)
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "getOpenSubsonicConfigJson failed", err)
+            """{"serverUrl":"","username":"","password":"","enabled":false,"preferCloudFirst":true}"""
+        }
+    }
 
     @JavascriptInterface
     fun saveOpenSubsonicConfig(configJson: String): String {
@@ -1699,18 +1976,42 @@ class SonoraAndroidBridge(
     @JavascriptInterface
     fun fetchOpenSubsonicLibrary(requestId: String) {
         bridgeScope.launch {
-            val raw = OpenSubsonicClient.browseLibraryJson(activity.applicationContext)
-            val out = JSONObject(raw).apply { put("requestId", requestId) }.toString()
-            emitEventToWebView("sonora:android-opensubsonic-library", out)
+            try {
+                val raw = OpenSubsonicClient.browseLibraryJson(activity.applicationContext)
+                val out = JSONObject(raw).apply { put("requestId", requestId) }.toString()
+                emitEventToWebView("sonora:android-opensubsonic-library", out)
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "fetchOpenSubsonicLibrary failed", err)
+                emitEventToWebView(
+                    "sonora:android-opensubsonic-library",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", false)
+                        put("error", err.localizedMessage ?: "OpenSubsonic library fetch failed")
+                    }.toString()
+                )
+            }
         }
     }
 
     @JavascriptInterface
     fun fetchOpenSubsonicCollectionTracks(requestId: String, kind: String, id: String) {
         bridgeScope.launch {
-            val raw = OpenSubsonicClient.getCollectionTracksJson(activity.applicationContext, kind, id)
-            val out = JSONObject(raw).apply { put("requestId", requestId) }.toString()
-            emitEventToWebView("sonora:android-opensubsonic-tracks", out)
+            try {
+                val raw = OpenSubsonicClient.getCollectionTracksJson(activity.applicationContext, kind, id)
+                val out = JSONObject(raw).apply { put("requestId", requestId) }.toString()
+                emitEventToWebView("sonora:android-opensubsonic-tracks", out)
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "fetchOpenSubsonicCollectionTracks failed", err)
+                emitEventToWebView(
+                    "sonora:android-opensubsonic-tracks",
+                    JSONObject().apply {
+                        put("requestId", requestId)
+                        put("ok", false)
+                        put("error", err.localizedMessage ?: "OpenSubsonic tracks fetch failed")
+                    }.toString()
+                )
+            }
         }
     }
 
@@ -1831,249 +2132,281 @@ class SonoraAndroidBridge(
 
     @JavascriptInterface
     fun exportLibraryBackup(requestId: String, frontendStateJson: String) {
-        val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-        activity.runOnUiThread {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "sonora-backup-$dateStr.json")
-            }
-            activity.launchActivityForResult(intent) { result ->
-                val uri = if (result?.resultCode == Activity.RESULT_OK) result.data?.data else null
-                if (uri == null) {
+        try {
+            val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            activity.runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, "sonora-backup-$dateStr.json")
+                    }
+                    activity.launchActivityForResult(intent) { result ->
+                        val uri = if (result?.resultCode == Activity.RESULT_OK) result.data?.data else null
+                        if (uri == null) {
+                            emitEventToWebView(
+                                "sonora:android-backup-result",
+                                JSONObject().apply {
+                                    put("requestId", requestId)
+                                    put("ok", false)
+                                    put("cancelled", true)
+                                }.toString()
+                            )
+                            return@launchActivityForResult
+                        }
+                        bridgeScope.launch {
+                            try {
+                                val ctx = activity.applicationContext
+                                val db = SonoraDatabase.getInstance(ctx)
+                                val liked = db.likedSongDao().getAll()
+                                val pins = db.pinnedItemDao().getAll()
+                                val history = db.playHistoryDao().getAllForBackup()
+
+                                val pinsArr = JSONArray()
+                                for (p in pins) {
+                                    pinsArr.put(JSONObject().apply {
+                                        put("pinId", p.pinId)
+                                        put("itemType", p.itemType)
+                                        put("itemId", p.itemId)
+                                        put("title", p.title)
+                                        put("subtitle", p.subtitle)
+                                        put("artworkUrl", p.artworkUrl ?: JSONObject.NULL)
+                                        put("collectionId", p.collectionId ?: JSONObject.NULL)
+                                        put("position", p.position)
+                                        put("pinnedAt", p.pinnedAt)
+                                    })
+                                }
+
+                                val histArr = JSONArray()
+                                for (h in history) {
+                                    histArr.put(JSONObject().apply {
+                                        put("canonicalId", h.canonicalId)
+                                        put("title", h.title)
+                                        put("artist", h.artist)
+                                        put("album", h.album)
+                                        put("artworkUrl", h.artworkUrl ?: JSONObject.NULL)
+                                        put("listenedMs", h.listenedMs)
+                                        put("completed", h.completed)
+                                        put("playedAt", h.playedAt)
+                                    })
+                                }
+
+                                val root = JSONObject().apply {
+                                    put("schema", "sonora-backup-v1")
+                                    put("exportedAt", System.currentTimeMillis())
+                                    put("likedSongs", serializeLikedSongs(liked))
+                                    put("pinnedItems", pinsArr)
+                                    put("playHistory", histArr)
+                                    put("nativePrefs", JSONObject().apply {
+                                        put("codecPref", RemoteServerPrefs.getCodecPreference(ctx))
+                                        put("skipSilenceEnabled", RemoteServerPrefs.getSkipSilenceEnabled(ctx))
+                                        put("usbBitPerfectEnabled", RemoteServerPrefs.getUsbBitPerfectEnabled(ctx))
+                                        put("normalizationEnabled", RemoteServerPrefs.getNormalizationEnabled(ctx))
+                                        put("cacheCapMb", SonoraMediaCache.getCacheCapMb(ctx))
+                                        put("playbackMode", RemoteServerPrefs.getPlaybackMode(ctx))
+                                    })
+                                    put("frontendState", try { JSONObject(frontendStateJson) } catch (_: Throwable) { JSONObject() })
+                                }
+
+                                activity.contentResolver.openOutputStream(uri)?.use { out ->
+                                    out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                                    out.flush()
+                                } ?: throw IllegalStateException("Could not open backup file for writing")
+
+                                emitEventToWebView(
+                                    "sonora:android-backup-result",
+                                    JSONObject().apply {
+                                        put("requestId", requestId)
+                                        put("ok", true)
+                                        put("likedCount", liked.size)
+                                        put("pinnedCount", pins.size)
+                                        put("historyCount", history.size)
+                                    }.toString()
+                                )
+                            } catch (err: Throwable) {
+                                emitEventToWebView(
+                                    "sonora:android-backup-result",
+                                    JSONObject().apply {
+                                        put("requestId", requestId)
+                                        put("ok", false)
+                                        put("error", err.localizedMessage ?: "Export failed")
+                                    }.toString()
+                                )
+                            }
+                        }
+                    }
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "exportLibraryBackup launch failed", err)
                     emitEventToWebView(
                         "sonora:android-backup-result",
                         JSONObject().apply {
                             put("requestId", requestId)
                             put("ok", false)
-                            put("cancelled", true)
+                            put("error", err.localizedMessage ?: "Export failed")
                         }.toString()
                     )
-                    return@launchActivityForResult
-                }
-                bridgeScope.launch {
-                    try {
-                        val ctx = activity.applicationContext
-                        val db = SonoraDatabase.getInstance(ctx)
-                        val liked = db.likedSongDao().getAll()
-                        val pins = db.pinnedItemDao().getAll()
-                        val history = db.playHistoryDao().getAllForBackup()
-
-                        val pinsArr = JSONArray()
-                        for (p in pins) {
-                            pinsArr.put(JSONObject().apply {
-                                put("pinId", p.pinId)
-                                put("itemType", p.itemType)
-                                put("itemId", p.itemId)
-                                put("title", p.title)
-                                put("subtitle", p.subtitle)
-                                put("artworkUrl", p.artworkUrl ?: JSONObject.NULL)
-                                put("collectionId", p.collectionId ?: JSONObject.NULL)
-                                put("position", p.position)
-                                put("pinnedAt", p.pinnedAt)
-                            })
-                        }
-
-                        val histArr = JSONArray()
-                        for (h in history) {
-                            histArr.put(JSONObject().apply {
-                                put("canonicalId", h.canonicalId)
-                                put("title", h.title)
-                                put("artist", h.artist)
-                                put("album", h.album)
-                                put("artworkUrl", h.artworkUrl ?: JSONObject.NULL)
-                                put("listenedMs", h.listenedMs)
-                                put("completed", h.completed)
-                                put("playedAt", h.playedAt)
-                            })
-                        }
-
-                        val root = JSONObject().apply {
-                            put("schema", "sonora-backup-v1")
-                            put("exportedAt", System.currentTimeMillis())
-                            put("likedSongs", serializeLikedSongs(liked))
-                            put("pinnedItems", pinsArr)
-                            put("playHistory", histArr)
-                            put("nativePrefs", JSONObject().apply {
-                                put("codecPref", RemoteServerPrefs.getCodecPreference(ctx))
-                                put("skipSilenceEnabled", RemoteServerPrefs.getSkipSilenceEnabled(ctx))
-                                put("usbBitPerfectEnabled", RemoteServerPrefs.getUsbBitPerfectEnabled(ctx))
-                                put("normalizationEnabled", RemoteServerPrefs.getNormalizationEnabled(ctx))
-                                put("cacheCapMb", SonoraMediaCache.getCacheCapMb(ctx))
-                                put("playbackMode", RemoteServerPrefs.getPlaybackMode(ctx))
-                            })
-                            put("frontendState", try { JSONObject(frontendStateJson) } catch (_: Throwable) { JSONObject() })
-                        }
-
-                        activity.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(root.toString(2).toByteArray(Charsets.UTF_8))
-                            out.flush()
-                        } ?: throw IllegalStateException("Could not open backup file for writing")
-
-                        emitEventToWebView(
-                            "sonora:android-backup-result",
-                            JSONObject().apply {
-                                put("requestId", requestId)
-                                put("ok", true)
-                                put("likedCount", liked.size)
-                                put("pinnedCount", pins.size)
-                                put("historyCount", history.size)
-                            }.toString()
-                        )
-                    } catch (err: Throwable) {
-                        emitEventToWebView(
-                            "sonora:android-backup-result",
-                            JSONObject().apply {
-                                put("requestId", requestId)
-                                put("ok", false)
-                                put("error", err.localizedMessage ?: "Export failed")
-                            }.toString()
-                        )
-                    }
                 }
             }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "exportLibraryBackup failed", err)
         }
     }
 
     @JavascriptInterface
     fun importLibraryBackup(requestId: String) {
-        activity.runOnUiThread {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-            }
-            activity.launchActivityForResult(intent) { result ->
-                val uri = if (result?.resultCode == Activity.RESULT_OK) result.data?.data else null
-                if (uri == null) {
+        try {
+            activity.runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                    }
+                    activity.launchActivityForResult(intent) { result ->
+                        val uri = if (result?.resultCode == Activity.RESULT_OK) result.data?.data else null
+                        if (uri == null) {
+                            emitEventToWebView(
+                                "sonora:android-restore-result",
+                                JSONObject().apply {
+                                    put("requestId", requestId)
+                                    put("ok", false)
+                                    put("cancelled", true)
+                                }.toString()
+                            )
+                            return@launchActivityForResult
+                        }
+                        bridgeScope.launch {
+                            try {
+                                val raw = activity.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                                    ?: throw IllegalStateException("Could not read backup file")
+                                val root = JSONObject(raw)
+                                val ctx = activity.applicationContext
+                                val db = SonoraDatabase.getInstance(ctx)
+
+                                var likedCount = 0
+                                root.optJSONArray("likedSongs")?.let { arr ->
+                                    val dao = db.likedSongDao()
+                                    for (i in 0 until arr.length()) {
+                                        val o = arr.optJSONObject(i) ?: continue
+                                        val cid = o.optString("canonicalId").trim()
+                                        if (cid.isEmpty()) continue
+                                        dao.upsert(
+                                            LikedSongEntity(
+                                                canonicalId = cid,
+                                                title = o.optString("title", "Untitled"),
+                                                artist = o.optString("artist", "Unknown Artist"),
+                                                album = o.optString("album", "Single"),
+                                                artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
+                                                durationMs = o.optLong("durationMs", 0L),
+                                                collectionId = o.optString("collectionId").takeIf { it.isNotBlank() && it != "null" },
+                                                sourceType = o.optString("sourceType", "remote_api"),
+                                                streamRef = o.optString("streamRef").takeIf { it.isNotBlank() && it != "null" },
+                                                likedAt = o.optLong("likedAt", System.currentTimeMillis())
+                                            )
+                                        )
+                                        likedCount++
+                                    }
+                                }
+
+                                var pinnedCount = 0
+                                root.optJSONArray("pinnedItems")?.let { arr ->
+                                    val dao = db.pinnedItemDao()
+                                    for (i in 0 until arr.length()) {
+                                        val o = arr.optJSONObject(i) ?: continue
+                                        val pid = o.optString("pinId").trim()
+                                        if (pid.isEmpty()) continue
+                                        dao.upsert(
+                                            app.sonora.desktop.db.PinnedItemEntity(
+                                                pinId = pid,
+                                                itemType = o.optString("itemType", "PLAYLIST"),
+                                                itemId = o.optString("itemId", pid),
+                                                title = o.optString("title", "Pinned"),
+                                                subtitle = o.optString("subtitle", ""),
+                                                artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
+                                                collectionId = o.optString("collectionId").takeIf { it.isNotBlank() && it != "null" },
+                                                position = o.optInt("position", i),
+                                                pinnedAt = o.optLong("pinnedAt", System.currentTimeMillis())
+                                            )
+                                        )
+                                        pinnedCount++
+                                    }
+                                }
+
+                                var historyCount = 0
+                                root.optJSONArray("playHistory")?.let { arr ->
+                                    val batch = mutableListOf<app.sonora.desktop.db.PlayHistoryEntity>()
+                                    for (i in 0 until arr.length()) {
+                                        val o = arr.optJSONObject(i) ?: continue
+                                        val cid = o.optString("canonicalId").trim()
+                                        if (cid.isEmpty()) continue
+                                        batch.add(
+                                            app.sonora.desktop.db.PlayHistoryEntity(
+                                                canonicalId = cid,
+                                                title = o.optString("title", "Untitled"),
+                                                artist = o.optString("artist", "Unknown Artist"),
+                                                album = o.optString("album", "Single"),
+                                                artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
+                                                listenedMs = o.optLong("listenedMs", 0L),
+                                                completed = o.optBoolean("completed", false),
+                                                playedAt = o.optLong("playedAt", System.currentTimeMillis())
+                                            )
+                                        )
+                                    }
+                                    if (batch.isNotEmpty()) {
+                                        db.playHistoryDao().upsertAll(batch)
+                                        historyCount = batch.size
+                                    }
+                                }
+
+                                root.optJSONObject("nativePrefs")?.let { p ->
+                                    if (p.has("codecPref")) RemoteServerPrefs.setCodecPreference(ctx, p.optString("codecPref"))
+                                    if (p.has("skipSilenceEnabled")) RemoteServerPrefs.setSkipSilenceEnabled(ctx, p.optBoolean("skipSilenceEnabled"))
+                                    if (p.has("usbBitPerfectEnabled")) RemoteServerPrefs.setUsbBitPerfectEnabled(ctx, p.optBoolean("usbBitPerfectEnabled"))
+                                    if (p.has("normalizationEnabled")) RemoteServerPrefs.setNormalizationEnabled(ctx, p.optBoolean("normalizationEnabled"))
+                                    if (p.has("cacheCapMb")) SonoraMediaCache.setCacheCapMb(ctx, p.optLong("cacheCapMb", 1024L))
+                                    if (p.has("playbackMode")) RemoteServerPrefs.setPlaybackMode(ctx, p.optString("playbackMode"))
+                                }
+
+                                val fe = root.optJSONObject("frontendState") ?: JSONObject()
+                                val playlistCount = fe.optJSONArray("playlists")?.length() ?: 0
+
+                                emitEventToWebView(
+                                    "sonora:android-restore-result",
+                                    JSONObject().apply {
+                                        put("requestId", requestId)
+                                        put("ok", true)
+                                        put("likedCount", likedCount)
+                                        put("pinnedCount", pinnedCount)
+                                        put("historyCount", historyCount)
+                                        put("playlistCount", playlistCount)
+                                        put("frontendState", fe)
+                                    }.toString()
+                                )
+                            } catch (err: Throwable) {
+                                emitEventToWebView(
+                                    "sonora:android-restore-result",
+                                    JSONObject().apply {
+                                        put("requestId", requestId)
+                                        put("ok", false)
+                                        put("error", err.localizedMessage ?: "Import failed")
+                                    }.toString()
+                                )
+                            }
+                        }
+                    }
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "importLibraryBackup launch failed", err)
                     emitEventToWebView(
                         "sonora:android-restore-result",
                         JSONObject().apply {
                             put("requestId", requestId)
                             put("ok", false)
-                            put("cancelled", true)
+                            put("error", err.localizedMessage ?: "Import failed")
                         }.toString()
                     )
-                    return@launchActivityForResult
-                }
-                bridgeScope.launch {
-                    try {
-                        val raw = activity.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                            ?: throw IllegalStateException("Could not read backup file")
-                        val root = JSONObject(raw)
-                        val ctx = activity.applicationContext
-                        val db = SonoraDatabase.getInstance(ctx)
-
-                        var likedCount = 0
-                        root.optJSONArray("likedSongs")?.let { arr ->
-                            val dao = db.likedSongDao()
-                            for (i in 0 until arr.length()) {
-                                val o = arr.optJSONObject(i) ?: continue
-                                val cid = o.optString("canonicalId").trim()
-                                if (cid.isEmpty()) continue
-                                dao.upsert(
-                                    LikedSongEntity(
-                                        canonicalId = cid,
-                                        title = o.optString("title", "Untitled"),
-                                        artist = o.optString("artist", "Unknown Artist"),
-                                        album = o.optString("album", "Single"),
-                                        artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
-                                        durationMs = o.optLong("durationMs", 0L),
-                                        collectionId = o.optString("collectionId").takeIf { it.isNotBlank() && it != "null" },
-                                        sourceType = o.optString("sourceType", "remote_api"),
-                                        streamRef = o.optString("streamRef").takeIf { it.isNotBlank() && it != "null" },
-                                        likedAt = o.optLong("likedAt", System.currentTimeMillis())
-                                    )
-                                )
-                                likedCount++
-                            }
-                        }
-
-                        var pinnedCount = 0
-                        root.optJSONArray("pinnedItems")?.let { arr ->
-                            val dao = db.pinnedItemDao()
-                            for (i in 0 until arr.length()) {
-                                val o = arr.optJSONObject(i) ?: continue
-                                val pid = o.optString("pinId").trim()
-                                if (pid.isEmpty()) continue
-                                dao.upsert(
-                                    app.sonora.desktop.db.PinnedItemEntity(
-                                        pinId = pid,
-                                        itemType = o.optString("itemType", "PLAYLIST"),
-                                        itemId = o.optString("itemId", pid),
-                                        title = o.optString("title", "Pinned"),
-                                        subtitle = o.optString("subtitle", ""),
-                                        artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
-                                        collectionId = o.optString("collectionId").takeIf { it.isNotBlank() && it != "null" },
-                                        position = o.optInt("position", i),
-                                        pinnedAt = o.optLong("pinnedAt", System.currentTimeMillis())
-                                    )
-                                )
-                                pinnedCount++
-                            }
-                        }
-
-                        var historyCount = 0
-                        root.optJSONArray("playHistory")?.let { arr ->
-                            val batch = mutableListOf<app.sonora.desktop.db.PlayHistoryEntity>()
-                            for (i in 0 until arr.length()) {
-                                val o = arr.optJSONObject(i) ?: continue
-                                val cid = o.optString("canonicalId").trim()
-                                if (cid.isEmpty()) continue
-                                batch.add(
-                                    app.sonora.desktop.db.PlayHistoryEntity(
-                                        canonicalId = cid,
-                                        title = o.optString("title", "Untitled"),
-                                        artist = o.optString("artist", "Unknown Artist"),
-                                        album = o.optString("album", "Single"),
-                                        artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
-                                        listenedMs = o.optLong("listenedMs", 0L),
-                                        completed = o.optBoolean("completed", false),
-                                        playedAt = o.optLong("playedAt", System.currentTimeMillis())
-                                    )
-                                )
-                            }
-                            if (batch.isNotEmpty()) {
-                                db.playHistoryDao().upsertAll(batch)
-                                historyCount = batch.size
-                            }
-                        }
-
-                        root.optJSONObject("nativePrefs")?.let { p ->
-                            if (p.has("codecPref")) RemoteServerPrefs.setCodecPreference(ctx, p.optString("codecPref"))
-                            if (p.has("skipSilenceEnabled")) RemoteServerPrefs.setSkipSilenceEnabled(ctx, p.optBoolean("skipSilenceEnabled"))
-                            if (p.has("usbBitPerfectEnabled")) RemoteServerPrefs.setUsbBitPerfectEnabled(ctx, p.optBoolean("usbBitPerfectEnabled"))
-                            if (p.has("normalizationEnabled")) RemoteServerPrefs.setNormalizationEnabled(ctx, p.optBoolean("normalizationEnabled"))
-                            if (p.has("cacheCapMb")) SonoraMediaCache.setCacheCapMb(ctx, p.optLong("cacheCapMb", 1024L))
-                            if (p.has("playbackMode")) RemoteServerPrefs.setPlaybackMode(ctx, p.optString("playbackMode"))
-                        }
-
-                        val fe = root.optJSONObject("frontendState") ?: JSONObject()
-                        val playlistCount = fe.optJSONArray("playlists")?.length() ?: 0
-
-                        emitEventToWebView(
-                            "sonora:android-restore-result",
-                            JSONObject().apply {
-                                put("requestId", requestId)
-                                put("ok", true)
-                                put("likedCount", likedCount)
-                                put("pinnedCount", pinnedCount)
-                                put("historyCount", historyCount)
-                                put("playlistCount", playlistCount)
-                                put("frontendState", fe)
-                            }.toString()
-                        )
-                    } catch (err: Throwable) {
-                        emitEventToWebView(
-                            "sonora:android-restore-result",
-                            JSONObject().apply {
-                                put("requestId", requestId)
-                                put("ok", false)
-                                put("error", err.localizedMessage ?: "Import failed")
-                            }.toString()
-                        )
-                    }
                 }
             }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "importLibraryBackup failed", err)
         }
     }
 
@@ -2178,11 +2511,28 @@ class SonoraAndroidBridge(
 
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val perm = Manifest.permission.POST_NOTIFICATIONS
-            if (ContextCompat.checkSelfPermission(activity, perm) != PackageManager.PERMISSION_GRANTED) {
-                activity.runOnUiThread {
-                    activity.requestPermissions(arrayOf(perm)) { _ -> }
+            try {
+                val perm = Manifest.permission.POST_NOTIFICATIONS
+                if (ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED) {
+                    return
                 }
+                val prefs = activity.applicationContext.getSharedPreferences(
+                    "sonora_permissions_prefs",
+                    Context.MODE_PRIVATE
+                )
+                if (prefs.getBoolean("post_notifications_requested", false)) {
+                    return
+                }
+                prefs.edit().putBoolean("post_notifications_requested", true).apply()
+                activity.runOnUiThread {
+                    try {
+                        activity.requestPermissions(arrayOf(perm)) { _ -> }
+                    } catch (err: Throwable) {
+                        Log.e("SonoraBridge", "POST_NOTIFICATIONS request failed", err)
+                    }
+                }
+            } catch (err: Throwable) {
+                Log.e("SonoraBridge", "requestNotificationPermissionIfNeeded failed", err)
             }
         }
     }
