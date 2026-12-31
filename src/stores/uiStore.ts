@@ -17,6 +17,7 @@ export interface ToastItem {
 }
 
 export type ChartRegion = 'lk' | 'in' | 'us' | 'gb';
+export type LiquidGlassStyle = 'clear' | 'balanced' | 'frosted';
 
 export const SONORA_ACCENT_SWATCHES: { hex: string; label: string }[] = [
   { hex: '#0a84ff', label: 'Apple Blue' },
@@ -55,6 +56,7 @@ interface PersistedUiPrefs {
   offlineMode: boolean;
   autoDownloadLikedWifi: boolean;
   deviceEqAutoSwitch: boolean;
+  liquidGlassStyle: LiquidGlassStyle;
 }
 
 const DEFAULT_PREFS: PersistedUiPrefs = {
@@ -82,6 +84,7 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   offlineMode: false,
   autoDownloadLikedWifi: false,
   deviceEqAutoSwitch: true,
+  liquidGlassStyle: 'balanced',
 };
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -93,7 +96,9 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-export function applyUiPrefsToDom(prefs: Pick<PersistedUiPrefs, 'accentHex' | 'liteMode'>): void {
+export function applyUiPrefsToDom(
+  prefs: Pick<PersistedUiPrefs, 'accentHex' | 'liteMode' | 'liquidGlassStyle'>,
+): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.style.setProperty('--accent-primary', prefs.accentHex);
@@ -101,6 +106,7 @@ export function applyUiPrefsToDom(prefs: Pick<PersistedUiPrefs, 'accentHex' | 'l
   root.style.setProperty('--accent-coral', prefs.accentHex);
   root.style.setProperty('--accent-soft', hexToRgba(prefs.accentHex, 0.16));
   root.style.setProperty('--accent-soft-hover', hexToRgba(prefs.accentHex, 0.24));
+  root.setAttribute('data-glass-style', prefs.liquidGlassStyle || 'balanced');
   if (prefs.liteMode) {
     root.setAttribute('data-lite-mode', 'true');
   } else {
@@ -192,6 +198,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         offlineMode: patch.offlineMode ?? state.offlineMode,
         autoDownloadLikedWifi: patch.autoDownloadLikedWifi ?? state.autoDownloadLikedWifi,
         deviceEqAutoSwitch: patch.deviceEqAutoSwitch ?? state.deviceEqAutoSwitch,
+        liquidGlassStyle: patch.liquidGlassStyle ?? state.liquidGlassStyle,
       };
       savePrefs(next);
       applyUiPrefsToDom(next);

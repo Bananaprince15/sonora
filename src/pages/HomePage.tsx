@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings,
   Clock,
+  Trophy,
   Zap,
 } from 'lucide-react';
 import { SonoraLogo } from '@/components/brand/SonoraLogo';
@@ -21,7 +22,9 @@ import {
   HomeContextSheet,
   type HomeContextTarget,
 } from '@/components/home/HomeContextSheet';
+import { ActiveLevelBars } from '@/components/media/ActiveLevelBars';
 import { Artwork } from '@/components/media/MediaPrimitives';
+import { SwipeableTrackRow } from '@/components/media/SwipeableTrackRow';
 import { NewYearCountdownCard } from '@/components/newyear/NewYearCountdownCard';
 import { SegmentedControl, TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
@@ -43,6 +46,7 @@ import {
   officialTrackToDomain,
 } from '@/services/remoteApi';
 import { fetchVibeMixTracks, VIBE_PRESETS, type VibeIconName } from '@/services/vibeMixes';
+import { useContextPreviewStore } from '@/stores/contextPreviewStore';
 import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useListeningStatsStore } from '@/stores/listeningStatsStore';
@@ -125,7 +129,7 @@ interface QuickResumeTile {
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, addToQueue, currentTrack, status } = usePlayerStore();
+  const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore();
   const { chartRegion, hideDjRemixes, offlineMode, updateUiPrefs, pushToast } = useUiStore();
   const { recentEvents, topArtists, jumpBackIn, hydrate: hydrateStats } = useListeningStatsStore();
   const likedSongs = useLibraryStore((s) => s.likedSongs);
@@ -164,9 +168,9 @@ export const HomePage: React.FC = () => {
       clearLongPress();
       longPressTimerRef.current = window.setTimeout(() => {
         longPressFiredRef.current = true;
-        androidBridge.haptic();
+        androidBridge.triggerHaptic('heavy');
         setContextTarget(target);
-      }, 520);
+      }, 420);
     },
     onPointerUp: clearLongPress,
     onPointerLeave: clearLongPress,
@@ -634,10 +638,22 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             className="sn-home-icon-btn sn-tactile-btn"
+            aria-label="Open Ranks"
+            title="Ranks"
+            onClick={() => {
+              androidBridge.triggerHaptic('tick');
+              navigate('discover', { entityId: 'ranks' });
+            }}
+          >
+            <Trophy size={16} />
+          </button>
+          <button
+            type="button"
+            className="sn-home-icon-btn sn-tactile-btn"
             aria-label="Open 2026 Replay"
             title="2026 Replay"
             onClick={() => {
-              androidBridge.haptic();
+              androidBridge.triggerHaptic('tick');
               useNewYearStore.getState().openReplayDeck();
             }}
           >
@@ -649,7 +665,7 @@ export const HomePage: React.FC = () => {
             aria-label="Open Settings"
             title="Settings"
             onClick={() => {
-              androidBridge.haptic();
+              androidBridge.triggerHaptic('tick');
               navigate('settings-general');
             }}
           >
@@ -969,35 +985,63 @@ export const HomePage: React.FC = () => {
                           }
                         : null;
                       return (
-                        <div
+                        <SwipeableTrackRow
                           key={song.id}
+                          onPlayNext={() => {
+                            playNextInQueue(chartSongToPreviewDomain(song));
+                            pushToast({
+                              tone: 'info',
+                              iconKind: 'next',
+                              artworkUrl: song.artworkUrl,
+                              title: 'Playing Next',
+                              description: song.title,
+                            });
+                          }}
+                          onAddToQueue={() => {
+                            addToQueue(chartSongToPreviewDomain(song));
+                            pushToast({
+                              tone: 'info',
+                              iconKind: 'queue',
+                              artworkUrl: song.artworkUrl,
+                              title: 'Added to Queue',
+                              description: song.title,
+                            });
+                          }}
+                          onLongPress={(rect) => {
+                            useContextPreviewStore.getState().openPreview({
+                              kind: 'song',
+                              id: song.id,
+                              title: song.title,
+                              subtitle: song.artist,
+                              artworkUrl: song.artworkUrl,
+                              album: songAlbum,
+                              track: chartSongToPreviewDomain(song),
+                              anchorRect: rect,
+                              onOpenAlbum: (al) => setSelectedAlbum(al),
+                            });
+                          }}
+                        >
+                        <div
                           className={`sn-song-mix-row sn-tactile-row ${isActive ? 'sn-song-mix-row--active' : ''}`.trim()}
-                          {...makeLongPressProps({
-                            kind: 'song',
-                            id: song.id,
-                            title: song.title,
-                            subtitle: song.artist,
-                            artworkUrl: song.artworkUrl,
-                            album: songAlbum,
-                            track: chartSongToPreviewDomain(song),
-                          })}
                         >
                           <button
                             type="button"
                             className="sn-song-mix-row__main"
                             disabled={resolvingSongId !== null}
                             onClick={() => {
-                              if (longPressFiredRef.current) {
-                                longPressFiredRef.current = false;
-                                return;
-                              }
                               void handlePlayChartSong(song);
                             }}
                           >
                             <span
                               className={`sn-chart-song-rank ${rank <= 3 ? 'sn-chart-song-rank--top' : ''}`.trim()}
                             >
-                              {isBusy ? <Loader2 size={14} className="sn-spin" /> : rank}
+                              {isBusy ? (
+                                <Loader2 size={14} className="sn-spin" />
+                              ) : isActive ? (
+                                <ActiveLevelBars playing={status === 'playing'} />
+                              ) : (
+                                rank
+                              )}
                             </span>
                             <Artwork src={song.artworkUrl} alt={song.title} size={52} />
                             <div className="sn-song-mix-row__meta">
@@ -1010,7 +1054,7 @@ export const HomePage: React.FC = () => {
                             className="sn-more-pill"
                             aria-label={`Queue ${song.title}`}
                             onClick={() => {
-                              triggerLightHaptic();
+                              androidBridge.triggerHaptic('confirm');
                               addToQueue(chartSongToPreviewDomain(song));
                               pushToast({
                                 tone: 'info',
@@ -1024,6 +1068,7 @@ export const HomePage: React.FC = () => {
                             <Plus size={16} />
                           </button>
                         </div>
+                        </SwipeableTrackRow>
                       );
                     })}
                   </div>

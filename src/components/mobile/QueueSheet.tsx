@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { AnimatedPlayIcon } from '@/components/media/MotionControls';
-import { SegmentedControl, TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
+import { SegmentedControl, TactileButton } from '@/components/settings/SettingsPrimitives';
 import { MarqueeText } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
 import { useLibraryStore } from '@/stores/libraryStore';
@@ -136,7 +136,7 @@ export const QueueSheet: React.FC<QueueSheetProps> = ({
 
   const handleClearUpcoming = () => {
     if (upNext.length === 0) return;
-    triggerLightHaptic();
+    androidBridge.triggerHaptic('confirm');
     const removed = clearUpcomingQueue();
     if (removed.length > 0) {
       pushToast({
@@ -155,10 +155,11 @@ export const QueueSheet: React.FC<QueueSheetProps> = ({
 
   const handleShuffleLikedSongs = () => {
     if (likedSongs.length === 0) {
+      androidBridge.triggerHaptic('reject');
       pushToast({ tone: 'info', title: 'No Liked Songs yet', description: 'Tap the heart on songs you love first.' });
       return;
     }
-    triggerLightHaptic();
+    androidBridge.triggerHaptic('confirm');
     const existing = new Set(queue.map((t) => t.id));
     const candidates = likedSongs.filter((t) => !existing.has(t.id));
     const pool = [...(candidates.length > 0 ? candidates : likedSongs)];
@@ -226,7 +227,7 @@ export const QueueSheet: React.FC<QueueSheetProps> = ({
     e.stopPropagation();
     e.currentTarget.setPointerCapture?.(e.pointerId);
     dragStartYRef.current = e.clientY;
-    androidBridge.haptic();
+    androidBridge.triggerHaptic('heavy');
     setDragState({ fromOffset: offset, hoverOffset: offset, deltaY: 0 });
   };
 

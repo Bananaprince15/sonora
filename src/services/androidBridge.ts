@@ -151,6 +151,7 @@ interface NativeAndroidInterface {
   pickSafMusicFolder: () => void;
   pickSafAudioFiles: () => void;
   performHaptic: () => void;
+  triggerHaptic?: (type: string) => void;
   performHapticPattern?: (patternName: string) => void;
   setGyroEnabled?: (enabled: boolean) => void;
   saveReplayCardPng?: (requestId: string, base64Png: string, filename: string) => void;
@@ -241,10 +242,13 @@ export interface AudioRouteStatePayload {
   appliedProfile?: DeviceEqProfilePayload | null;
 }
 
+export type SonoraHapticType = 'tick' | 'confirm' | 'heavy' | 'reject';
+
 declare global {
   interface Window {
     __SONORA_ANDROID__?: NativeAndroidInterface;
     __sonoraHandleBack?: () => boolean;
+    __sonoraCanNavigateBack?: () => boolean;
   }
 }
 
@@ -420,10 +424,20 @@ export const androidBridge = {
   },
 
   haptic(): void {
-    const res = invokeNative('performHaptic');
-    if (!res.called && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    androidBridge.triggerHaptic('tick');
+  },
+
+  triggerHaptic(type: SonoraHapticType = 'tick'): void {
+    const res = invokeNative('triggerHaptic', type);
+    if (res.called) return;
+    const legacy = invokeNative('performHaptic');
+    if (legacy.called) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
-        navigator.vibrate(8);
+        if (type === 'tick') navigator.vibrate(8);
+        else if (type === 'confirm') navigator.vibrate(12);
+        else if (type === 'heavy') navigator.vibrate(18);
+        else navigator.vibrate([18, 40, 18]);
       } catch {
         // ignore unsupported vibrate environments
       }

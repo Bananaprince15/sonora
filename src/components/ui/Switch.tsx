@@ -25,7 +25,7 @@ export const Switch: React.FC<SwitchProps> = ({
   const handleToggle = () => {
     if (disabled) return;
     try {
-      androidBridge.haptic();
+      androidBridge.triggerHaptic('tick');
     } catch {
       // ignore haptic failure
     }

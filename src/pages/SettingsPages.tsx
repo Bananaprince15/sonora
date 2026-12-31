@@ -78,7 +78,7 @@ import { useNavigationStore } from "@/stores/navigationStore";
 import { isNewYearThemeActive, useNewYearStore } from "@/stores/newYearStore";
 import { useOfflineCacheStore } from "@/stores/offlineCacheStore";
 import { usePlayerStore } from "@/stores/playerStore";
-import { type ChartRegion, useUiStore } from "@/stores/uiStore";
+import { type ChartRegion, type LiquidGlassStyle, useUiStore } from "@/stores/uiStore";
 import type { AppRoute } from "@/types/domain";
 import { getDynamicAppVersion } from "@/utils/appVersion";
 import { SONORA_SPRING_SHEET, useMotionSafe } from "@/utils/motion";
@@ -156,6 +156,7 @@ export const GeneralSettingsPage: React.FC = () => {
     offlineMode,
     autoDownloadLikedWifi,
     deviceEqAutoSwitch,
+    liquidGlassStyle,
     updateUiPrefs,
     pushToast,
   } = useUiStore();
@@ -1621,6 +1622,39 @@ export const GeneralSettingsPage: React.FC = () => {
                   updateUiPrefs({ gyroTiltEnabled: v, liteMode: !v })
                 }
               />
+            </div>
+
+            <div className="sn-ios-row sn-ios-row--col" data-glass-style-control="true">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  width: "100%",
+                }}
+              >
+                <span className="sn-settings-badge-blue sn-settings-badge--sm">
+                  <Wand2 size={15} />
+                </span>
+                <div className="sn-ios-row__body">
+                  <span className="sn-ios-row__title">Liquid Glass Style</span>
+                  <span className="sn-ios-row__desc">
+                    Adjust translucency on the dock, Mini-Player, menus, and floating bars.
+                  </span>
+                </div>
+              </div>
+              <div style={{ width: "100%", paddingTop: 2 }}>
+                <SegmentedControl<LiquidGlassStyle>
+                  ariaLabel="Liquid Glass Style"
+                  options={[
+                    { value: "clear", label: "Clear" },
+                    { value: "balanced", label: "Balanced" },
+                    { value: "frosted", label: "Frosted" },
+                  ]}
+                  value={liquidGlassStyle}
+                  onChange={(style) => updateUiPrefs({ liquidGlassStyle: style })}
+                />
+              </div>
             </div>
           </section>
         </motion.div>

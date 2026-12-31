@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { SnowBokehOverlay } from '@/components/mobile/SnowBokehOverlay';
 import { NewYear2027Controller } from '@/components/newyear/NewYear2027Controller';
+import { HapticTouchPreview } from '@/components/ui/HapticTouchPreview';
 import { MainLayout } from '@/layouts/MainLayout';
 import { useThemeStore } from '@/stores/themeStore';
 import { useUiStore } from '@/stores/uiStore';
@@ -20,6 +21,7 @@ export const App: React.FC = () => {
   return (
     <MotionConfig reducedMotion={motionSafe ? 'user' : 'always'}>
       <MainLayout />
+      <HapticTouchPreview />
       <SnowBokehOverlay />
       <NewYear2027Controller />
     </MotionConfig>

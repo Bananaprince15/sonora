@@ -1,11 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Clock3, GripVertical, Heart, MoreHorizontal, Pause, Play } from 'lucide-react';
+import { ActiveLevelBars } from '@/components/media/ActiveLevelBars';
 import { Artwork } from '@/components/media/MediaPrimitives';
 import { SwipeableTrackRow } from '@/components/media/SwipeableTrackRow';
 import { Button } from '@/components/ui';
 import { ContextMenu } from '@/components/ui/ContextMenu';
 import { startSongRadio } from '@/services/songRadioService';
 import { tauriClient } from '@/services/tauriClient';
+import { useContextPreviewStore } from '@/stores/contextPreviewStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlayerStore, type ContextMenuEntry } from '@/stores/playerStore';
@@ -249,6 +251,17 @@ export const TrackList: React.FC<TrackListProps> = ({
                       description: track.title,
                     });
                   }}
+                  onLongPress={(rect) => {
+                    useContextPreviewStore.getState().openPreview({
+                      kind: 'song',
+                      id: track.id,
+                      title: track.title,
+                      subtitle: track.artistName,
+                      artworkUrl: track.artworkPath,
+                      track: domainTrack,
+                      anchorRect: rect,
+                    });
+                  }}
                 >
                 <div
                   draggable={draggable}
@@ -272,6 +285,8 @@ export const TrackList: React.FC<TrackListProps> = ({
                   <div className="sn-track-row__index-cell">
                     {draggable ? (
                       <GripVertical size={14} style={{ color: 'var(--text-tertiary)', cursor: 'grab' }} />
+                    ) : active ? (
+                      <ActiveLevelBars playing={isPlaying} />
                     ) : (
                       <span className={`sn-track-row__num ${active ? 'sn-track-row__num--active' : ''}`.trim()}>
                         {idx + 1}

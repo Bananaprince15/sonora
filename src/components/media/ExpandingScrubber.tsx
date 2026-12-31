@@ -41,10 +41,10 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / width));
     if (ratio <= 0.002 && edgeHapticRef.current !== 'start') {
       edgeHapticRef.current = 'start';
-      androidBridge.haptic();
+      androidBridge.triggerHaptic('tick');
     } else if (ratio >= 0.998 && edgeHapticRef.current !== 'end') {
       edgeHapticRef.current = 'end';
-      androidBridge.haptic();
+      androidBridge.triggerHaptic('tick');
     } else if (ratio > 0.02 && ratio < 0.98) {
       edgeHapticRef.current = 'none';
     }
@@ -62,7 +62,7 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
     const nextMs = computeMsFromClientX(e.clientX);
     setScrubMs(nextMs);
     setIsScrubbing(true);
-    androidBridge.haptic();
+    androidBridge.triggerHaptic('tick');
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -76,7 +76,7 @@ export const ExpandingScrubber: React.FC<ExpandingScrubberProps> = ({
     setIsScrubbing(false);
     if (!cancelled) {
       onSeek(finalMs);
-      androidBridge.haptic();
+      androidBridge.triggerHaptic('tick');
     }
     edgeHapticRef.current = 'none';
   };

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, animate, motion, useMotionValue, useTransform } from 'framer-motion';
+import { AnimatePresence, animate, motion, useMotionValue, useTransform, type MotionValue } from 'framer-motion';
 import {
   CheckCircle2,
   Disc3,
@@ -53,6 +53,7 @@ import { SONORA_SPRING, SONORA_SPRING_SHEET, useMotionSafe } from '@/utils/motio
 interface MobileNowPlayingSheetProps {
   open: boolean;
   palette: AmbientPalette;
+  sheetProgress?: MotionValue<number>;
   onClose: () => void;
 }
 
@@ -76,6 +77,7 @@ const SHEET_SPRING = { type: 'spring' as const, stiffness: 320, damping: 30 };
 export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   open,
   palette,
+  sheetProgress,
   onClose,
 }) => {
   const {
@@ -150,6 +152,8 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   const lyricsPronunciation = lyricsPronunciationEnabled;
   const targetLang = lyricsTargetLang || 'en';
 
+  useBackHandler(BACK_PRIORITY.MODAL, open && lyricShareOpen, () => setLyricShareOpen(false));
+  useBackHandler(BACK_PRIORITY.MODAL, open && langPickerOpen, () => setLangPickerOpen(false));
   useBackHandler(BACK_PRIORITY.MODAL, open && soundSheetOpen, () => setSoundSheetOpen(false));
   useBackHandler(BACK_PRIORITY.MODAL, open && optionsMenuOpen, () => setOptionsMenuOpen(false));
   useBackHandler(BACK_PRIORITY.LYRICS, open && stageMode === 'lyrics', () => {
@@ -192,6 +196,13 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
   useEffect(() => {
     androidBridge.setSystemBars('#09090B', '#09090B');
     sheetY.set(0);
+    if (sheetProgress) {
+      if (motionSafe) {
+        animate(sheetProgress, open ? 1 : 0, SHEET_SPRING);
+      } else {
+        sheetProgress.set(open ? 1 : 0);
+      }
+    }
     if (!open) {
       setQueueOpen(false);
       setSoundSheetOpen(false);
@@ -201,7 +212,16 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
       setSyncBarOpen(false);
       setStageMode('artwork');
     }
-  }, [open, sheetY]);
+  }, [open, sheetY, sheetProgress, motionSafe]);
+
+  useEffect(() => {
+    if (!sheetProgress || !open) return;
+    return sheetY.on('change', (latest) => {
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+      const next = Math.max(0, Math.min(1, 1 - Math.max(0, latest) / Math.max(300, vh)));
+      sheetProgress.set(next);
+    });
+  }, [sheetProgress, open, sheetY]);
 
   useEffect(() => {
     return () => {
@@ -452,10 +472,13 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
             dragElastic={{ top: 0, bottom: 0.42 }}
             dragTransition={{ bounceStiffness: 320, bounceDamping: 30 }}
             onDragEnd={(_, info) => {
-              if (info.offset.y > 110 || info.velocity.y > 520) {
+              const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+              if (info.offset.y > vh * 0.28 || info.velocity.y > 450) {
+                androidBridge.triggerHaptic('tick');
                 onClose();
               } else if (motionSafe) {
                 animate(sheetY, 0, SHEET_SPRING);
+                if (sheetProgress) animate(sheetProgress, 1, SHEET_SPRING);
               }
             }}
           >
@@ -827,7 +850,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       ariaLabel={currentTrack.liked ? 'Unlike track' : 'Like track'}
                       className={`sn-np-glass-circle ${currentTrack.liked ? 'sn-np-glass-circle--liked' : ''}`.trim()}
                       onClick={() => {
-                        androidBridge.haptic();
+                        androidBridge.triggerHaptic(currentTrack.liked ? 'tick' : 'confirm');
                         toggleCurrentTrackLike();
                       }}
                     />
@@ -1280,6 +1303,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                             type="button"
                             className="sn-chip"
                             onClick={() => {
+                              androidBridge.triggerHaptic('confirm');
                               setSleepTimerMinutes(m);
                               pushToast({
                                 tone: 'info',
@@ -1295,6 +1319,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                           className={`sn-chip ${sleepTimerMode === 'end_of_track' ? 'sn-chip--active' : ''}`.trim()}
                           onClick={() => {
                             const next = sleepTimerMode !== 'end_of_track';
+                            androidBridge.triggerHaptic(next ? 'confirm' : 'tick');
                             setSleepTimerEndOfTrack(next);
                             pushToast({
                               tone: 'info',
@@ -1311,6 +1336,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       type="button"
                       className="sn-drawer__item"
                       onClick={() => {
+                        androidBridge.triggerHaptic('confirm');
                         void downloadTrack(currentTrack).then((res) => {
                           pushToast({ tone: res.ok ? 'success' : 'warning', title: res.message });
                         });
@@ -1329,7 +1355,7 @@ export const MobileNowPlayingSheet: React.FC<MobileNowPlayingSheetProps> = ({
                       type="button"
                       className="sn-drawer__item"
                       onClick={() => {
-                        androidBridge.haptic();
+                        androidBridge.triggerHaptic('confirm');
                         setOptionsMenuOpen(false);
                         useNewYearStore.getState().openDropSheet(currentTrack);
                       }}

@@ -82,9 +82,7 @@ class MainActivity : TauriActivity(), SensorEventListener {
                     if (!handled) {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
-                                isEnabled = false
-                                onBackPressedDispatcher.onBackPressed()
-                                isEnabled = true
+                                moveTaskToBack(true)
                             }
                         }
                     }

@@ -27,11 +27,10 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { AlbumDetailSheet } from '@/components/home/AlbumDetailSheet';
+import { EditorialDetailHeader } from '@/components/media/EditorialDetailHeader';
 import {
   Artwork,
-  EntityHeader,
   MediaCard,
-  PlayFab,
 } from '@/components/media/MediaPrimitives';
 import { PlaylistMosaicArtwork } from '@/components/media/PlaylistMosaicArtwork';
 import { TrackList } from '@/components/media/TrackList';
@@ -41,6 +40,7 @@ import { RollingNumber } from '@/components/ui/RollingNumber';
 import { androidBridge } from '@/services/androidBridge';
 import type { ChartAlbum } from '@/services/homeCharts';
 import { tauriClient } from '@/services/tauriClient';
+import { useContextPreviewStore } from '@/stores/contextPreviewStore';
 import { useLayoutStore } from '@/stores/layoutStore';
 import {
   buildPinId,
@@ -450,11 +450,22 @@ export const LibraryPage: React.FC = () => {
                   onTouchStart={(e) => {
                     const touch = e.touches[0];
                     if (!touch) return;
-                    const cx = touch.clientX;
-                    const cy = touch.clientY;
+                    const rect = e.currentTarget.getBoundingClientRect();
                     longPressTimerRef.current = window.setTimeout(() => {
-                      openMenuAt(cx, cy);
-                    }, 480);
+                      useContextPreviewStore.getState().openPreview({
+                        kind: 'pin',
+                        id: item.id,
+                        title: item.title,
+                        subtitle: item.subtitle,
+                        artworkUrl: item.artworkPath,
+                        pinMeta: {
+                          id: item.id,
+                          kind: item.kind === 'liked_songs' ? 'playlist' : item.kind,
+                          collectionId: item.collectionId ?? null,
+                        },
+                        anchorRect: rect,
+                      });
+                    }, 420);
                   }}
                   onTouchEnd={() => {
                     if (longPressTimerRef.current !== null) {
@@ -1155,6 +1166,7 @@ const PlaylistsSection: React.FC<{
               subtitle: `${pl?.trackCount ?? 0} songs`,
               artworkPath: pl?.artworkPath,
             });
+            androidBridge.triggerHaptic(res.ok ? 'confirm' : 'reject');
             pushToast({
               tone: res.ok ? 'success' : 'warning',
               title: res.ok ? (res.pinned ? `Pinned "${name}"` : `Unpinned "${name}"`) : (res.message ?? 'Cannot pin'),
@@ -1374,53 +1386,40 @@ export const LikedSongsPage: React.FC = () => {
 
   return (
     <div className="sn-page-container">
-      <EntityHeader
-        typeLabel="Playlist"
+      <EditorialDetailHeader
+        variant="liked"
         title="Liked Songs"
-        artworkBg="var(--accent-primary)"
-        fallbackIcon={<Heart size={64} fill="currentColor" />}
-        meta={
-          <>
-            <strong>{currentUser.displayName}</strong>
-            <span>·</span>
-            <span>{liked.length} songs</span>
-            {totalMs > 0 && (
-              <>
-                <span>·</span>
-                <span>{formatDuration(totalMs)}</span>
-              </>
-            )}
-          </>
+        subtitle={currentUser.displayName}
+        meta={`${liked.length} songs${totalMs > 0 ? ` · ${formatDuration(totalMs)}` : ''}`}
+        heroArtworkNode={
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              backgroundColor: 'var(--accent-primary)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#FFFFFF',
+            }}
+          >
+            <Heart size={72} fill="currentColor" strokeWidth={0} />
+          </div>
         }
+        playDisabled={liked.length === 0}
+        onBack={() => navigate('library')}
+        onPlay={() => {
+          const first = liked[0];
+          if (first) void playLikedTrack(first, 0);
+        }}
+        onShuffle={() => {
+          toggleShuffle();
+          const first = liked[0];
+          if (first) void playLikedTrack(first, 0);
+        }}
       />
 
       <div className="sn-action-bar">
-        {liked.length > 0 && (
-          <>
-            <PlayFab
-              size="lg"
-              aria-label="Play Liked Songs"
-              onClick={() => {
-                const first = liked[0];
-                if (first) void playLikedTrack(first, 0);
-              }}
-            />
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Shuffle Liked Songs"
-              onClick={() => {
-                toggleShuffle();
-                const idx = Math.floor(Math.random() * liked.length);
-                const chosen = liked[idx];
-                if (chosen) void playLikedTrack(chosen, idx);
-              }}
-              style={{ width: 40, height: 40 }}
-            >
-              <Shuffle size={22} />
-            </Button>
-          </>
-        )}
         <Button
           variant={likedPinned ? 'primary' : 'secondary'}
           size="sm"
@@ -1433,6 +1432,7 @@ export const LikedSongsPage: React.FC = () => {
               subtitle: `${liked.length} songs`,
               artworkPath: null,
             });
+            androidBridge.triggerHaptic(res.ok ? 'confirm' : 'reject');
             pushToast({
               tone: res.ok ? 'success' : 'warning',
               iconKind: 'pin',

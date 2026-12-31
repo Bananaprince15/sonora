@@ -1,6 +1,6 @@
 [package]
 name = "sonora"
-version = "0.6.3"
+version = "0.6.4"
 description = "SONORA — High-fidelity music streaming & local library application (Created by Banana Prince)"
 authors = ["Banana Prince"]
 edition = "2021"

@@ -18,6 +18,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { ActiveLevelBars } from '@/components/media/ActiveLevelBars';
 import {
   Artwork,
   MediaCard,
@@ -40,6 +41,7 @@ import {
   officialTrackToDomain,
 } from '@/services/remoteApi';
 import { startSongRadio } from '@/services/songRadioService';
+import { useContextPreviewStore } from '@/stores/contextPreviewStore';
 import { toDomainTrack, useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useOfflineCacheStore } from '@/stores/offlineCacheStore';
@@ -101,6 +103,7 @@ export const SearchPage: React.FC = () => {
     searchResults,
     searchHistory,
     likedSongs,
+    tracks: libraryTracks,
     isTrackLiked,
     toggleLikeTrackRecord,
     runSearch,
@@ -108,7 +111,7 @@ export const SearchPage: React.FC = () => {
     removeSearchHistoryItem,
   } = useLibraryStore();
   const { setQueue, addToQueue, playNextInQueue, currentTrack, status } = usePlayerStore();
-  const { downloadTrack, isDownloaded, progressById } = useOfflineCacheStore();
+  const { downloadTrack, isDownloaded, progressById, items: offlineItems } = useOfflineCacheStore();
   const pushToast = useUiStore((s) => s.pushToast);
   const offlineMode = useUiStore((s) => s.offlineMode);
 
@@ -133,16 +136,46 @@ export const SearchPage: React.FC = () => {
     }
   }, [query]);
 
-  useEffect(() => {
-    if (inputValue === lastDispatchedRef.current) return;
-    const timer = window.setTimeout(() => {
-      lastDispatchedRef.current = inputValue;
-      navigate('search', { query: inputValue, replace: true });
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [inputValue, navigate]);
-
   const activeQuery = inputValue.trim();
+
+  // Instant (<15ms) local library match (Liked Songs, Downloads, Local files) before network returns
+  const instantLibraryTracks = useMemo(() => {
+    const q = activeQuery.toLowerCase();
+    if (!q || isDirectUrl(activeQuery)) return [];
+    const seen = new Set<string>();
+    const matches: Track[] = [];
+    const pushIfMatch = (track: Track) => {
+      if (seen.has(track.id)) return;
+      const hay = `${track.title} ${track.artistName} ${track.albumTitle}`.toLowerCase();
+      if (hay.includes(q)) {
+        seen.add(track.id);
+        matches.push(track);
+      }
+    };
+    for (const liked of likedSongs) pushIfMatch(toDomainTrack(liked));
+    for (const dl of offlineItems) {
+      const hay = `${dl.title} ${dl.artistName} ${dl.albumTitle}`.toLowerCase();
+      if (hay.includes(q) && !seen.has(dl.trackId)) {
+        seen.add(dl.trackId);
+        matches.push({
+          id: dl.trackId,
+          providerId: 'local',
+          title: dl.title,
+          artistName: dl.artistName,
+          albumTitle: dl.albumTitle || 'Offline Download',
+          discNumber: 1,
+          durationMs: dl.durationMs ?? 0,
+          artworkPath: dl.localArtworkPath ?? dl.remoteArtworkUrl ?? null,
+          sourceUri: dl.localAudioPath || dl.trackId,
+          liked: isTrackLiked(dl.trackId),
+          playCount: 0,
+          dateAdded: new Date(dl.downloadedAtMs || Date.now()).toISOString(),
+        });
+      }
+    }
+    for (const local of libraryTracks) pushIfMatch(toDomainTrack(local));
+    return matches.slice(0, 6);
+  }, [activeQuery, likedSongs, offlineItems, libraryTracks, isTrackLiked]);
 
   const liveSuggestions = useMemo(() => {
     const q = activeQuery.toLowerCase();
@@ -179,7 +212,7 @@ export const SearchPage: React.FC = () => {
     return list;
   }, [activeQuery, searchHistory, catalogTracks, likedSongs]);
 
-  // Official iTunes Search API catalog lookup (Audius intentionally hidden from main search)
+  // Official iTunes Search API catalog lookup with single 280ms debounce + AbortController
   useEffect(() => {
     const controller = new AbortController();
     if (!activeQuery || isDirectUrl(activeQuery)) {
@@ -205,6 +238,10 @@ export const SearchPage: React.FC = () => {
     setStreamError(null);
 
     const timer = window.setTimeout(() => {
+      if (inputValue !== lastDispatchedRef.current) {
+        lastDispatchedRef.current = inputValue;
+        navigate('search', { query: inputValue, replace: true });
+      }
       void runSearch(activeQuery);
 
       void (async () => {
@@ -229,13 +266,13 @@ export const SearchPage: React.FC = () => {
           }
         }
       })();
-    }, 110);
+    }, 280);
 
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [activeQuery, runSearch, retryCounter]);
+  }, [activeQuery, inputValue, navigate, offlineMode, runSearch, retryCounter]);
 
   const resolveAndPlayOfficial = async (
     item: OfficialCatalogTrack,
@@ -343,7 +380,7 @@ export const SearchPage: React.FC = () => {
       searchResults.albums.length +
       searchResults.artists.length
     : 0;
-  const totalHits = localHits + catalogTracks.length;
+  const totalHits = localHits + catalogTracks.length + instantLibraryTracks.length;
   const topTrack = searchResults?.tracks[0] ?? null;
   const topCatalog = catalogTracks[0] ?? null;
 
@@ -371,6 +408,10 @@ export const SearchPage: React.FC = () => {
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
+          if (!inputValue.trim()) {
+            androidBridge.triggerHaptic('reject');
+            return;
+          }
           applyInstantQuery(inputValue);
         }}
       >
@@ -471,7 +512,7 @@ export const SearchPage: React.FC = () => {
               </div>
 
               <div className="sn-recent-list">
-                {searchHistory.slice(0, 12).map((term) => (
+                {searchHistory.slice(0, 8).map((term) => (
                   <div key={term} className="sn-recent-row">
                     <button
                       type="button"
@@ -639,6 +680,82 @@ export const SearchPage: React.FC = () => {
             </div>
           )}
 
+          {instantLibraryTracks.length > 0 && (filter === 'all' || filter === 'tracks') && (
+            <section
+              className="sn-oled-section sn-instant-library-block sn-fade-in-180"
+              aria-label="In Your Library"
+              data-instant-library-results="true"
+            >
+              <div className="sn-oled-section__row">
+                <h2 className="sn-oled-section__title">In Your Library</h2>
+              </div>
+              <div className="sn-oled-track-list">
+                {instantLibraryTracks.map((track) => {
+                  const active = currentTrack?.id === track.id;
+                  const playingThis = active && status === 'playing';
+                  return (
+                    <SwipeableTrackRow
+                      key={`instant-${track.id}`}
+                      onPlayNext={() => {
+                        playNextInQueue(track);
+                        pushToast({
+                          tone: 'info',
+                          iconKind: 'next',
+                          artworkUrl: track.artworkPath,
+                          title: 'Playing Next',
+                          description: track.title,
+                        });
+                      }}
+                      onAddToQueue={() => {
+                        addToQueue(track);
+                        pushToast({
+                          tone: 'info',
+                          iconKind: 'queue',
+                          artworkUrl: track.artworkPath,
+                          title: 'Added to Queue',
+                          description: track.title,
+                        });
+                      }}
+                      onLongPress={(rect) => {
+                        useContextPreviewStore.getState().openPreview({
+                          kind: 'song',
+                          id: track.id,
+                          title: track.title,
+                          subtitle: track.artistName,
+                          artworkUrl: track.artworkPath,
+                          track,
+                          anchorRect: rect,
+                        });
+                      }}
+                    >
+                      <div className={`sn-song-mix-row ${active ? 'sn-song-mix-row--active' : ''}`.trim()}>
+                        <button
+                          type="button"
+                          className="sn-song-mix-row__main"
+                          onClick={() => {
+                            androidBridge.triggerHaptic('tick');
+                            setQueue([track], 0, true);
+                          }}
+                        >
+                          <Artwork src={track.artworkPath} alt={track.title} size={44} />
+                          <div className="sn-song-mix-row__meta">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                              {active && <ActiveLevelBars playing={playingThis} />}
+                              <span className="sn-song-mix-row__title">{track.title}</span>
+                            </div>
+                            <span className="sn-song-mix-row__artist">
+                              {track.artistName} · {track.albumTitle}
+                            </span>
+                          </div>
+                        </button>
+                      </div>
+                    </SwipeableTrackRow>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {catalogLoading && totalHits === 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Searching official music catalog">
               {Array.from({ length: 6 }).map((_, i) => (
@@ -761,7 +878,7 @@ export const SearchPage: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="sn-oled-track-list">
+                  <div className="sn-oled-track-list sn-fade-in-180">
                     {catalogTracks.map((item) => {
                       const active = currentTrack?.id === item.id;
                       const playingThis = active && status === 'playing';
@@ -775,6 +892,17 @@ export const SearchPage: React.FC = () => {
                           key={item.id}
                           onPlayNext={() => void resolveAndPlayOfficial(item, 'next')}
                           onAddToQueue={() => void resolveAndPlayOfficial(item, 'queue')}
+                          onLongPress={(rect) => {
+                            useContextPreviewStore.getState().openPreview({
+                              kind: 'song',
+                              id: item.id,
+                              title: item.title,
+                              subtitle: item.artist,
+                              artworkUrl: item.artworkUrl,
+                              track: catalogPreviewTrack(item),
+                              anchorRect: rect,
+                            });
+                          }}
                         >
                         <div
                           className={`sn-song-mix-row ${active ? 'sn-song-mix-row--active' : ''}`.trim()}
@@ -788,14 +916,7 @@ export const SearchPage: React.FC = () => {
                             <Artwork src={item.artworkUrl} alt={item.title} size={56} />
                             <div className="sn-song-mix-row__meta">
                               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                                {playingThis && (
-                                  <span className="sn-eq-bars" aria-hidden="true">
-                                    <span />
-                                    <span />
-                                    <span />
-                                    <span />
-                                  </span>
-                                )}
+                                {active && <ActiveLevelBars playing={playingThis} />}
                                 <span className="sn-song-mix-row__title">{item.title}</span>
                               </div>
                               <span className="sn-song-mix-row__artist">

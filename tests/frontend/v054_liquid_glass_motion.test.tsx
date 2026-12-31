@@ -197,7 +197,7 @@ describe('SONORA v0.5.4 Apple Liquid Glass & Motion overhaul', () => {
     expect(seekSpy).toHaveBeenCalledWith(18000);
   });
 
-  it('renders edge-to-edge Liquid Glass bottom dock with 6 tabs and 2px mini-player progress hairline', () => {
+  it('renders edge-to-edge Liquid Glass bottom dock with 5 tabs and 2px mini-player progress hairline', () => {
     usePlayerStore.setState({
       currentTrack: SAMPLE_TRACK,
       queue: [SAMPLE_TRACK],
@@ -215,7 +215,6 @@ describe('SONORA v0.5.4 Apple Liquid Glass & Motion overhaul', () => {
       'Explore',
       'Library',
       'Friends',
-      'Ranks',
       'Search',
     ]);
     expect(container.querySelector('.sn-lg-edge-dock__slider')).toBeInTheDocument();

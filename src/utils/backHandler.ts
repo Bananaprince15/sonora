@@ -3,6 +3,7 @@ import { androidBridge } from '@/services/androidBridge';
 import { useNavigationStore } from '@/stores/navigationStore';
 
 export const BACK_PRIORITY = {
+  CONTEXT_PREVIEW: 110,
   MODAL: 100,
   LYRICS: 80,
   QUEUE: 70,
@@ -31,6 +32,12 @@ export function registerBackHandler(
   };
 }
 
+export function canNavigateBack(): boolean {
+  if (stack.length > 0) return true;
+  const nav = useNavigationStore.getState();
+  return nav.canGoBack() || nav.current.route !== 'home';
+}
+
 export function handleSonoraBackPress(): boolean {
   // Highest priority first; ties break by most-recently registered (LIFO).
   const ordered = [...stack].sort((a, b) =>
@@ -39,7 +46,7 @@ export function handleSonoraBackPress(): boolean {
   for (const entry of ordered) {
     const handled = entry.handler();
     if (handled !== false) {
-      androidBridge.haptic();
+      androidBridge.triggerHaptic('tick');
       return true;
     }
   }
@@ -47,23 +54,29 @@ export function handleSonoraBackPress(): boolean {
   const nav = useNavigationStore.getState();
   if (nav.canGoBack()) {
     nav.goBack();
-    androidBridge.haptic();
+    androidBridge.triggerHaptic('tick');
     return true;
   }
   if (nav.current.route !== 'home') {
     nav.navigate('home');
-    androidBridge.haptic();
+    androidBridge.triggerHaptic('tick');
     return true;
   }
   return false;
 }
 
+export const handleNativeBack = handleSonoraBackPress;
+
 export function installGlobalBackHandler(): () => void {
   if (typeof window === 'undefined') return () => {};
   window.__sonoraHandleBack = handleSonoraBackPress;
+  window.__sonoraCanNavigateBack = canNavigateBack;
   return () => {
     if (window.__sonoraHandleBack === handleSonoraBackPress) {
       delete window.__sonoraHandleBack;
+    }
+    if (window.__sonoraCanNavigateBack === canNavigateBack) {
+      delete window.__sonoraCanNavigateBack;
     }
   };
 }

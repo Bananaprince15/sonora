@@ -586,6 +586,36 @@ class SonoraAndroidBridge(
     }
 
     @JavascriptInterface
+    fun triggerHaptic(type: String) {
+        try {
+            val code = when (type.lowercase().trim()) {
+                "tick" -> HapticFeedbackConstants.CLOCK_TICK
+                "confirm" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.CONFIRM
+                } else {
+                    HapticFeedbackConstants.CONTEXT_CLICK
+                }
+                "heavy" -> HapticFeedbackConstants.LONG_PRESS
+                "reject" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.REJECT
+                } else {
+                    HapticFeedbackConstants.LONG_PRESS
+                }
+                else -> HapticFeedbackConstants.CLOCK_TICK
+            }
+            activity.runOnUiThread {
+                try {
+                    webView.performHapticFeedback(code)
+                } catch (err: Throwable) {
+                    Log.e("SonoraBridge", "triggerHaptic UI call failed", err)
+                }
+            }
+        } catch (err: Throwable) {
+            Log.e("SonoraBridge", "triggerHaptic failed", err)
+        }
+    }
+
+    @JavascriptInterface
     fun setSystemBarColors(statusHex: String, navHex: String) {
         try {
             activity.runOnUiThread {

@@ -647,7 +647,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }
     const lower = clean.toLowerCase();
     const s = get();
-    const nextHistory = [clean, ...s.searchHistory.filter((q) => q.toLowerCase() !== lower)].slice(0, 12);
+    const nextHistory = [clean, ...s.searchHistory.filter((q) => q.toLowerCase() !== lower)].slice(0, 8);
     writeWebSearchHistory(nextHistory);
     set({
       searchResults: {

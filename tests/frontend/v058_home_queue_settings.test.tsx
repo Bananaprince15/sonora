@@ -252,10 +252,10 @@ describe('SONORA v0.5.8 Home, Queue & Settings Refinement Pass', () => {
     fireEvent.contextMenu(albumCard);
 
     const ctxDialog = await screen.findByRole('dialog', { name: 'Track and album actions' });
-    expect(within(ctxDialog).getByRole('button', { name: 'Play Next' })).toBeInTheDocument();
-    expect(within(ctxDialog).getByRole('button', { name: 'Add to Queue' })).toBeInTheDocument();
-    expect(within(ctxDialog).getByRole('button', { name: 'Pin to Library' })).toBeInTheDocument();
-    expect(within(ctxDialog).getByRole('button', { name: 'Go to Album' })).toBeInTheDocument();
+    expect(within(ctxDialog).getByRole('menuitem', { name: 'Play Next' })).toBeInTheDocument();
+    expect(within(ctxDialog).getByRole('menuitem', { name: 'Add to Queue' })).toBeInTheDocument();
+    expect(within(ctxDialog).getByRole('menuitem', { name: 'Pin to Library' })).toBeInTheDocument();
+    expect(within(ctxDialog).getByRole('menuitem', { name: 'Go to Album' })).toBeInTheDocument();
   });
 
   it('supports QueueSheet in-place Clear+Undo, promoteToPlayNext, Autoplay divider, Save as Playlist, and empty state', async () => {

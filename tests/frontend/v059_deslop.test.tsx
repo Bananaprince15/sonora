@@ -35,7 +35,7 @@ describe('v0.5.9 de-slop audit', () => {
   it('applies Liquid Glass only to the dock/mini-player in the v0.5.9 block', () => {
     const css = readFileSync(join(root, 'styles', 'mobile.css'), 'utf8');
     const block = css.slice(css.indexOf('SONORA v0.5.9'));
-    const glass = [...block.matchAll(/([^{}]+)\{[^}]*blur\(28px\)[^}]*\}/g)].map((m) => m[1]);
+    const glass = [...block.matchAll(/([^{}]+)\{[^}]*(?:blur\(28px\)|var\(--glass-blur\))[^}]*\}/g)].map((m) => m[1]);
     expect(glass.join(' ')).toMatch(/sn-lg-edge-dock/);
     expect(glass.join(' ')).not.toMatch(/sn-track-row|sn-ios-card|sn-home-/);
   });

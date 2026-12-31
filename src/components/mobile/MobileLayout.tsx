@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
+import {
+  AnimatePresence,
+  animate,
+  LayoutGroup,
+  motion,
+  useMotionValue,
+  useTransform,
+} from 'framer-motion';
 import {
   ChevronLeft,
   FastForward,
@@ -8,7 +15,6 @@ import {
   ListMusic,
   RefreshCw,
   Search,
-  Trophy,
   User,
   Users,
 } from 'lucide-react';
@@ -67,6 +73,8 @@ const SUBPAGE_TITLES: Partial<Record<AppRoute, string>> = {
   'update-center': 'Updates',
 };
 
+const SHEET_MORPH_SPRING = { type: 'spring' as const, stiffness: 320, damping: 30 };
+
 export const MobileLayout: React.FC = () => {
   const { current, navigate, goBack, canGoBack } = useNavigationStore();
   const {
@@ -87,9 +95,26 @@ export const MobileLayout: React.FC = () => {
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
   const [scrolledY, setScrolledY] = useState(0);
+  const [dockCondensed, setDockCondensed] = useState(false);
+
+  const sheetProgress = useMotionValue(0);
+  const browseScale = useTransform(sheetProgress, [0, 1], [1, 0.94]);
+  const browseRadius = useTransform(sheetProgress, [0, 1], [0, 20]);
+  const miniX = useMotionValue(0);
+  const miniY = useMotionValue(0);
 
   const scrollRef = useRef<HTMLElement | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const scrollDeltaRef = useRef(0);
   const touchStartYRef = useRef<number | null>(null);
+  const miniGestureRef = useRef<{
+    x: number;
+    y: number;
+    t: number;
+    locked: 'x' | 'y' | null;
+    dragged: boolean;
+  } | null>(null);
+  const miniSuppressClickRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
@@ -129,7 +154,10 @@ export const MobileLayout: React.FC = () => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
+    lastScrollTopRef.current = 0;
+    scrollDeltaRef.current = 0;
     setScrolledY(0);
+    setDockCondensed(false);
   }, [current.route, current.entityId]);
 
   useEffect(() => {
@@ -171,7 +199,32 @@ export const MobileLayout: React.FC = () => {
   }, [nowPlayingOpen]);
 
   const handleScroll = (e: React.UIEvent<HTMLElement>) => {
-    setScrolledY(e.currentTarget.scrollTop);
+    const el = e.currentTarget;
+    const nextTop = el.scrollTop;
+    setScrolledY(nextTop);
+
+    const nearBottom = nextTop + el.clientHeight >= el.scrollHeight - 24;
+    if (nextTop <= 12 || nearBottom) {
+      scrollDeltaRef.current = 0;
+      setDockCondensed(false);
+      lastScrollTopRef.current = nextTop;
+      return;
+    }
+
+    const delta = nextTop - lastScrollTopRef.current;
+    lastScrollTopRef.current = nextTop;
+    if ((delta > 0 && scrollDeltaRef.current < 0) || (delta < 0 && scrollDeltaRef.current > 0)) {
+      scrollDeltaRef.current = 0;
+    }
+    scrollDeltaRef.current += delta;
+
+    if (scrollDeltaRef.current > 32) {
+      setDockCondensed(true);
+      scrollDeltaRef.current = 0;
+    } else if (scrollDeltaRef.current < -16) {
+      setDockCondensed(false);
+      scrollDeltaRef.current = 0;
+    }
   };
 
   const handlePullTouchStart = (e: React.TouchEvent) => {
@@ -190,11 +243,104 @@ export const MobileLayout: React.FC = () => {
     const endY = e.changedTouches[0]?.clientY ?? startY;
     if (endY - startY > 92 && (scrollRef.current?.scrollTop ?? 0) <= 2) {
       setRefreshing(true);
-      androidBridge.haptic();
+      androidBridge.triggerHaptic('confirm');
       window.dispatchEvent(new CustomEvent('sonora:pull-refresh'));
       void Promise.all([hydrateAll(), refreshRecommendations()]).finally(() => {
         window.setTimeout(() => setRefreshing(false), 380);
       });
+    }
+  };
+
+  const handleMiniTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.touches[0];
+    if (!t) return;
+    miniSuppressClickRef.current = false;
+    miniGestureRef.current = {
+      x: t.clientX,
+      y: t.clientY,
+      t: Date.now(),
+      locked: null,
+      dragged: false,
+    };
+  };
+
+  const handleMiniTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = miniGestureRef.current;
+    const t = e.touches[0];
+    if (!g || !t) return;
+    const dx = t.clientX - g.x;
+    const dy = t.clientY - g.y;
+    if (!g.locked) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy)) {
+        g.locked = 'x';
+        g.dragged = true;
+      } else if (dy < -10 && Math.abs(dy) > Math.abs(dx)) {
+        g.locked = 'y';
+        g.dragged = true;
+      } else {
+        return;
+      }
+    }
+
+    if (g.locked === 'x') {
+      const clampedX = Math.max(-96, Math.min(96, dx));
+      miniX.set(clampedX);
+    } else if (g.locked === 'y') {
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+      const clampedDy = Math.min(0, dy);
+      miniY.set(clampedDy * 0.45);
+      sheetProgress.set(Math.max(0, Math.min(1, -clampedDy / Math.max(320, vh * 0.65))));
+    }
+  };
+
+  const handleMiniTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = miniGestureRef.current;
+    miniGestureRef.current = null;
+    if (!g) return;
+    const t = e.changedTouches[0];
+    const endX = t ? t.clientX : g.x;
+    const endY = t ? t.clientY : g.y;
+    const dx = endX - g.x;
+    const dy = endY - g.y;
+    const dt = Math.max(1, Date.now() - g.t);
+    const vx = dx / dt;
+    const vy = dy / dt;
+
+    if (g.dragged) {
+      miniSuppressClickRef.current = true;
+    }
+
+    if (g.locked === 'x') {
+      if (dx < -52 || vx < -0.45) {
+        androidBridge.triggerHaptic('tick');
+        nextTrack();
+      } else if (dx > 52 || vx > 0.45) {
+        androidBridge.triggerHaptic('tick');
+        previousTrack();
+      }
+      animate(miniX, 0, SHEET_MORPH_SPRING);
+    } else if (g.locked === 'y') {
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+      if (-dy > vh * 0.28 || -vy > 0.45) {
+        androidBridge.triggerHaptic('tick');
+        setNowPlayingOpen(true);
+        animate(sheetProgress, 1, SHEET_MORPH_SPRING);
+      } else {
+        animate(sheetProgress, 0, SHEET_MORPH_SPRING);
+      }
+      animate(miniY, 0, SHEET_MORPH_SPRING);
+    } else {
+      miniX.set(0);
+      miniY.set(0);
+    }
+  };
+
+  const handleMiniTouchCancel = () => {
+    miniGestureRef.current = null;
+    animate(miniX, 0, SHEET_MORPH_SPRING);
+    animate(miniY, 0, SHEET_MORPH_SPRING);
+    if (!nowPlayingOpen) {
+      animate(sheetProgress, 0, SHEET_MORPH_SPRING);
     }
   };
 
@@ -220,7 +366,6 @@ export const MobileLayout: React.FC = () => {
               : SUBPAGE_TITLES[current.route] ?? 'SONORA';
 
   const isExploreActive = current.route === 'discover' && current.entityId !== 'ranks';
-  const isRanksActive = current.route === 'discover' && current.entityId === 'ranks';
 
   const dockTabs = useMemo(
     () => [
@@ -253,13 +398,6 @@ export const MobileLayout: React.FC = () => {
         onSelect: () => navigate('friends-activity'),
       },
       {
-        id: 'ranks',
-        label: 'Ranks',
-        active: isRanksActive,
-        icon: <Trophy size={20} fill={isRanksActive ? 'currentColor' : 'none'} />,
-        onSelect: () => navigate('discover', { entityId: 'ranks' }),
-      },
-      {
         id: 'search',
         label: 'Search',
         active: current.route === 'search',
@@ -267,7 +405,7 @@ export const MobileLayout: React.FC = () => {
         onSelect: () => navigate('search'),
       },
     ],
-    [current.route, isExploreActive, isRanksActive, navigate]
+    [current.route, isExploreActive, navigate]
   );
 
   const activeTabIndex = Math.max(
@@ -279,61 +417,74 @@ export const MobileLayout: React.FC = () => {
   return (
     <LayoutGroup id="sonora-player-morph">
       <div className="sn-mobile-shell" data-mobile-shell="true">
-        {/* Subpage Top Bar (< Back + Centered Title) OR Sticky Scrolled Title */}
-        {showStickyHeader && (
-          <header
-            className={`sn-oled-topbar ${!isRootRoute ? 'sn-oled-topbar--subpage' : 'sn-oled-topbar--sticky'}`.trim()}
-          >
-            {!isRootRoute ? (
-              <button
-                type="button"
-                className="sn-lg-back-orb"
-                aria-label="Go back"
-                onClick={() => {
-                  androidBridge.haptic();
-                  if (canGoBack()) goBack();
-                  else navigate('home');
-                }}
-              >
-                <ChevronLeft size={22} />
-              </button>
-            ) : (
-              <span style={{ width: 42 }} aria-hidden="true" />
-            )}
-
-            <span className="sn-oled-topbar__title">{stickyTitle}</span>
-
-            {!isRootRoute && current.route !== 'settings-general' ? (
-              <button
-                type="button"
-                className="sn-oled-avatar-btn"
-                aria-label="Open Settings"
-                onClick={() => navigate('settings-general')}
-              >
-                <User size={18} />
-              </button>
-            ) : (
-              <span style={{ width: 42 }} aria-hidden="true" />
-            )}
-          </header>
-        )}
-
-        {/* Main Obsidian Scrollable Viewport */}
-        <main
-          ref={scrollRef}
-          className={`sn-mobile-scroll ${!isRootRoute ? 'sn-mobile-scroll--subpage' : ''}`.trim()}
-          onScroll={handleScroll}
-          onTouchStart={handlePullTouchStart}
-          onTouchEnd={handlePullTouchEnd}
+        <motion.div
+          className="sn-browse-stage"
+          data-browse-stage="true"
+          style={
+            motionSafe
+              ? { scale: browseScale, borderRadius: browseRadius }
+              : undefined
+          }
         >
-          {refreshing && (
-            <div className="sn-ptr-pill" role="status">
-              <RefreshCw size={15} className="sn-spin" />
-              <span>Refreshing…</span>
-            </div>
+          {/* Subpage Top Bar (< Back + Centered Title) OR Sticky Scrolled Title */}
+          {showStickyHeader && (
+            <header
+              className={`sn-oled-topbar ${!isRootRoute ? 'sn-oled-topbar--subpage' : 'sn-oled-topbar--sticky'}`.trim()}
+            >
+              {!isRootRoute ? (
+                <button
+                  type="button"
+                  className="sn-lg-back-orb"
+                  aria-label="Go back"
+                  onClick={() => {
+                    androidBridge.triggerHaptic('tick');
+                    if (canGoBack()) goBack();
+                    else navigate('home');
+                  }}
+                >
+                  <ChevronLeft size={22} />
+                </button>
+              ) : (
+                <span style={{ width: 42 }} aria-hidden="true" />
+              )}
+
+              <span className="sn-oled-topbar__title">{stickyTitle}</span>
+
+              {!isRootRoute && current.route !== 'settings-general' ? (
+                <button
+                  type="button"
+                  className="sn-oled-avatar-btn"
+                  aria-label="Open Settings"
+                  onClick={() => {
+                    androidBridge.triggerHaptic('tick');
+                    navigate('settings-general');
+                  }}
+                >
+                  <User size={18} />
+                </button>
+              ) : (
+                <span style={{ width: 42 }} aria-hidden="true" />
+              )}
+            </header>
           )}
-          <PageRouter />
-        </main>
+
+          {/* Main Obsidian Scrollable Viewport */}
+          <main
+            ref={scrollRef}
+            className={`sn-mobile-scroll ${!isRootRoute ? 'sn-mobile-scroll--subpage' : ''}`.trim()}
+            onScroll={handleScroll}
+            onTouchStart={handlePullTouchStart}
+            onTouchEnd={handlePullTouchEnd}
+          >
+            {refreshing && (
+              <div className="sn-ptr-pill" role="status">
+                <RefreshCw size={15} className="sn-spin" />
+                <span>Refreshing…</span>
+              </div>
+            )}
+            <PageRouter />
+          </main>
+        </motion.div>
 
         {/* Edge-to-Edge Apple Liquid Glass Bottom Dock + Docked Mini-Player */}
         <div className="sn-lg-dock-host sn-lg-dock-host--edge">
@@ -353,29 +504,23 @@ export const MobileLayout: React.FC = () => {
                   {
                     '--mini-accent': palette.vibrantHex || '#FFFFFF',
                     '--mini-accent-glow': palette.glowRgba || 'rgba(255,255,255,0.45)',
+                    ...(motionSafe ? { x: miniX, y: miniY } : undefined),
                   } as React.CSSProperties
                 }
                 initial={motionSafe ? { opacity: 0, y: 14 } : undefined}
                 animate={motionSafe ? { opacity: 1, y: 0 } : undefined}
                 exit={motionSafe ? { opacity: 0, y: 10 } : undefined}
                 transition={SONORA_SPRING}
-                drag={motionSafe ? true : false}
-                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
-                dragElastic={{ left: 0.22, right: 0.22, top: 0.26, bottom: 0.04 }}
-                onDragEnd={(_, info) => {
-                  if (info.offset.y < -36 || info.velocity.y < -360) {
-                    androidBridge.haptic();
-                    setNowPlayingOpen(true);
-                  } else if (info.offset.x < -64 || info.velocity.x < -420) {
-                    androidBridge.haptic();
-                    nextTrack();
-                  } else if (info.offset.x > 64 || info.velocity.x > 420) {
-                    androidBridge.haptic();
-                    previousTrack();
-                  }
-                }}
+                onTouchStart={handleMiniTouchStart}
+                onTouchMove={handleMiniTouchMove}
+                onTouchEnd={handleMiniTouchEnd}
+                onTouchCancel={handleMiniTouchCancel}
                 onClick={() => {
-                  androidBridge.haptic();
+                  if (miniSuppressClickRef.current) {
+                    miniSuppressClickRef.current = false;
+                    return;
+                  }
+                  androidBridge.triggerHaptic('tick');
                   setNowPlayingOpen(true);
                 }}
               >
@@ -416,7 +561,7 @@ export const MobileLayout: React.FC = () => {
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        androidBridge.haptic();
+                        androidBridge.triggerHaptic('confirm');
                         void retryCurrentTrack();
                       }}
                     >
@@ -430,7 +575,7 @@ export const MobileLayout: React.FC = () => {
                       aria-label={isPlaying ? 'Pause' : 'Play'}
                       onClick={(e) => {
                         e.stopPropagation();
-                        androidBridge.haptic();
+                        androidBridge.triggerHaptic('tick');
                         togglePlayPause();
                       }}
                     >
@@ -443,7 +588,7 @@ export const MobileLayout: React.FC = () => {
                     aria-label="Next track"
                     onClick={(e) => {
                       e.stopPropagation();
-                      androidBridge.haptic();
+                      androidBridge.triggerHaptic('tick');
                       nextTrack();
                     }}
                   >
@@ -466,7 +611,11 @@ export const MobileLayout: React.FC = () => {
             )}
           </AnimatePresence>
 
-          <nav className="sn-lg-edge-dock" aria-label="Mobile navigation">
+          <nav
+            className={`sn-lg-edge-dock ${dockCondensed ? 'sn-lg-edge-dock--condensed' : ''}`.trim()}
+            data-dock-condensed={dockCondensed ? 'true' : 'false'}
+            aria-label="Mobile navigation"
+          >
             <div className="sn-lg-edge-dock__track">
               {hasActiveDockTab && (
                 <div
@@ -487,7 +636,7 @@ export const MobileLayout: React.FC = () => {
                   className={`sn-lg-edge-tab ${tab.active ? 'sn-lg-edge-tab--active' : ''}`.trim()}
                   aria-current={tab.active ? 'page' : undefined}
                   onClick={() => {
-                    androidBridge.haptic();
+                    androidBridge.triggerHaptic('tick');
                     tab.onSelect();
                   }}
                 >
@@ -503,6 +652,7 @@ export const MobileLayout: React.FC = () => {
         <MobileNowPlayingSheet
           open={nowPlayingOpen}
           palette={palette}
+          sheetProgress={sheetProgress}
           onClose={() => setNowPlayingOpen(false)}
         />
       </div>

@@ -1,9 +1,13 @@
 import React, { useCallback, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { androidBridge } from '@/services/androidBridge';
+import { androidBridge, type SonoraHapticType } from '@/services/androidBridge';
+
+export function triggerHaptic(type: SonoraHapticType = 'tick'): void {
+  androidBridge.triggerHaptic(type);
+}
 
 export function triggerLightHaptic(): void {
-  androidBridge.haptic();
+  triggerHaptic('tick');
 }
 
 export function usePressState(disabled = false) {

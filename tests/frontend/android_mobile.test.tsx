@@ -59,7 +59,7 @@ describe('SONORA Android Mobile & Global Streaming', () => {
     expect(screen.getByText(/Creator & Lead Developer/i)).toBeInTheDocument();
   });
 
-  it('renders OLED Liquid Glass 5-tab capsule + detached Search orb navigation on Android', async () => {
+  it('renders OLED Liquid Glass 5-tab dock with Ranks moved to Home top bar', async () => {
     mockAndroidBridge();
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
 
@@ -70,8 +70,9 @@ describe('SONORA Android Mobile & Global Streaming', () => {
     expect(screen.getByRole('button', { name: 'Explore' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Library' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Friends' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ranks' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ranks' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Ranks' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByPlaceholderText(/Songs, artists, albums/i)).toBeInTheDocument();

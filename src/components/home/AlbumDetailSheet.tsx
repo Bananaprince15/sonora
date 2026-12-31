@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, Disc3, Download, Heart, Loader2, Pin, Play, Settings, X } from 'lucide-react';
-import { ProgressiveHeroArtwork } from '@/components/media/ProgressiveHeroArtwork';
+import { AlertCircle, CheckCircle2, Download, Heart, Loader2, Pin, Settings, X } from 'lucide-react';
+import { ActiveLevelBars } from '@/components/media/ActiveLevelBars';
+import { EditorialDetailHeader } from '@/components/media/EditorialDetailHeader';
 import { SwipeableTrackRow } from '@/components/media/SwipeableTrackRow';
 import { TactileButton, triggerLightHaptic } from '@/components/settings/SettingsPrimitives';
-import { MarqueeText } from '@/components/ui';
 import { androidBridge } from '@/services/androidBridge';
 import {
   fetchOfficialAlbumDetail,
@@ -16,6 +16,7 @@ import {
   matchAndResolveOfficialTrack,
   officialTrackToDomain,
 } from '@/services/remoteApi';
+import { useContextPreviewStore } from '@/stores/contextPreviewStore';
 import { useLibraryOrgStore } from '@/stores/libraryOrgStore';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -38,7 +39,8 @@ export interface AlbumDetailSheetProps {
 
 export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClose }) => {
   const navigate = useNavigationStore((s) => s.navigate);
-  const { setQueue, currentTrack, playNextInQueue, addToQueue } = usePlayerStore();
+  const { setQueue, currentTrack, status, playNextInQueue, addToQueue } = usePlayerStore();
+  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const { likedSongs, isTrackLiked, toggleLikeTrackRecord } = useLibraryStore();
   const { isPinned, togglePin } = useLibraryOrgStore();
   const { downloadTrack, isDownloaded, progressById } = useOfflineCacheStore();
@@ -80,9 +82,6 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [palette, setPalette] = useState<AmbientPalette>(DEFAULT_SONORA_PALETTE);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [pullZoom, setPullZoom] = useState(0);
-  const touchStartYRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     if (!album) {
@@ -91,8 +90,6 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
       setError(null);
       setStreamError(null);
       setPalette(DEFAULT_SONORA_PALETTE);
-      setScrollTop(0);
-      setPullZoom(0);
       return;
     }
     let active = true;
@@ -100,7 +97,6 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
     setLoading(true);
     setError(null);
     setStreamError(null);
-    setScrollTop(0);
     void extractArtworkPalette(album.artworkUrl, `${album.title}-${album.artist}`).then((p) => {
       if (active) setPalette(p);
     });
@@ -160,9 +156,6 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
   };
 
   const yearLabel = meta?.releaseDate ? meta.releaseDate.slice(0, 4) : null;
-  const stickyTitleOpacity = Math.max(0, Math.min(1, (scrollTop - 130) / 80));
-  const artScale = motionSafe ? 1 + Math.min(0.18, pullZoom / 260) : 1;
-  const artParallaxY = motionSafe ? Math.max(-28, -scrollTop * 0.22) : 0;
   const accentHex = palette.vibrantHex || '#0A84FF';
 
   return (
@@ -191,164 +184,57 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
             transition={SONORA_SPRING_SHEET}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Sticky Frosted Header with Scroll-Linked Title Crossfade */}
             <div
-              className="sn-parallax-sticky-bar"
-              style={{
-                backgroundColor:
-                  stickyTitleOpacity > 0.1
-                    ? `rgba(9, 9, 11, ${(0.55 + stickyTitleOpacity * 0.28).toFixed(2)})`
-                    : 'rgba(9, 9, 11, 0.34)',
-                borderBottomColor: `rgba(255, 255, 255, ${(0.04 + stickyTitleOpacity * 0.08).toFixed(2)})`,
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                {stickyTitleOpacity > 0.15 ? (
-                  <MarqueeText
-                    text={meta?.title ?? album.title}
-                    style={{
-                      opacity: stickyTitleOpacity,
-                      fontSize: 15,
-                      fontWeight: 700,
-                      color: '#FFFFFF',
-                      letterSpacing: '-0.02em',
-                    }}
-                  />
-                ) : (
-                  <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.64)' }}>
-                    Album
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                aria-label="Close album details"
-                onClick={onClose}
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  backgroundColor: 'rgba(255,255,255,0.08)',
-                  color: '#FFFFFF',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  flexShrink: 0,
-                }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div
+              ref={scrollContainerRef}
               className="sn-album-sheet__scroll"
-              style={{ padding: '0 16px 20px' }}
-              onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-              onTouchStart={(e) => {
-                if (e.currentTarget.scrollTop <= 1) {
-                  touchStartYRef.current = e.touches[0]?.clientY ?? null;
-                } else {
-                  touchStartYRef.current = null;
-                }
-              }}
-              onTouchMove={(e) => {
-                if (touchStartYRef.current === null || e.currentTarget.scrollTop > 1) return;
-                const dy = (e.touches[0]?.clientY ?? touchStartYRef.current) - touchStartYRef.current;
-                if (dy > 0) setPullZoom(Math.min(120, dy * 0.6));
-              }}
-              onTouchEnd={() => {
-                touchStartYRef.current = null;
-                setPullZoom(0);
-              }}
+              style={{ padding: '0 0 20px' }}
             >
-              {/* Parallax Full-Bleed Hero Artwork with Ambient Wash into #09090B */}
-              <div className="sn-parallax-hero" style={{ marginTop: 12 }}>
-                <div
-                  className="sn-parallax-hero__art"
+              <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '10px 16px 0' }}>
+                <button
+                  type="button"
+                  aria-label="Close album details"
+                  onClick={onClose}
                   style={{
-                    transform: `translate3d(0, ${artParallaxY}px, 0) scale(${artScale})`,
-                    transition: pullZoom === 0 ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    backgroundColor: 'rgba(255,255,255,0.08)',
+                    color: '#FFFFFF',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
                   }}
                 >
-                  <ProgressiveHeroArtwork
-                    src={meta?.artworkUrl}
-                    canonicalId={meta?.collectionId}
-                    title={meta?.title}
-                    artist={meta?.artist}
-                    alt={meta?.title ?? album.title}
-                    fallback={
-                      <div
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          backgroundColor: '#141418',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Disc3 size={54} color="rgba(255,255,255,0.32)" />
-                      </div>
-                    }
-                  />
-                </div>
-                <div
-                  aria-hidden="true"
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    backgroundImage:
-                      'linear-gradient(180deg, rgba(9,9,11,0.06) 0%, rgba(9,9,11,0.32) 55%, #09090B 98%)',
-                    pointerEvents: 'none',
-                  }}
-                />
-                <div
-                  className="sn-parallax-hero__content"
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                  }}
-                >
-                  <MarqueeText
-                    as="h2"
-                    text={meta?.title ?? album.title}
-                    style={{
-                      fontSize: 24,
-                      fontWeight: 800,
-                      letterSpacing: '-0.03em',
-                      color: '#FFFFFF',
-                      lineHeight: 1.15,
-                    }}
-                  />
-                  <div style={{ fontSize: 15, fontWeight: 600, color: accentHex }}>
-                    {meta?.artist}
-                  </div>
-                  <div className="sn-tabular" style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.68)' }}>
-                    {[meta?.genre, yearLabel, tracks.length > 0 ? `${tracks.length} tracks` : null]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </div>
-                  <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <TactileButton
-                      variant="primary"
-                      size="sm"
-                      disabled={tracks.length === 0 || resolvingId !== null}
-                      loading={tracks.length > 0 && resolvingId === tracks[0]?.id}
-                      leftIcon={<Play size={14} fill="#FFFFFF" strokeWidth={0} />}
-                      style={{ backgroundColor: accentHex, borderColor: accentHex }}
-                      onClick={() => {
-                        if (tracks[0]) void handlePlayTrack(tracks[0]);
-                      }}
-                    >
-                      Play Album
-                    </TactileButton>
+                  <X size={16} />
+                </button>
+              </div>
+
+              <EditorialDetailHeader
+                variant="album"
+                title={meta?.title ?? album.title}
+                subtitle={meta?.artist}
+                meta={[meta?.genre, yearLabel, tracks.length > 0 ? `${tracks.length} tracks` : null]
+                  .filter(Boolean)
+                  .join(' · ')}
+                artworkUrl={meta?.artworkUrl}
+                scrollContainerRef={scrollContainerRef}
+                accentHex={accentHex}
+                playDisabled={tracks.length === 0 || resolvingId !== null}
+                onBack={onClose}
+                onPlay={() => {
+                  if (tracks[0]) void handlePlayTrack(tracks[0]);
+                }}
+                onShuffle={() => {
+                  if (tracks.length > 0) {
+                    const idx = Math.floor(Math.random() * tracks.length);
+                    if (tracks[idx]) void handlePlayTrack(tracks[idx]!);
+                  }
+                }}
+                extraActions={
+                  <>
                     {meta && (
                       <TactileButton
                         variant="glass"
@@ -368,6 +254,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                             artworkPath: meta.artworkUrl,
                             collectionId: meta.collectionId,
                           });
+                          androidBridge.triggerHaptic(res.ok ? 'confirm' : 'reject');
                           pushToast({
                             tone: res.ok ? 'success' : 'warning',
                             iconKind: 'pin',
@@ -394,10 +281,11 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                         Download All
                       </TactileButton>
                     )}
-                  </div>
-                </div>
-              </div>
+                  </>
+                }
+              />
 
+              <div style={{ padding: '0 16px' }}>
               {streamError && (
                 <div
                   role="alert"
@@ -438,7 +326,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
               {loading ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {Array.from({ length: 6 }).map((_, idx) => (
-                    <div key={idx} className="sn-shimmer-card" style={{ height: 48 }} />
+                    <div key={idx} className="sn-shimmer-card" style={{ height: 56 }} />
                   ))}
                 </div>
               ) : error ? (
@@ -480,6 +368,18 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                             description: t.title,
                           });
                         }}
+                        onLongPress={(rect) => {
+                          useContextPreviewStore.getState().openPreview({
+                            kind: 'song',
+                            id: t.id,
+                            title: t.title,
+                            subtitle: t.artist,
+                            artworkUrl: t.artworkUrl,
+                            album: meta ?? album,
+                            track: domainForQueue,
+                            anchorRect: rect,
+                          });
+                        }}
                       >
                       <div
                         className="sn-tactile-row"
@@ -487,7 +387,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                           display: 'flex',
                           alignItems: 'center',
                           gap: 8,
-                          minHeight: 50,
+                          minHeight: 56,
                           borderBottom: '0.5px solid rgba(255,255,255,0.08)',
                         }}
                       >
@@ -513,6 +413,8 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                             className="sn-tabular"
                             style={{
                               width: 24,
+                              display: 'inline-flex',
+                              justifyContent: 'center',
                               textAlign: 'center',
                               fontSize: 13,
                               color: isPlayingThis ? accentHex : 'var(--text-secondary)',
@@ -521,6 +423,8 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                           >
                             {isBusy ? (
                               <Loader2 size={14} className="sn-spin" />
+                            ) : isPlayingThis ? (
+                              <ActiveLevelBars playing={status === 'playing'} color={accentHex} />
                             ) : (
                               t.trackNumber || idx + 1
                             )}
@@ -627,6 +531,7 @@ export const AlbumDetailSheet: React.FC<AlbumDetailSheetProps> = ({ album, onClo
                   })}
                 </div>
               )}
+              </div>
             </div>
           </motion.div>
         </motion.div>
