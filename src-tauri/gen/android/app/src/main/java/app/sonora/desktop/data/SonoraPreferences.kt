@@ -33,6 +33,8 @@ data class SonoraSettingsSnapshot(
     val autoplaySimilarTracks: Boolean = true,
     val usbBitPerfectOutput: Boolean = false,
     val autoSwitchEqByDevice: Boolean = true,
+    val preferStudioMasters: Boolean = true,
+    val skipSponsorBlock: Boolean = true,
     // Storage & Library
     val offlineMode: Boolean = false,
     val autoDownloadLikedWifi: Boolean = true,
@@ -69,6 +71,8 @@ object SonoraPreferences {
     private val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_similar")
     private val KEY_USB_BIT_PERFECT = booleanPreferencesKey("usb_bit_perfect")
     private val KEY_AUTO_SWITCH_EQ = booleanPreferencesKey("auto_switch_eq_device")
+    private val KEY_PREFER_STUDIO_MASTERS = booleanPreferencesKey("prefer_studio_masters")
+    private val KEY_SKIP_SPONSORBLOCK = booleanPreferencesKey("skip_sponsorblock")
 
     // Storage & Library
     private val KEY_OFFLINE_MODE = booleanPreferencesKey("offline_mode")
@@ -106,6 +110,8 @@ object SonoraPreferences {
         autoplaySimilarTracks = prefs[KEY_AUTOPLAY] ?: true,
         usbBitPerfectOutput = prefs[KEY_USB_BIT_PERFECT] ?: false,
         autoSwitchEqByDevice = prefs[KEY_AUTO_SWITCH_EQ] ?: true,
+        preferStudioMasters = prefs[KEY_PREFER_STUDIO_MASTERS] ?: true,
+        skipSponsorBlock = prefs[KEY_SKIP_SPONSORBLOCK] ?: true,
         offlineMode = prefs[KEY_OFFLINE_MODE] ?: false,
         autoDownloadLikedWifi = prefs[KEY_AUTO_DL_LIKED_WIFI] ?: true,
         audioCacheLimitMb = prefs[KEY_CACHE_LIMIT_MB] ?: 2048L,
@@ -225,7 +231,18 @@ object SonoraPreferences {
     }
 
     suspend fun setGapless(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setGaplessEnabled(context, enabled)
         context.applicationContext.sonoraDataStore.edit { it[KEY_GAPLESS] = enabled }
+    }
+
+    suspend fun setPreferStudioMasters(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setPreferStudioMasters(context, enabled)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_PREFER_STUDIO_MASTERS] = enabled }
+    }
+
+    suspend fun setSkipSponsorBlock(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setSkipSponsorBlock(context, enabled)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_SKIP_SPONSORBLOCK] = enabled }
     }
 
     suspend fun setTrimSilence(context: Context, enabled: Boolean) {
@@ -364,6 +381,8 @@ object SonoraPreferences {
             put("autoplaySimilarTracks", snap.autoplaySimilarTracks)
             put("usbBitPerfectOutput", snap.usbBitPerfectOutput)
             put("autoSwitchEqByDevice", snap.autoSwitchEqByDevice)
+            put("preferStudioMasters", snap.preferStudioMasters)
+            put("skipSponsorBlock", snap.skipSponsorBlock)
             put("offlineMode", snap.offlineMode)
             put("autoDownloadLikedWifi", snap.autoDownloadLikedWifi)
             put("audioCacheLimitMb", snap.audioCacheLimitMb)
@@ -388,6 +407,8 @@ object SonoraPreferences {
         if (o.has("autoplaySimilarTracks")) setAutoplay(context, o.optBoolean("autoplaySimilarTracks", true))
         if (o.has("usbBitPerfectOutput")) setUsbBitPerfect(context, o.optBoolean("usbBitPerfectOutput", false))
         if (o.has("autoSwitchEqByDevice")) setAutoSwitchEqByDevice(context, o.optBoolean("autoSwitchEqByDevice", true))
+        if (o.has("preferStudioMasters")) setPreferStudioMasters(context, o.optBoolean("preferStudioMasters", true))
+        if (o.has("skipSponsorBlock")) setSkipSponsorBlock(context, o.optBoolean("skipSponsorBlock", true))
         if (o.has("offlineMode")) setOfflineMode(context, o.optBoolean("offlineMode", false))
         if (o.has("autoDownloadLikedWifi")) setAutoDownloadLikedWifi(context, o.optBoolean("autoDownloadLikedWifi", true))
         if (o.has("audioCacheLimitMb")) setAudioCacheLimitMb(context, o.optLong("audioCacheLimitMb", 2048L))

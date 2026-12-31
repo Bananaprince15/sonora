@@ -9,18 +9,22 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.sonora.desktop.AndroidQueueTrack
+import app.sonora.desktop.AudioSourceWaterfall
+import app.sonora.desktop.AudioVersionOption
 import app.sonora.desktop.OfflineDownloadManager
-import app.sonora.desktop.OnDeviceYouTubeExtractor
 import app.sonora.desktop.RemoteServerPrefs
 import app.sonora.desktop.SonoraAudioRouteMonitor
 import app.sonora.desktop.SonoraPlaybackCoordinator
 import app.sonora.desktop.SonoraPlaybackService
+import app.sonora.desktop.SponsorSegment
+import app.sonora.desktop.SponsorSkipEvent
 import app.sonora.desktop.data.NativeTrackItem
 import app.sonora.desktop.data.SonoraPreferences
 import app.sonora.desktop.data.TrackDownloadWorker
 import app.sonora.desktop.db.LikedSongEntity
 import app.sonora.desktop.db.PinnedItemEntity
 import app.sonora.desktop.db.SonoraDatabase
+import app.sonora.desktop.db.TrackSourceOverrideEntity
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,11 +40,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
-import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 enum class SonoraRepeatMode(val wireName: String) {
     OFF("off"),
@@ -61,13 +62,6 @@ enum class SonoraRepeatMode(val wireName: String) {
         }
     }
 }
-
-data class AudioVersionCandidate(
-    val videoId: String,
-    val title: String,
-    val channel: String,
-    val durationMs: Long
-)
 
 data class EqUiState(
     val enabled: Boolean = false,
@@ -133,8 +127,10 @@ data class PlaybackUiState(
     val history: List<NativeTrackItem> = emptyList(),
     val undoClearQueue: List<NativeTrackItem>? = null,
     val undoClearIndex: Int = 0,
-    val audioVersionCandidates: List<AudioVersionCandidate> = emptyList(),
+    val audioVersionOptions: List<AudioVersionOption> = emptyList(),
+    val activeOverrideExists: Boolean = false,
     val loadingAudioVersions: Boolean = false,
+    val sponsorSegments: List<SponsorSegment> = emptyList(),
     val playbackError: String? = null,
     val lastPlayedTrack: NativeTrackItem? = null
 )
@@ -152,6 +148,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     private val _openNowPlayingEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val openNowPlayingEvents: SharedFlow<Unit> = _openNowPlayingEvents.asSharedFlow()
+
+    private val _sponsorSkipEvents = MutableSharedFlow<SponsorSkipEvent>(extraBufferCapacity = 4)
+    val sponsorSkipEvents: SharedFlow<SponsorSkipEvent> = _sponsorSkipEvents.asSharedFlow()
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -358,6 +357,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 _openNowPlayingEvents.tryEmit(Unit)
             }
         }
+        viewModelScope.launch {
+            SonoraPlaybackCoordinator.sponsorSkipFlow.collect { event ->
+                _sponsorSkipEvents.tryEmit(event)
+            }
+        }
     }
 
     private fun applyFullSnapshotJson(raw: String) {
@@ -371,6 +375,20 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 for (i in 0 until queueArr.length()) {
                     val item = queueArr.optJSONObject(i) ?: continue
                     parseTrackJson(item)?.let(::add)
+                }
+            }
+            val sponsorArr = o.optJSONArray("sponsorSegments")
+            val sponsorSegments = buildList {
+                if (sponsorArr != null) {
+                    for (i in 0 until sponsorArr.length()) {
+                        val s = sponsorArr.optJSONObject(i) ?: continue
+                        val start = s.optLong("s", -1L)
+                        val end = s.optLong("e", -1L)
+                        val uuid = s.optString("u").ifBlank { "$start-$end" }
+                        if (start >= 0L && end > start) {
+                            add(SponsorSegment(uuid = uuid, startMs = start, endMs = end, category = "music_offtopic"))
+                        }
+                    }
                 }
             }
             val idx = o.optInt("currentIndex", o.optInt("queueIndex", -1))
@@ -412,6 +430,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                     activeEqPreset = nextPreset,
                     limiterActive = limiter,
                     eqState = prev.eqState.copy(limiterActive = limiter, presetName = nextPreset),
+                    sponsorSegments = sponsorSegments,
                     playbackError = err,
                     lastPlayedTrack = currentTrack ?: prev.lastPlayedTrack
                 )
@@ -439,7 +458,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             durationMs = o.optLong("durationMs", 0L).coerceAtLeast(0L),
             sourceType = o.optString("providerId", "catalog"),
             streamRef = o.optString("sourceUri").takeIf { it.isNotBlank() && it != "null" },
-            matchedVideoId = o.optString("matchedRemoteId").takeIf { it.isNotBlank() && it != "null" }
+            matchedVideoId = o.optString("matchedRemoteId").takeIf { it.isNotBlank() && it != "null" },
+            trackNumber = o.optInt("trackNumber", 0)
         )
     }
 
@@ -728,44 +748,107 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setGaplessEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { SonoraPreferences.setGapless(appCtx, enabled) }
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setGaplessEnabled(enabled)
+        }
+    }
+
+    fun setPreferStudioMasters(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { SonoraPreferences.setPreferStudioMasters(appCtx, enabled) }
+    }
+
+    fun setSkipSponsorBlock(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { SonoraPreferences.setSkipSponsorBlock(appCtx, enabled) }
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setSponsorBlockEnabled(enabled)
+        }
+    }
+
+    fun undoSponsorSkip(event: SponsorSkipEvent) {
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.undoSponsorBlockSkip(event.uuid, event.startMs)
+        }
+    }
+
     fun loadAudioVersionCandidates(track: NativeTrackItem) {
-        _uiState.update { it.copy(loadingAudioVersions = true, audioVersionCandidates = emptyList()) }
+        _uiState.update { it.copy(loadingAudioVersions = true, audioVersionOptions = emptyList()) }
         viewModelScope.launch(Dispatchers.IO) {
-            val candidates = runCatching {
-                OnDeviceYouTubeExtractor.ensureInitialized()
-                val query = "${track.title} ${track.artist} audio".trim()
-                val items = OnDeviceYouTubeExtractor.newPipeSemaphore.withPermit {
-                    val search = ServiceList.YouTube.getSearchExtractor(query)
-                    search.fetchPage()
-                    search.initialPage.items.filterIsInstance<StreamInfoItem>()
-                }
-                items.take(8).mapNotNull { item ->
-                    val vid = Regex("(?:[?&]v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
-                        .find(item.url.orEmpty())?.groupValues?.getOrNull(1) ?: return@mapNotNull null
-                    AudioVersionCandidate(
-                        videoId = vid,
-                        title = item.name.orEmpty().ifBlank { track.title },
-                        channel = item.uploaderName.orEmpty().ifBlank { "YouTube" },
-                        durationMs = (item.duration.coerceAtLeast(0L)) * 1000L
-                    )
-                }
+            val hasOverride = runCatching {
+                db.trackSourceOverrideDao().getByCanonicalId(track.canonicalId) != null
+            }.getOrDefault(false)
+            val options = runCatching {
+                AudioSourceWaterfall.fetchVersionCandidates(
+                    context = appCtx,
+                    title = track.title,
+                    artist = track.artist,
+                    durationMs = track.durationMs
+                )
             }.getOrDefault(emptyList())
-            _uiState.update { it.copy(loadingAudioVersions = false, audioVersionCandidates = candidates) }
+            _uiState.update {
+                it.copy(
+                    loadingAudioVersions = false,
+                    audioVersionOptions = options,
+                    activeOverrideExists = hasOverride
+                )
+            }
         }
     }
 
     fun clearAudioVersionCandidates() {
-        _uiState.update { it.copy(loadingAudioVersions = false, audioVersionCandidates = emptyList()) }
+        _uiState.update { it.copy(loadingAudioVersions = false, audioVersionOptions = emptyList()) }
     }
 
-    fun selectAudioVersion(candidate: AudioVersionCandidate) {
+    fun selectAudioVersion(track: NativeTrackItem, option: AudioVersionOption) {
         _toastEvents.tryEmit("Switching audio version...")
-        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
-            svc.switchActiveTrackVersion(candidate.videoId, candidate.title, candidate.channel) { ok, err ->
-                if (ok) {
-                    _toastEvents.tryEmit("Switched to ${candidate.channel}")
-                } else {
-                    _toastEvents.tryEmit(err ?: "Could not switch version")
+        _uiState.update { it.copy(activeOverrideExists = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                db.trackSourceOverrideDao().upsert(
+                    TrackSourceOverrideEntity(
+                        canonicalId = track.canonicalId,
+                        overrideVideoId = option.videoId,
+                        sourceType = option.sourceType,
+                        streamUrl = option.streamUrl,
+                        title = option.title,
+                        channel = option.channel,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+                svc.switchActiveTrackVersion(
+                    videoId = option.videoId ?: option.id,
+                    title = option.title,
+                    channel = option.channel,
+                    sourceType = option.sourceType,
+                    streamUrl = option.streamUrl
+                ) { ok, err ->
+                    if (ok) {
+                        _toastEvents.tryEmit("Switched to ${option.channel}")
+                    } else {
+                        _toastEvents.tryEmit(err ?: "Could not switch version")
+                    }
+                }
+            }
+        }
+        clearAudioVersionCandidates()
+    }
+
+    fun resetAudioVersionOverride(track: NativeTrackItem) {
+        _uiState.update { it.copy(activeOverrideExists = false) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                db.trackSourceOverrideDao().deleteByCanonicalId(track.canonicalId)
+            }
+            SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+                svc.resetTrackVersionToAuto(track.canonicalId) { ok, err ->
+                    if (ok) {
+                        _toastEvents.tryEmit("Reset to automatic audio")
+                    } else {
+                        _toastEvents.tryEmit(err ?: "Could not reset version")
+                    }
                 }
             }
         }

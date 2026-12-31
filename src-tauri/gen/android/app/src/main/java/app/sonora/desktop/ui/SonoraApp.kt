@@ -306,10 +306,13 @@ fun SonoraApp(
                         onOpenLicenses = { navController.navigate("licenses") { launchSingleTop = true } },
                         onApplyCrossfade = playbackViewModel::setCrossfadeSec,
                         onApplyNormalization = playbackViewModel::setNormalization,
+                        onApplyGapless = playbackViewModel::setGaplessEnabled,
                         onApplySkipSilence = playbackViewModel::setSkipSilence,
                         onApplyAutoplay = playbackViewModel::setAutoplayEnabled,
                         onApplyUsbBitPerfect = playbackViewModel::setUsbBitPerfect,
                         onApplyAutoSwitchEq = playbackViewModel::setAutoSwitchDeviceEq,
+                        onApplyPreferStudioMasters = playbackViewModel::setPreferStudioMasters,
+                        onApplySkipSponsorBlock = playbackViewModel::setSkipSponsorBlock,
                         onShowToast = ::showToast
                     )
                 }
@@ -389,6 +392,7 @@ fun SonoraApp(
                 NowPlayingScreen(
                     state = playbackState,
                     positionMsFlow = playbackViewModel.positionMs,
+                    sponsorSkipEvents = playbackViewModel.sponsorSkipEvents,
                     lyricsState = lyricsState,
                     playlists = libraryState.playlists,
                     motionEnabled = settings.motionAndTiltEffects,
@@ -399,6 +403,7 @@ fun SonoraApp(
                     onSkipPrevious = playbackViewModel::skipPrevious,
                     onSeek = playbackViewModel::seekTo,
                     onSeekByDelta = playbackViewModel::seekByDelta,
+                    onUndoSponsorSkip = playbackViewModel::undoSponsorSkip,
                     onToggleShuffle = playbackViewModel::toggleShuffle,
                     onCycleRepeat = playbackViewModel::cycleRepeat,
                     onToggleLike = playbackViewModel::toggleLike,
@@ -419,6 +424,7 @@ fun SonoraApp(
                     onSetSleepTimerMinutes = playbackViewModel::setSleepTimerMinutes,
                     onRequestAudioVersions = playbackViewModel::loadAudioVersionCandidates,
                     onSelectAudioVersion = playbackViewModel::selectAudioVersion,
+                    onResetAudioVersion = playbackViewModel::resetAudioVersionOverride,
                     onClearAudioVersions = playbackViewModel::clearAudioVersionCandidates,
                     onSendToFriend = ::handleSendToFriend,
                     onShare = ::handleShareTrack

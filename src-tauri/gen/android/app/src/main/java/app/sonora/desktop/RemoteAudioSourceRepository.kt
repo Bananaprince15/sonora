@@ -37,10 +37,58 @@ object RemoteServerPrefs {
     private const val KEY_EQ_STATE_JSON = "audio_eq_state_json"
     private const val KEY_AUTOPLAY_ENABLED = "audio_autoplay_enabled"
     private const val KEY_EQ_PRESET_NAME = "audio_eq_preset_name"
+    private const val KEY_PREFER_STUDIO_MASTERS = "audio_prefer_studio_masters"
+    private const val KEY_SKIP_SPONSORBLOCK = "audio_skip_sponsorblock"
+    private const val KEY_GAPLESS_ENABLED = "audio_gapless_enabled"
     const val MODE_ON_DEVICE = "on_device"
     const val MODE_REMOTE = "remote"
     const val CODEC_OPUS = "opus"
     const val CODEC_AAC = "aac"
+
+    fun getPreferStudioMasters(context: Context): Boolean = try {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PREFER_STUDIO_MASTERS, true)
+    } catch (_: Throwable) {
+        true
+    }
+
+    fun setPreferStudioMasters(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_PREFER_STUDIO_MASTERS, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getSkipSponsorBlock(context: Context): Boolean = try {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SKIP_SPONSORBLOCK, true)
+    } catch (_: Throwable) {
+        true
+    }
+
+    fun setSkipSponsorBlock(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_SKIP_SPONSORBLOCK, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getGaplessEnabled(context: Context): Boolean = try {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GAPLESS_ENABLED, true)
+    } catch (_: Throwable) {
+        true
+    }
+
+    fun setGaplessEnabled(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_GAPLESS_ENABLED, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
 
     fun getAutoplayEnabled(context: Context): Boolean {
         return try {
@@ -1155,7 +1203,21 @@ class RemoteAudioSourceRepository(
             return@withContext Result.success(subsonicMatch)
         }
 
-        // 2) Try On-Device NewPipeExtractor FIRST when in On-Device (Recommended) mode
+        // 1.75) Dual-Source Waterfall: Manual Override -> Optional 320 kbps Studio Master
+        val waterfallMatch = AudioSourceWaterfall.resolveWithWaterfall(
+            context = context,
+            canonicalId = officialTrackId,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            excludeIds = excludeIds,
+            codecPref = codecPref
+        )
+        if (waterfallMatch != null) {
+            return@withContext Result.success(waterfallMatch)
+        }
+
+        // 2) Try On-Device NewPipeExtractor (48 kHz Opus fallback) when in On-Device (Recommended) mode
         if (mode == RemoteServerPrefs.MODE_ON_DEVICE) {
             val localRes = OnDeviceYouTubeExtractor.searchAndResolveOfficialTrack(
                 title = title,
@@ -1165,7 +1227,19 @@ class RemoteAudioSourceRepository(
                 codecPref = codecPref
             )
             if (localRes.isSuccess) {
-                return@withContext localRes
+                val resolved = localRes.getOrThrow()
+                val tagged = resolved.copy(
+                    stream = resolved.stream.copy(sourceTag = resolved.stream.sourceTag ?: "OnDevice-Opus")
+                )
+                PlaybackLogBuffer.log(
+                    source = tagged.stream.sourceTag ?: "OnDevice-Opus",
+                    videoId = tagged.matchedTrackId,
+                    mime = tagged.stream.mimeType,
+                    bitrateKbps = tagged.stream.bitrateKbps,
+                    sampleRateHz = tagged.stream.sampleRateHz,
+                    message = "Resolved on-device NewPipe fallback '${tagged.matchedTitle}'"
+                )
+                return@withContext Result.success(tagged)
             }
             onDeviceError = localRes.exceptionOrNull()?.let { err ->
                 val msg = err.localizedMessage?.trim().orEmpty()

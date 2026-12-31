@@ -79,10 +79,11 @@ describe('SONORA v0.7.0 Native Jetpack Compose Migration (Phase 1 of 3)', () => 
     expect(glassKt).not.toContain('Modifier.blur');
   });
 
-  it('keeps Room DB v6 non-destructive and adds reactive Flow queries + Coordinator flows + Coil/DataStore/WorkManager', () => {
+  it('keeps Room DB v7 non-destructive and adds reactive Flow queries + Coordinator flows + Coil/DataStore/WorkManager', () => {
     const dbKt = read(path.join(ANDROID_KT, 'db/SonoraDatabase.kt'));
-    expect(dbKt).toContain('version = 6');
+    expect(dbKt).toContain('version = 7');
     expect(dbKt).toContain('MIGRATION_5_6');
+    expect(dbKt).toContain('MIGRATION_6_7');
     expect(dbKt).toContain('fun observeAll()');
     expect(dbKt).toContain('fun observeAllPlaylists()');
     expect(dbKt).toContain('fun observeTracksForPlaylist(');

@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.sonora.desktop.SponsorSegment
 import app.sonora.desktop.ui.theme.tabular
 import kotlinx.coroutines.flow.StateFlow
 
@@ -47,7 +48,8 @@ import kotlinx.coroutines.flow.StateFlow
  * Isolated leaf composable collecting `positionMsFlow` so NowPlayingScreen performs zero
  * recompositions per frame while audio plays.
  * Custom Apple expanding scrubber: 5dp resting -> 9dp dragging with rounded capsule ends,
- * NO vertical thumb bar, CLOCK_TICK haptics, and single-line elapsed / spec badge / remaining row.
+ * NO vertical thumb bar, CLOCK_TICK haptics, faint SponsorBlock skip zone markers,
+ * and single-line elapsed / spec badge / remaining row.
  */
 @Composable
 fun ExpandingScrubber(
@@ -56,7 +58,8 @@ fun ExpandingScrubber(
     audioFormatSpec: String?,
     onSeek: (Long) -> Unit,
     onSpecClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sponsorSegments: List<SponsorSegment> = emptyList()
 ) {
     val view = LocalView.current
     val posMs by positionMsFlow.collectAsState()
@@ -128,6 +131,20 @@ fun ExpandingScrubber(
                     size = Size(size.width, size.height),
                     cornerRadius = CornerRadius(r, r)
                 )
+                // Faint SponsorBlock non-music zone markers
+                if (durationMs > 0L && sponsorSegments.isNotEmpty()) {
+                    for (seg in sponsorSegments) {
+                        val sFrac = (seg.startMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+                        val eFrac = (seg.endMs.toFloat() / safeDur.toFloat()).coerceIn(sFrac, 1f)
+                        val segW = ((eFrac - sFrac) * size.width).coerceAtLeast(3.dp.toPx())
+                        drawRoundRect(
+                            color = Color(0xFFFFD60A).copy(alpha = 0.30f),
+                            topLeft = Offset(sFrac * size.width, 0f),
+                            size = Size(segW.coerceAtMost(size.width - sFrac * size.width), size.height),
+                            cornerRadius = CornerRadius(r, r)
+                        )
+                    }
+                }
                 val fillW = (size.width * fraction).coerceIn(0f, size.width)
                 if (fillW > 0f) {
                     if (dragging) {

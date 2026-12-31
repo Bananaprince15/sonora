@@ -487,6 +487,32 @@ interface PlaylistDao {
     fun observeTrackCounts(): Flow<List<PlaylistTrackCountRow>>
 }
 
+@Entity(tableName = "track_source_overrides")
+data class TrackSourceOverrideEntity(
+    @PrimaryKey val canonicalId: String,
+    val overrideVideoId: String?,
+    val sourceType: String,
+    val streamUrl: String?,
+    val title: String,
+    val channel: String,
+    val updatedAt: Long
+)
+
+@Dao
+interface TrackSourceOverrideDao {
+    @Query("SELECT * FROM track_source_overrides WHERE canonicalId = :canonicalId LIMIT 1")
+    suspend fun getByCanonicalId(canonicalId: String): TrackSourceOverrideEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TrackSourceOverrideEntity)
+
+    @Query("DELETE FROM track_source_overrides WHERE canonicalId = :canonicalId")
+    suspend fun deleteByCanonicalId(canonicalId: String)
+
+    @Query("SELECT * FROM track_source_overrides ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<TrackSourceOverrideEntity>
+}
+
 @Database(
     entities = [
         CachedLyricsEntity::class,
@@ -499,9 +525,10 @@ interface PlaylistDao {
         DownloadedTrackEntity::class,
         LyricsOffsetEntity::class,
         PlaylistEntity::class,
-        PlaylistTrackEntity::class
+        PlaylistTrackEntity::class,
+        TrackSourceOverrideEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
@@ -515,6 +542,7 @@ abstract class SonoraDatabase : RoomDatabase() {
     abstract fun downloadedTrackDao(): DownloadedTrackDao
     abstract fun lyricsOffsetDao(): LyricsOffsetDao
     abstract fun playlistDao(): PlaylistDao
+    abstract fun trackSourceOverrideDao(): TrackSourceOverrideDao
 
     companion object {
         @Volatile
@@ -675,6 +703,24 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS track_source_overrides (
+                        canonicalId TEXT NOT NULL PRIMARY KEY,
+                        overrideVideoId TEXT,
+                        sourceType TEXT NOT NULL,
+                        streamUrl TEXT,
+                        title TEXT NOT NULL,
+                        channel TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -682,7 +728,7 @@ abstract class SonoraDatabase : RoomDatabase() {
                     SonoraDatabase::class.java,
                     "sonora_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }

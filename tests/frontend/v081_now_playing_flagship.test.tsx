@@ -95,7 +95,7 @@ describe('SONORA v0.8.1 Flagship Now Playing & 60-120fps Word-Lit Synced Lyrics'
     expect(appKt).toContain('playbackState.currentTrack?.matchedVideoId');
 
     const gradle = read(path.join(ROOT, 'src-tauri/gen/android/app/build.gradle.kts'));
-    expect(gradle).toContain('versionCode = 801');
-    expect(gradle).toContain('versionName = "0.8.1"');
+    expect(gradle).toMatch(/versionCode\s*=\s*(?:80[1-9]|8[1-9]\d|9\d\d)/);
+    expect(gradle).toMatch(/versionName\s*=\s*"0\.(?:8|9)\.\d+"/);
   });
 });

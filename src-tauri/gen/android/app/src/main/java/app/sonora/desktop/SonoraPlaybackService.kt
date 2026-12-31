@@ -92,7 +92,8 @@ data class AndroidQueueTrack(
     val providerId: String = "remote_api",
     val loudnessDb: Float? = null,
     val sourceTag: String? = null,
-    val bitDepth: Int? = null
+    val bitDepth: Int? = null,
+    val trackNumber: Int = 0
 )
 
 data class WidgetTrackSnapshot(
@@ -159,6 +160,7 @@ object SonoraPlaybackCoordinator {
     val fullSnapshotFlow = MutableStateFlow(latestFullSnapshotJson)
     val tickFlow = MutableStateFlow("")
     val openNowPlayingFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val sponsorSkipFlow = MutableSharedFlow<SponsorSkipEvent>(extraBufferCapacity = 4)
 
     fun getAdjustedFullSnapshotJson(): String {
         return try {
@@ -281,6 +283,10 @@ object SonoraPlaybackCoordinator {
         openNowPlayingFlow.tryEmit(Unit)
         openNowPlayingListener?.invoke()
     }
+
+    fun emitSponsorSkip(event: SponsorSkipEvent) {
+        sponsorSkipFlow.tryEmit(event)
+    }
 }
 
 /**
@@ -308,7 +314,7 @@ class SonoraPlaybackService : MediaSessionService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var activePlayer: ExoPlayer
-    private lateinit var standbyPlayer: ExoPlayer
+    private lateinit var crossfadeEngine: CrossfadeEngine
     private var mediaSession: MediaSession? = null
     private val balanceProcessor = StereoBalanceAudioProcessor()
     private val audioEffects = SonoraAudioDspEngine()
@@ -316,6 +322,8 @@ class SonoraPlaybackService : MediaSessionService() {
 
     private var queueTracks: MutableList<AndroidQueueTrack> = mutableListOf()
     private var crossfadeMs: Int = RemoteServerPrefs.DEFAULT_CROSSFADE_MS
+    private var gaplessEnabled: Boolean = true
+    private var skipSponsorBlockEnabled: Boolean = true
     private var userVolume: Float = 0.85f
     private var isMuted: Boolean = false
     private var sleepTimerEndOfTrack: Boolean = false
@@ -332,16 +340,21 @@ class SonoraPlaybackService : MediaSessionService() {
     private var activeTrackLiked: Boolean = false
     private var lastPreloadedTrackId: String? = null
 
+    // SponsorBlock non-music intro/outro skip state
+    @Volatile
+    private var activeSponsorSegments: List<SponsorSegment> = emptyList()
+    private val suppressedSponsorUuids = mutableSetOf<String>()
+    private var lastSponsorFetchedKey: String? = null
+
     // Optional passive Visualizer bass telemetry (0f..1f)
     private var visualizer: Visualizer? = null
     @Volatile
     private var currentBassEnergy: Float = 0f
 
-    // Dual-player crossfade state
-    private var preloadedNextIndex: Int = -1
-    private var isCrossfading: Boolean = false
-    private var crossfadeStartMs: Long = 0L
-    private var crossfadeTargetIndex: Int = -1
+    // Saved secondary deck builder inputs for lazy CrossfadeEngine instantiation
+    private var cachedRenderersFactory: DefaultRenderersFactory? = null
+    private var cachedMediaSourceFactory: DefaultMediaSourceFactory? = null
+    private var cachedLoadControl: DefaultLoadControl? = null
 
     // Auto-failover / retry / mid-song recovery state per track
     private val retryAttemptsByTrack = mutableMapOf<String, Int>()
@@ -534,7 +547,7 @@ class SonoraPlaybackService : MediaSessionService() {
                 broadcastSnapshot(persist = true)
                 return
             }
-            if (remainingMs <= 8_000L && !isMuted && !isCrossfading) {
+            if (remainingMs <= 8_000L && !isMuted && !crossfadeEngine.isCrossfading) {
                 val factor = (remainingMs.toFloat() / 8_000f).coerceIn(0f, 1f)
                 activePlayer.volume = userVolume * factor
             }
@@ -568,15 +581,53 @@ class SonoraPlaybackService : MediaSessionService() {
                 activeTrackLastTickMs = 0L
             }
 
-            if (!isCrossfading) {
+            if (this@SonoraPlaybackService::crossfadeEngine.isInitialized && !crossfadeEngine.isCrossfading) {
                 maybePrepareOrStartCrossfade()
             }
             if (activePlayer.currentPosition > 0L) {
                 handler.removeCallbacks(startupStallWatchdog)
             }
-            // Zero-gap next-track preload at 20s remaining (or 75% on short tracks)
+
             val dur = activePlayer.duration
             val pos = activePlayer.currentPosition
+
+            // SponsorBlock non-music intro/outro automatic skip
+            if (
+                skipSponsorBlockEnabled &&
+                this@SonoraPlaybackService::crossfadeEngine.isInitialized &&
+                !crossfadeEngine.isCrossfading &&
+                activePlayer.isPlaying &&
+                activeSponsorSegments.isNotEmpty()
+            ) {
+                val activeTrack = queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
+                val hit = activeSponsorSegments.firstOrNull { seg ->
+                    seg.uuid !in suppressedSponsorUuids &&
+                        pos >= seg.startMs &&
+                        pos < seg.endMs - 400L
+                }
+                if (hit != null && activeTrack != null) {
+                    suppressedSponsorUuids.add(hit.uuid)
+                    val isOutro = dur > 0L && dur != C.TIME_UNSET && hit.endMs >= dur - 1_500L
+                    val label = if (isOutro) "Skipped non-music outro" else "Skipped non-music intro"
+                    SonoraPlaybackCoordinator.emitSponsorSkip(
+                        SponsorSkipEvent(
+                            uuid = hit.uuid,
+                            trackId = activeTrack.id,
+                            startMs = hit.startMs,
+                            endMs = hit.endMs,
+                            label = label
+                        )
+                    )
+                    if (isOutro && activePlayer.hasNextMediaItem()) {
+                        skipNext()
+                        return
+                    } else {
+                        activePlayer.seekTo(hit.endMs.coerceAtLeast(0L))
+                    }
+                }
+            }
+
+            // Zero-gap next-track preload at 20s remaining (or 75% on short tracks)
             if (dur > 0L && dur != C.TIME_UNSET && pos >= 0L) {
                 val remaining = dur - pos
                 val shouldPreload = remaining <= 20_000L || (dur < 60_000L && pos >= (dur * 3L) / 4L)
@@ -590,34 +641,8 @@ class SonoraPlaybackService : MediaSessionService() {
             }
             // Perf: only a tiny tick (no queue JSON) every ~1000ms while playing; zero ticks when paused.
             broadcastTickThrottled(now)
-            if (this@SonoraPlaybackService::activePlayer.isInitialized && activePlayer.isPlaying && !isCrossfading) {
+            if (this@SonoraPlaybackService::activePlayer.isInitialized && activePlayer.isPlaying && !crossfadeEngine.isCrossfading) {
                 handler.postDelayed(this, 250L)
-            }
-        }
-    }
-
-    private val crossfadeRampRunnable = object : Runnable {
-        override fun run() {
-            if (!isCrossfading) return
-            val elapsed = (System.currentTimeMillis() - crossfadeStartMs).toFloat()
-            val window = crossfadeMs.coerceAtLeast(500).toFloat()
-            val t = (elapsed / window).coerceIn(0f, 1f)
-
-            if (!isMuted) {
-                val outGain = cos(t * Math.PI / 2.0).toFloat()
-                val inGain = sin(t * Math.PI / 2.0).toFloat()
-                activePlayer.volume = (userVolume * outGain).coerceIn(0f, 1f)
-                standbyPlayer.volume = (userVolume * inGain).coerceIn(0f, 1f)
-            } else {
-                activePlayer.volume = 0f
-                standbyPlayer.volume = 0f
-            }
-
-            broadcastTickThrottled(System.currentTimeMillis())
-            if (t >= 1f) {
-                completeCrossfadeSwap()
-            } else {
-                handler.postDelayed(this, 60L)
             }
         }
     }
@@ -770,6 +795,12 @@ class SonoraPlaybackService : MediaSessionService() {
                 extractPaletteAsync(nextTrack?.artworkPath)
                 refreshActiveTrackLikeState()
                 refreshUsbBitPerfectMixer()
+                suppressedSponsorUuids.clear()
+                activeSponsorSegments = emptyList()
+                lastSponsorFetchedKey = null
+                if (nextTrack != null && !isPendingTrack(nextTrack)) {
+                    fetchSponsorSegmentsForTrack(nextTrack)
+                }
                 if (nextTrack != null && isPendingTrack(nextTrack)) {
                     resolveQueuedTrackAsync(nextTrack, playWhenReady = activePlayer.playWhenReady)
                 } else {
@@ -843,6 +874,8 @@ class SonoraPlaybackService : MediaSessionService() {
         usbBitPerfectEnabled = RemoteServerPrefs.getUsbBitPerfectEnabled(this)
         currentNormalizationEnabled = RemoteServerPrefs.getNormalizationEnabled(this)
         crossfadeMs = RemoteServerPrefs.getCrossfadeMs(this)
+        gaplessEnabled = RemoteServerPrefs.getGaplessEnabled(this)
+        skipSponsorBlockEnabled = RemoteServerPrefs.getSkipSponsorBlock(this)
         autoplayEnabled = RemoteServerPrefs.getAutoplayEnabled(this)
         activeEqPresetName = RemoteServerPrefs.getEqPresetName(this)
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -888,9 +921,26 @@ class SonoraPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         lastAudioAttrs = audioAttrs
+        cachedRenderersFactory = renderersFactory
+        cachedMediaSourceFactory = mediaSourceFactory
+        cachedLoadControl = loadControl
 
         activePlayer = createExoPlayerInstance(renderersFactory, mediaSourceFactory, loadControl, audioAttrs, handleAudioFocus = true)
-        standbyPlayer = createExoPlayerInstance(renderersFactory, mediaSourceFactory, loadControl, audioAttrs, handleAudioFocus = false)
+        crossfadeEngine = CrossfadeEngine(
+            handler = handler,
+            createSecondaryPlayer = {
+                createExoPlayerInstance(
+                    cachedRenderersFactory ?: renderersFactory,
+                    cachedMediaSourceFactory ?: mediaSourceFactory,
+                    cachedLoadControl ?: loadControl,
+                    lastAudioAttrs ?: audioAttrs,
+                    handleAudioFocus = false
+                )
+            },
+            buildMediaItem = ::buildMediaItem,
+            onTick = { broadcastTickThrottled(System.currentTimeMillis()) },
+            onSwapComplete = { incoming, outgoing -> completeCrossfadeSwap(incoming, outgoing) }
+        )
         activePlayer.skipSilenceEnabled = skipSilenceEnabled && !isCurrentQueueStudioAlbum()
 
         // Restore persisted EQ state if present
@@ -1037,7 +1087,6 @@ class SonoraPlaybackService : MediaSessionService() {
         saveSessionState()
         handler.removeCallbacks(startupStallWatchdog)
         handler.removeCallbacks(progressTicker)
-        handler.removeCallbacks(crossfadeRampRunnable)
         handler.removeCallbacks(sleepTimerTicker)
         unregisterNetworkCallbackSafely()
         try {
@@ -1053,7 +1102,9 @@ class SonoraPlaybackService : MediaSessionService() {
         mediaSession?.release()
         mediaSession = null
         runCatching { activePlayer.release() }
-        runCatching { standbyPlayer.release() }
+        if (this::crossfadeEngine.isInitialized) {
+            crossfadeEngine.release()
+        }
         super.onDestroy()
     }
 
@@ -1532,10 +1583,12 @@ class SonoraPlaybackService : MediaSessionService() {
                         activePlayer.replaceMediaItem(targetIdx, buildMediaItem(updated))
                     } else if (playWhenReady) {
                         lastError = null
+                        activeTrackRef = updated
                         activePlayer.replaceMediaItem(targetIdx, buildMediaItem(updated))
                         activePlayer.seekTo(targetIdx, 0L)
                         activePlayer.prepare()
                         activePlayer.playWhenReady = true
+                        fetchSponsorSegmentsForTrack(updated)
                         broadcastSnapshot(persist = true)
                     }
                 }.onFailure { err ->
@@ -1568,13 +1621,12 @@ class SonoraPlaybackService : MediaSessionService() {
     // =========================================================================
 
     private fun cancelCrossfade() {
-        if (isCrossfading) {
-            handler.removeCallbacks(crossfadeRampRunnable)
-            isCrossfading = false
-            crossfadeTargetIndex = -1
-            standbyPlayer.stop()
-            standbyPlayer.clearMediaItems()
-            activePlayer.volume = if (isMuted) 0f else userVolume
+        if (this::crossfadeEngine.isInitialized) {
+            crossfadeEngine.cancel(
+                primary = if (this::activePlayer.isInitialized) activePlayer else null,
+                userVolume = userVolume,
+                isMuted = isMuted
+            )
         }
     }
 
@@ -1588,52 +1640,26 @@ class SonoraPlaybackService : MediaSessionService() {
     }
 
     private fun maybePrepareOrStartCrossfade() {
-        if (crossfadeMs <= 0 || !activePlayer.isPlaying || queueTracks.size < 2) return
-        if (sleepTimerEndOfTrack) return
-        val dur = activePlayer.duration
-        if (dur <= 0L || dur == C.TIME_UNSET || dur < crossfadeMs * 2L) return
-
-        val remaining = dur - activePlayer.currentPosition
+        if (!this::crossfadeEngine.isInitialized || !this::activePlayer.isInitialized) return
         val nextIdx = computeNextQueueIndex() ?: return
-        if (nextIdx == activePlayer.currentMediaItemIndex && activePlayer.repeatMode != Player.REPEAT_MODE_ONE) return
-
-        val nextTrack = queueTracks.getOrNull(nextIdx) ?: return
-        if (isPendingTrack(nextTrack)) {
-            prefetchUpcomingPendingTrack()
-            return
-        }
-
-        if (remaining <= crossfadeMs + 4000L && preloadedNextIndex != nextIdx) {
-            preloadedNextIndex = nextIdx
-            standbyPlayer.stop()
-            standbyPlayer.setMediaItems(queueTracks.map { buildMediaItem(it) }, nextIdx, 0L)
-            standbyPlayer.repeatMode = activePlayer.repeatMode
-            standbyPlayer.shuffleModeEnabled = activePlayer.shuffleModeEnabled
-            standbyPlayer.playbackParameters = activePlayer.playbackParameters
-            standbyPlayer.volume = 0f
-            standbyPlayer.prepare()
-            standbyPlayer.playWhenReady = false
-            extractPaletteAsync(nextTrack.artworkPath)
-        }
-
-        if (remaining <= crossfadeMs && preloadedNextIndex == nextIdx) {
-            isCrossfading = true
-            crossfadeStartMs = System.currentTimeMillis()
-            crossfadeTargetIndex = nextIdx
-            standbyPlayer.volume = 0f
-            standbyPlayer.playWhenReady = true
-            handler.post(crossfadeRampRunnable)
-        }
+        crossfadeEngine.maybePrepareOrStart(
+            primary = activePlayer,
+            queueTracks = queueTracks,
+            nextIdx = nextIdx,
+            crossfadeMs = crossfadeMs,
+            gaplessEnabled = gaplessEnabled,
+            sleepTimerEndOfTrack = sleepTimerEndOfTrack,
+            isPendingTrack = ::isPendingTrack,
+            userVolume = userVolume,
+            isMuted = isMuted,
+            prefetchNext = ::prefetchUpcomingPendingTrack,
+            onPreloadNextArtwork = ::extractPaletteAsync,
+            volumeProvider = { userVolume to isMuted }
+        )
     }
 
-    private fun completeCrossfadeSwap() {
-        handler.removeCallbacks(crossfadeRampRunnable)
-        isCrossfading = false
-        preloadedNextIndex = -1
-        crossfadeTargetIndex = -1
-
-        val oldActive = activePlayer
-        val newActive = standbyPlayer
+    private fun completeCrossfadeSwap(incoming: ExoPlayer, outgoing: ExoPlayer?) {
+        val oldActive = outgoing ?: activePlayer
         flushActiveListeningEvent()
 
         oldActive.playWhenReady = false
@@ -1641,8 +1667,8 @@ class SonoraPlaybackService : MediaSessionService() {
         oldActive.clearMediaItems()
         oldActive.volume = if (isMuted) 0f else userVolume
 
-        activePlayer = newActive
-        standbyPlayer = oldActive
+        activePlayer = incoming
+        crossfadeEngine.adoptOutgoingAsSecondary(oldActive)
         activePlayer.volume = if (isMuted) 0f else userVolume
 
         lastAudioAttrs?.let { attrs ->
@@ -1656,9 +1682,16 @@ class SonoraPlaybackService : MediaSessionService() {
         audioEffects.attachToSession(activePlayer.audioSessionId)
         attachOptionalVisualizer(activePlayer.audioSessionId)
         activeAudioQuality = MusicPlayerController.extractActiveAudioQuality(activePlayer.currentTracks)
-        activeTrackRef = queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
+        val newActiveTrack = queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
+        activeTrackRef = newActiveTrack
         activeTrackStartedAtMs = System.currentTimeMillis()
-        extractPaletteAsync(activeTrackRef?.artworkPath)
+        suppressedSponsorUuids.clear()
+        activeSponsorSegments = emptyList()
+        lastSponsorFetchedKey = null
+        if (newActiveTrack != null && !isPendingTrack(newActiveTrack)) {
+            fetchSponsorSegmentsForTrack(newActiveTrack)
+        }
+        extractPaletteAsync(newActiveTrack?.artworkPath)
         refreshActiveTrackLikeState()
 
         handler.removeCallbacks(progressTicker)
@@ -1698,7 +1731,7 @@ class SonoraPlaybackService : MediaSessionService() {
             handler.removeCallbacks(networkHandoffRecoveryRunnable)
             flushActiveListeningEvent()
             lastError = null
-            preloadedNextIndex = -1
+            crossfadeEngine.resetPreload()
             retryAttemptsByTrack.clear()
             midSongIoRecoveredByTrack.clear()
             streamRefreshRetriedByTrack.clear()
@@ -1734,9 +1767,15 @@ class SonoraPlaybackService : MediaSessionService() {
             updateNetworkCallbackRegistration()
             extractPaletteAsync(active?.artworkPath)
             refreshActiveTrackLikeState()
+            suppressedSponsorUuids.clear()
+            activeSponsorSegments = emptyList()
+            lastSponsorFetchedKey = null
             if (active != null && isPendingTrack(active)) {
                 resolveQueuedTrackAsync(active, playWhenReady = autoPlay)
             } else {
+                if (active != null) {
+                    fetchSponsorSegmentsForTrack(active)
+                }
                 prefetchUpcomingPendingTrack()
             }
             broadcastSnapshot(persist = true)
@@ -1753,7 +1792,7 @@ class SonoraPlaybackService : MediaSessionService() {
             }
             queueTracks.add(track)
             activePlayer.addMediaItem(buildMediaItem(track))
-            preloadedNextIndex = -1
+            crossfadeEngine.resetPreload()
             if (queueTracks.size == activePlayer.currentMediaItemIndex + 2 && isPendingTrack(track)) {
                 resolveQueuedTrackAsync(track, playWhenReady = false)
             }
@@ -1768,10 +1807,11 @@ class SonoraPlaybackService : MediaSessionService() {
                 loadQueueAndPlay(listOf(track), 0, false)
                 return@runOnMain
             }
+            cancelCrossfade()
             val insertIdx = (activePlayer.currentMediaItemIndex + 1).coerceIn(0, queueTracks.size)
             queueTracks.add(insertIdx, track)
             activePlayer.addMediaItem(insertIdx, buildMediaItem(track))
-            preloadedNextIndex = -1
+            crossfadeEngine.resetPreload()
             if (isPendingTrack(track)) {
                 resolveQueuedTrackAsync(track, playWhenReady = false)
             }
@@ -1783,9 +1823,10 @@ class SonoraPlaybackService : MediaSessionService() {
     fun removeQueueItemInPlace(index: Int) {
         runOnMain {
             if (index !in queueTracks.indices || index >= activePlayer.mediaItemCount) return@runOnMain
+            cancelCrossfade()
             queueTracks.removeAt(index)
             activePlayer.removeMediaItem(index)
-            preloadedNextIndex = -1
+            crossfadeEngine.resetPreload()
             if (queueTracks.isEmpty()) {
                 activeTrackRef = null
                 activeTrackLiked = false
@@ -1809,23 +1850,26 @@ class SonoraPlaybackService : MediaSessionService() {
             ) {
                 return@runOnMain
             }
+            cancelCrossfade()
             val moved = queueTracks.removeAt(fromIndex)
             queueTracks.add(toIndex, moved)
             activePlayer.moveMediaItem(fromIndex, toIndex)
-            preloadedNextIndex = -1
+            crossfadeEngine.resetPreload()
             broadcastSnapshot(persist = true)
         }
     }
 
-    /** Replaces the active track's underlying audio stream (e.g. alternate YouTube version) at the same position. */
+    /** Replaces the active track's underlying audio stream (Studio 320k or alternate YouTube version) at the same position. */
     fun switchActiveTrackVersion(
         videoId: String,
         title: String,
         channel: String,
+        sourceType: String = "youtube",
+        streamUrl: String? = null,
         onComplete: ((Boolean, String?) -> Unit)? = null
     ) {
         val cleanId = videoId.trim()
-        if (cleanId.isEmpty()) {
+        if (cleanId.isEmpty() && streamUrl.isNullOrBlank()) {
             onComplete?.invoke(false, "Invalid audio version id")
             return
         }
@@ -1839,12 +1883,55 @@ class SonoraPlaybackService : MediaSessionService() {
                 onComplete?.invoke(false, "No active track")
                 return@runOnMain
             }
+            cancelCrossfade()
             val reqId = activeRequestId.incrementAndGet()
             val resumePos = activePlayer.currentPosition.coerceAtLeast(0L)
             val wasPlaying = activePlayer.playWhenReady
             val codecPref = RemoteServerPrefs.getCodecPreference(applicationContext)
 
             serviceScope.launch(Dispatchers.IO) {
+                SonoraMediaCache.evictTrack(applicationContext, track.id)
+
+                if (sourceType == "studio_aac320" && !streamUrl.isNullOrBlank()) {
+                    runOnMain {
+                        if (reqId != activeRequestId.get() || idx !in queueTracks.indices || idx >= activePlayer.mediaItemCount) {
+                            onComplete?.invoke(false, "Track changed during switch")
+                            return@runOnMain
+                        }
+                        val updated = track.copy(
+                            sourceUri = streamUrl,
+                            codec = "audio/mp4",
+                            bitrateKbps = 320,
+                            sampleRateHz = 44_100,
+                            matchedRemoteId = cleanId.ifEmpty { track.matchedRemoteId },
+                            fallbackStreamUris = emptyList(),
+                            fallbackMimeTypes = emptyList(),
+                            sourceTag = "Studio-AAC320"
+                        )
+                        queueTracks[idx] = updated
+                        activeTrackRef = updated
+                        lastError = null
+                        activeSponsorSegments = emptyList()
+                        suppressedSponsorUuids.clear()
+                        lastSponsorFetchedKey = null
+                        activePlayer.replaceMediaItem(idx, buildMediaItem(updated))
+                        activePlayer.seekTo(idx, resumePos)
+                        activePlayer.prepare()
+                        activePlayer.playWhenReady = wasPlaying
+                        PlaybackLogBuffer.log(
+                            source = "Studio-AAC320",
+                            videoId = cleanId.ifEmpty { track.id },
+                            mime = "audio/mp4",
+                            bitrateKbps = 320,
+                            sampleRateHz = 44_100,
+                            message = "Switched audio version for ${track.id} -> Studio-AAC320 ($title)"
+                        )
+                        broadcastSnapshot(persist = true)
+                        onComplete?.invoke(true, null)
+                    }
+                    return@launch
+                }
+
                 val res = OnDeviceYouTubeExtractor.resolveByVideoId(cleanId, codecPref)
                 runOnMain {
                     if (reqId != activeRequestId.get() || idx !in queueTracks.indices || idx >= activePlayer.mediaItemCount) {
@@ -1863,16 +1950,28 @@ class SonoraPlaybackService : MediaSessionService() {
                             fallbackStreamUris = fallbacks.map { it.url },
                             fallbackMimeTypes = fallbacks.map { it.mimeType },
                             loudnessDb = primary.loudnessDb ?: track.loudnessDb,
-                            sourceTag = primary.sourceTag ?: "yt:$channel",
+                            sourceTag = "ManualOverride",
                             bitDepth = primary.bitDepth ?: track.bitDepth
                         )
                         queueTracks[idx] = updated
                         activeTrackRef = updated
                         lastError = null
+                        activeSponsorSegments = emptyList()
+                        suppressedSponsorUuids.clear()
+                        lastSponsorFetchedKey = null
                         activePlayer.replaceMediaItem(idx, buildMediaItem(updated))
                         activePlayer.seekTo(idx, resumePos)
                         activePlayer.prepare()
                         activePlayer.playWhenReady = wasPlaying
+                        fetchSponsorSegmentsForTrack(updated)
+                        PlaybackLogBuffer.log(
+                            source = "ManualOverride",
+                            videoId = cleanId,
+                            mime = updated.codec,
+                            bitrateKbps = updated.bitrateKbps,
+                            sampleRateHz = updated.sampleRateHz,
+                            message = "Switched audio version for ${track.id} -> ManualOverride:$cleanId ($channel)"
+                        )
                         broadcastSnapshot(persist = true)
                         Log.i(TAG, "Switched audio version for ${track.id} -> $cleanId ($title)")
                         onComplete?.invoke(true, null)
@@ -1885,9 +1984,78 @@ class SonoraPlaybackService : MediaSessionService() {
         }
     }
 
+    /** Clears a saved override and re-resolves the active track via the automatic audio waterfall. */
+    fun resetTrackVersionToAuto(canonicalId: String, onComplete: ((Boolean, String?) -> Unit)? = null) {
+        runOnMain {
+            if (!this::activePlayer.isInitialized || queueTracks.isEmpty()) {
+                onComplete?.invoke(false, "No active track")
+                return@runOnMain
+            }
+            val idx = activePlayer.currentMediaItemIndex
+            val track = queueTracks.getOrNull(idx)
+            if (track == null || track.id != canonicalId) {
+                onComplete?.invoke(true, null)
+                return@runOnMain
+            }
+            cancelCrossfade()
+            val reqId = activeRequestId.incrementAndGet()
+            val resumePos = activePlayer.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = activePlayer.playWhenReady
+            serviceScope.launch(Dispatchers.IO) {
+                SonoraMediaCache.evictTrack(applicationContext, track.id)
+                val repo = RemoteAudioSourceRepository(applicationContext)
+                val res = repo.matchAndResolveOfficialTrackDetailed(
+                    officialTrackId = track.id,
+                    title = track.title,
+                    artist = track.artistName,
+                    durationMs = track.durationMs
+                )
+                runOnMain {
+                    if (reqId != activeRequestId.get() || idx !in queueTracks.indices || idx >= activePlayer.mediaItemCount) {
+                        onComplete?.invoke(false, "Track changed during reset")
+                        return@runOnMain
+                    }
+                    res.onSuccess { matched ->
+                        val updated = track.copy(
+                            sourceUri = matched.stream.url,
+                            codec = matched.stream.mimeType ?: track.codec,
+                            bitrateKbps = matched.stream.bitrateKbps ?: track.bitrateKbps,
+                            sampleRateHz = matched.stream.sampleRateHz ?: track.sampleRateHz,
+                            matchedRemoteId = matched.matchedTrackId,
+                            serverIndex = matched.serverIndex,
+                            fallbackStreamUris = matched.fallbackStreams.map { it.url },
+                            fallbackMimeTypes = matched.fallbackStreams.map { it.mimeType },
+                            loudnessDb = matched.stream.loudnessDb ?: track.loudnessDb,
+                            sourceTag = matched.stream.sourceTag ?: track.sourceTag,
+                            bitDepth = matched.stream.bitDepth ?: track.bitDepth
+                        )
+                        queueTracks[idx] = updated
+                        activeTrackRef = updated
+                        lastError = null
+                        activeSponsorSegments = emptyList()
+                        suppressedSponsorUuids.clear()
+                        lastSponsorFetchedKey = null
+                        activePlayer.replaceMediaItem(idx, buildMediaItem(updated))
+                        activePlayer.seekTo(idx, resumePos)
+                        activePlayer.prepare()
+                        activePlayer.playWhenReady = wasPlaying
+                        fetchSponsorSegmentsForTrack(updated)
+                        broadcastSnapshot(persist = true)
+                        onComplete?.invoke(true, null)
+                    }.onFailure { err ->
+                        onComplete?.invoke(false, err.localizedMessage ?: "Auto re-resolution failed")
+                    }
+                }
+            }
+        }
+    }
+
     fun playPause(shouldPlay: Boolean?) {
         runOnMain {
             val target = shouldPlay ?: !activePlayer.isPlaying
+            if (!target) {
+                cancelCrossfade()
+            }
             if (target && activePlayer.playbackState == Player.STATE_IDLE && activePlayer.mediaItemCount > 0) {
                 activePlayer.prepare()
             }
@@ -1975,7 +2143,7 @@ class SonoraPlaybackService : MediaSessionService() {
         runOnMain {
             userVolume = volume.coerceIn(0f, 1f)
             isMuted = muted
-            if (!isCrossfading) {
+            if (!crossfadeEngine.isCrossfading) {
                 activePlayer.volume = if (isMuted) 0f else userVolume
             }
             broadcastSnapshot(persist = true)
@@ -1986,7 +2154,7 @@ class SonoraPlaybackService : MediaSessionService() {
         runOnMain {
             val clamped = speed.coerceIn(0.5f, 2.0f)
             activePlayer.playbackParameters = PlaybackParameters(clamped)
-            standbyPlayer.playbackParameters = PlaybackParameters(clamped)
+            crossfadeEngine.getSecondaryOrNull()?.let { it.playbackParameters = PlaybackParameters(clamped) }
             broadcastSnapshot(persist = true)
         }
     }
@@ -2000,8 +2168,10 @@ class SonoraPlaybackService : MediaSessionService() {
             }
             activePlayer.shuffleModeEnabled = shuffle
             activePlayer.repeatMode = rep
-            standbyPlayer.shuffleModeEnabled = shuffle
-            standbyPlayer.repeatMode = rep
+            crossfadeEngine.getSecondaryOrNull()?.let {
+                it.shuffleModeEnabled = shuffle
+                it.repeatMode = rep
+            }
             broadcastSnapshot(persist = true)
         }
     }
@@ -2133,6 +2303,74 @@ class SonoraPlaybackService : MediaSessionService() {
             RemoteServerPrefs.setSkipSilenceEnabled(applicationContext, enabled)
             if (this::activePlayer.isInitialized) {
                 activePlayer.skipSilenceEnabled = enabled && !isCurrentQueueStudioAlbum()
+            }
+            broadcastSnapshot(persist = false)
+        }
+    }
+
+    private fun fetchSponsorSegmentsForTrack(track: AndroidQueueTrack) {
+        if (
+            !skipSponsorBlockEnabled ||
+            track.sourceUri.startsWith("file://") ||
+            track.sourceUri.startsWith("content://") ||
+            track.sourceTag == "Studio-AAC320" ||
+            track.providerId.equals("subsonic", true) ||
+            track.providerId.equals("local", true)
+        ) {
+            activeSponsorSegments = emptyList()
+            lastSponsorFetchedKey = null
+            return
+        }
+        val ytRegex = Regex("^[A-Za-z0-9_-]{11}$")
+        val candidate = track.matchedRemoteId?.trim().takeIf { !it.isNullOrEmpty() && ytRegex.matches(it) }
+            ?: track.id.removePrefix("yt:").trim().takeIf { ytRegex.matches(it) }
+        if (candidate == null) {
+            activeSponsorSegments = emptyList()
+            lastSponsorFetchedKey = null
+            return
+        }
+        val key = "${track.id}:$candidate"
+        if (lastSponsorFetchedKey == key) return
+        lastSponsorFetchedKey = key
+        serviceScope.launch(Dispatchers.IO) {
+            val segs = SponsorBlockClient.fetchMusicOfftopicSegments(candidate)
+            handler.post {
+                if (activeTrackRef?.id == track.id && lastSponsorFetchedKey == key) {
+                    activeSponsorSegments = segs
+                    broadcastSnapshot(persist = false)
+                }
+            }
+        }
+    }
+
+    fun undoSponsorBlockSkip(uuid: String, startMs: Long) {
+        runOnMain {
+            suppressedSponsorUuids.add(uuid)
+            if (this::activePlayer.isInitialized && activePlayer.mediaItemCount > 0) {
+                cancelCrossfade()
+                activePlayer.seekTo(startMs.coerceAtLeast(0L))
+                broadcastSnapshot(persist = false)
+            }
+        }
+    }
+
+    fun setGaplessEnabled(enabled: Boolean) {
+        runOnMain {
+            gaplessEnabled = enabled
+            RemoteServerPrefs.setGaplessEnabled(applicationContext, enabled)
+            broadcastSnapshot(persist = false)
+        }
+    }
+
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        runOnMain {
+            skipSponsorBlockEnabled = enabled
+            RemoteServerPrefs.setSkipSponsorBlock(applicationContext, enabled)
+            if (!enabled) {
+                activeSponsorSegments = emptyList()
+                lastSponsorFetchedKey = null
+            } else {
+                activeTrackRef?.takeIf { !isPendingTrack(it) }?.let { fetchSponsorSegmentsForTrack(it) }
             }
             broadcastSnapshot(persist = false)
         }
@@ -2350,6 +2588,8 @@ class SonoraPlaybackService : MediaSessionService() {
             explicitMime != MimeTypes.APPLICATION_M3U8 &&
             !effectiveSource.contains(".m3u8", ignoreCase = true)
         val codecTag = when {
+            track.sourceTag == "Studio-AAC320" -> "aac320"
+            track.sourceTag == "ManualOverride" && !track.matchedRemoteId.isNullOrBlank() -> "ov:${track.matchedRemoteId}"
             explicitMime == MimeTypes.AUDIO_WEBM -> "opus"
             explicitMime == MimeTypes.AUDIO_FLAC -> "flac"
             explicitMime == MimeTypes.AUDIO_MP4 -> "aac"
@@ -2427,7 +2667,13 @@ class SonoraPlaybackService : MediaSessionService() {
                 t.sourceUri.startsWith("content://") -> "Local"
                 t.sourceUri.startsWith("file://") -> "Offline"
                 !t.sourceTag.isNullOrBlank() -> {
-                    val key = "sonora:${t.id}:${if (t.codec?.contains("webm", true) == true || t.codec?.contains("opus", true) == true) "opus" else "aac"}"
+                    val tag = when {
+                        t.sourceTag == "Studio-AAC320" -> "aac320"
+                        t.sourceTag == "ManualOverride" && !t.matchedRemoteId.isNullOrBlank() -> "ov:${t.matchedRemoteId}"
+                        t.codec?.contains("webm", true) == true || t.codec?.contains("opus", true) == true -> "opus"
+                        else -> "aac"
+                    }
+                    val key = "sonora:${t.id}:$tag"
                     if (SonoraMediaCache.isCached(applicationContext, key)) "Cache (${t.sourceTag})" else t.sourceTag
                 }
                 else -> "Stream"
@@ -2490,6 +2736,7 @@ class SonoraPlaybackService : MediaSessionService() {
             put("providerId", t.providerId)
             put("sourceTag", t.sourceTag ?: JSONObject.NULL)
             put("bitDepth", t.bitDepth ?: JSONObject.NULL)
+            put("trackNumber", t.trackNumber)
             put("liked", liked)
         }
     }
@@ -2504,6 +2751,16 @@ class SonoraPlaybackService : MediaSessionService() {
         for (i in 0 until queueTracks.size.coerceAtMost(250)) {
             val t = queueTracks[i]
             queueArr.put(serializeQueueTrackJson(t, liked = (i == idx && activeTrackLiked)))
+        }
+        val sponsorArr = JSONArray()
+        for (seg in activeSponsorSegments) {
+            sponsorArr.put(
+                JSONObject().apply {
+                    put("u", seg.uuid)
+                    put("s", seg.startMs)
+                    put("e", seg.endMs)
+                }
+            )
         }
         val now = System.currentTimeMillis()
         val sleepRem = if (sleepTimerEndAtMs > now) (sleepTimerEndAtMs - now) else 0L
@@ -2526,6 +2783,7 @@ class SonoraPlaybackService : MediaSessionService() {
             put("sleepTimerEndOfTrack", sleepTimerEndOfTrack)
             put("limiterActive", audioEffects.isLimiterActive())
             put("activeEqPreset", activeEqPresetName)
+            put("sponsorSegments", sponsorArr)
         }.toString()
     }
 

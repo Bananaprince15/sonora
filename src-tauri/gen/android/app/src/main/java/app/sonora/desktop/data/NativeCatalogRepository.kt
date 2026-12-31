@@ -51,7 +51,8 @@ data class NativeTrackItem(
             sourceUri = uri,
             artworkPath = artworkUrl,
             durationMs = durationMs.coerceAtLeast(0L),
-            providerId = sourceType
+            providerId = sourceType,
+            trackNumber = trackNumber
         )
     }
 

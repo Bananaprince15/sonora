@@ -180,8 +180,9 @@ describe('SONORA v0.6.7 Spotify Import, Explore Removal & Fresh-Install Defaults
     const db = read(
       'src-tauri/gen/android/app/src/main/java/app/sonora/desktop/db/SonoraDatabase.kt',
     );
-    expect(db).toContain('version = 6');
+    expect(db).toContain('version = 7');
     expect(db).toContain('MIGRATION_5_6');
+    expect(db).toContain('MIGRATION_6_7');
     expect(db).not.toContain('fallbackToDestructiveMigration');
   });
 

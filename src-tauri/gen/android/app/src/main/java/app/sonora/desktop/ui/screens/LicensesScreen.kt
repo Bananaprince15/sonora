@@ -71,6 +71,11 @@ private val SonoraLicenseList = listOf(
         name = "Figtree, Unbounded",
         license = "SIL OFL 1.1",
         description = "Bundled offline display and body typefaces."
+    ),
+    LicenseEntry(
+        name = "SponsorBlock",
+        license = "CC BY-NC-SA 4.0",
+        description = "Crowd-sourced non-music intro and outro skip segments for YouTube music videos."
     )
 )
 

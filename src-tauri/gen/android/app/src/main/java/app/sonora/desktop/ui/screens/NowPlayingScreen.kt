@@ -74,11 +74,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.sonora.desktop.AudioVersionOption
+import app.sonora.desktop.SponsorSkipEvent
 import app.sonora.desktop.data.NativeTrackItem
+import app.sonora.desktop.ui.components.AudioVersionSheet
 import app.sonora.desktop.ui.components.ExpandingScrubber
 import app.sonora.desktop.ui.components.FluidMeshBackground
 import app.sonora.desktop.ui.components.InlineSyncedLyric
 import app.sonora.desktop.ui.components.TrackActionSheet
+import app.sonora.desktop.ui.components.VolumeControlBar
 import app.sonora.desktop.ui.components.formatDurationMs
 import app.sonora.desktop.ui.components.rememberArtworkPalette
 import app.sonora.desktop.ui.icons.PhIcon
@@ -88,7 +92,6 @@ import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.SecondarySurface
 import app.sonora.desktop.ui.theme.specularGlass
 import app.sonora.desktop.ui.theme.tabular
-import app.sonora.desktop.viewmodel.AudioVersionCandidate
 import app.sonora.desktop.viewmodel.LyricsUiState
 import app.sonora.desktop.viewmodel.PlaybackUiState
 import app.sonora.desktop.viewmodel.PlaylistUiSummary
@@ -96,6 +99,7 @@ import app.sonora.desktop.viewmodel.SonoraRepeatMode
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -109,6 +113,7 @@ import kotlin.math.roundToInt
 fun NowPlayingScreen(
     state: PlaybackUiState,
     positionMsFlow: StateFlow<Long>,
+    sponsorSkipEvents: SharedFlow<SponsorSkipEvent>,
     lyricsState: LyricsUiState,
     playlists: List<PlaylistUiSummary>,
     motionEnabled: Boolean,
@@ -119,6 +124,7 @@ fun NowPlayingScreen(
     onSkipPrevious: () -> Unit,
     onSeek: (Long) -> Unit,
     onSeekByDelta: (Long) -> Unit,
+    onUndoSponsorSkip: (SponsorSkipEvent) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: (NativeTrackItem) -> Unit,
@@ -132,7 +138,8 @@ fun NowPlayingScreen(
     onOpenQueue: () -> Unit,
     onSetSleepTimerMinutes: (Int) -> Unit,
     onRequestAudioVersions: (NativeTrackItem) -> Unit,
-    onSelectAudioVersion: (AudioVersionCandidate) -> Unit,
+    onSelectAudioVersion: (NativeTrackItem, AudioVersionOption) -> Unit,
+    onResetAudioVersion: (NativeTrackItem) -> Unit,
     onClearAudioVersions: () -> Unit,
     onSendToFriend: ((NativeTrackItem) -> Unit)? = null,
     onShare: ((NativeTrackItem) -> Unit)? = null
@@ -167,6 +174,19 @@ fun NowPlayingScreen(
     var specDialogOpen by remember { mutableStateOf(false) }
     var seekFlashLabel by remember { mutableStateOf<String?>(null) }
     var seekFlashIsLeft by remember { mutableStateOf(false) }
+    var activeSponsorToast by remember { mutableStateOf<SponsorSkipEvent?>(null) }
+
+    LaunchedEffect(sponsorSkipEvents) {
+        sponsorSkipEvents.collect { evt ->
+            activeSponsorToast = evt
+        }
+    }
+    LaunchedEffect(activeSponsorToast) {
+        if (activeSponsorToast != null) {
+            delay(2_500L)
+            activeSponsorToast = null
+        }
+    }
 
     val palette = rememberArtworkPalette(track?.artworkUrl)
     val dominantArtColor = palette.firstOrNull() ?: Color(0xFF1F2B47)
@@ -461,10 +481,11 @@ fun NowPlayingScreen(
                     durationMs = state.durationMs.coerceAtLeast(track.durationMs),
                     audioFormatSpec = state.audioFormatSpec,
                     onSeek = onSeek,
-                    onSpecClick = { specDialogOpen = true }
+                    onSpecClick = { specDialogOpen = true },
+                    sponsorSegments = state.sponsorSegments
                 )
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(20.dp))
 
                 // Tactile bare Phosphor transport controls
                 Row(
@@ -513,7 +534,12 @@ fun NowPlayingScreen(
                     )
                 }
 
-                Spacer(Modifier.weight(0.55f))
+                Spacer(Modifier.height(14.dp))
+
+                // Isolated leaf: Hardware-synced STREAM_MUSIC volume bar
+                VolumeControlBar()
+
+                Spacer(Modifier.weight(0.45f))
 
                 // Floating Specular Glass Utility Dock (4 clean Phosphor icons)
                 FloatingUtilityDock(
@@ -528,6 +554,43 @@ fun NowPlayingScreen(
                 )
 
                 Spacer(Modifier.height(12.dp))
+            }
+        }
+
+        // Understated 2.5s SponsorBlock skip toast with one-tap Undo
+        androidx.compose.animation.AnimatedVisibility(
+            visible = activeSponsorToast != null && !overlayActive,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 34.dp, start = 24.dp, end = 24.dp)
+        ) {
+            val evt = activeSponsorToast
+            if (evt != null) {
+                Row(
+                    modifier = Modifier
+                        .specularGlass(RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = evt.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Undo",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = colors.accent,
+                        modifier = Modifier.clickable {
+                            onUndoSponsorSkip(evt)
+                            activeSponsorToast = null
+                        }
+                    )
+                }
             }
         }
     }
@@ -570,13 +633,19 @@ fun NowPlayingScreen(
     }
 
     if (versionPickerOpen && track != null) {
-        AudioVersionPickerDialog(
+        AudioVersionSheet(
             trackTitle = track.title,
+            activeMatchedId = track.matchedVideoId,
+            hasSavedOverride = state.activeOverrideExists,
             loading = state.loadingAudioVersions,
-            candidates = state.audioVersionCandidates,
-            onSelect = { candidate ->
+            options = state.audioVersionOptions,
+            onSelect = { opt ->
                 versionPickerOpen = false
-                onSelectAudioVersion(candidate)
+                onSelectAudioVersion(track, opt)
+            },
+            onResetToAuto = {
+                versionPickerOpen = false
+                onResetAudioVersion(track)
             },
             onDismiss = {
                 versionPickerOpen = false
@@ -843,65 +912,4 @@ private fun SleepTimerSheet(
             Spacer(Modifier.height(10.dp))
         }
     }
-}
-
-@Composable
-private fun AudioVersionPickerDialog(
-    trackTitle: String,
-    loading: Boolean,
-    candidates: List<AudioVersionCandidate>,
-    onSelect: (AudioVersionCandidate) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = LocalSonoraColors.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = GroupedSurface,
-        title = { Text("Switch Audio Version", color = Color.White, style = MaterialTheme.typography.titleMedium) },
-        text = {
-            if (loading) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Searching alternate uploads...", style = MaterialTheme.typography.bodySmall)
-                }
-            } else if (candidates.isEmpty()) {
-                Text("No alternate versions found for \"$trackTitle\".", style = MaterialTheme.typography.bodySmall)
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(280.dp)
-                ) {
-                    items(candidates, key = { it.videoId }) { item ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(item) }
-                                .padding(vertical = 10.dp)
-                        ) {
-                            Text(item.title, style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "${item.channel} · ${formatDurationMs(item.durationMs)}",
-                                style = MaterialTheme.typography.labelSmall.tabular,
-                                color = colors.textMuted,
-                                maxLines = 1
-                            )
-                        }
-                        HorizontalDivider(color = colors.divider)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.textSecondary)
-            }
-        }
-    )
 }

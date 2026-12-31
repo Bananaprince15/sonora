@@ -94,10 +94,13 @@ fun SettingsScreen(
     onOpenLicenses: () -> Unit,
     onApplyCrossfade: (Int) -> Unit,
     onApplyNormalization: (Boolean) -> Unit,
+    onApplyGapless: (Boolean) -> Unit,
     onApplySkipSilence: (Boolean) -> Unit,
     onApplyAutoplay: (Boolean) -> Unit,
     onApplyUsbBitPerfect: (Boolean) -> Unit,
     onApplyAutoSwitchEq: (Boolean) -> Unit,
+    onApplyPreferStudioMasters: (Boolean) -> Unit,
+    onApplySkipSponsorBlock: (Boolean) -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -211,8 +214,39 @@ fun SettingsScreen(
                     InsetDivider()
                     SettingsToggleRow("Volume Normalization", prefs.volumeNormalization, onApplyNormalization)
                     InsetDivider()
-                    SettingsToggleRow("Gapless Playback", prefs.gaplessPlayback) { next ->
-                        scope.launch { SonoraPreferences.setGapless(context, next) }
+                    SettingsToggleRow("Gapless Playback", prefs.gaplessPlayback, onApplyGapless)
+                    InsetDivider()
+                    SettingsToggleRow("Prefer 320 kbps Studio Masters", prefs.preferStudioMasters, onApplyPreferStudioMasters)
+                    InsetDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onApplySkipSponsorBlock(!prefs.skipSponsorBlock) }
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Skip Non-Music Intros & Outros",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Uses SponsorBlock to skip skits & silence in music videos",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedValueColor
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = prefs.skipSponsorBlock,
+                            onCheckedChange = onApplySkipSponsorBlock,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = colors.accent,
+                                checkedThumbColor = Color.White
+                            )
+                        )
                     }
                     InsetDivider()
                     SettingsToggleRow("Trim Dead Silence", prefs.trimDeadSilence, onApplySkipSilence)
