@@ -299,7 +299,7 @@ describe('v0.6.3 Production Hardening, Lifecycle Rehydration & R8 Safety', () =>
 
     const tsFiles = walkFiles(path.join(ROOT, 'src'), ['.ts', '.tsx']);
     for (const f of tsFiles) {
-      if (f.endsWith('src/services/androidBridge.ts')) continue;
+      if (f.replace(/\\/g, '/').endsWith('src/services/androidBridge.ts')) continue;
       const txt = fs.readFileSync(f, 'utf8');
       expect(txt, `Direct window.__SONORA_ANDROID__ access outside androidBridge.ts in ${f}`).not.toContain(
         'window.__SONORA_ANDROID__'
