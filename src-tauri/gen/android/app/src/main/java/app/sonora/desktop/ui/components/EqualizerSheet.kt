@@ -67,11 +67,25 @@ fun EqualizerSheet(
     onDismiss: () -> Unit,
     onUpdateEq: (EqUiState) -> Unit,
     onSelectPreset: (String) -> Unit,
-    onToggleAutoSwitchByDevice: (Boolean) -> Unit
+    onToggleAutoSwitchByDevice: (Boolean) -> Unit,
+    playbackSpeed: Float = 1.0f,
+    playbackPitch: Float = 1.0f,
+    lockPitch: Boolean = true,
+    stereoBalance: Float = 0.0f,
+    monoDownmix: Boolean = false,
+    onSetSpeedAndPitch: (speed: Float, pitch: Float, lockPitch: Boolean) -> Unit = { _, _, _ -> },
+    onResetSpeedAndPitch: () -> Unit = {},
+    onSetStereoBalance: (Float) -> Unit = {},
+    onSetMonoDownmix: (Boolean) -> Unit = {}
 ) {
     val colors = LocalSonoraColors.current
+    val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val presetNames = remember { EqUiState.PRESETS.keys.toList() + "Custom" }
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = EQ, 1 = Speed & Balance
+    var lastSpeedDetent by remember { mutableIntStateOf(((playbackSpeed * 20f).roundToInt())) }
+    var lastPitchDetent by remember { mutableIntStateOf(((playbackPitch * 20f).roundToInt())) }
+    var lastBalanceCentered by remember { mutableIntStateOf(if (kotlin.math.abs(stereoBalance) <= 0.04f) 1 else 0) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -85,56 +99,29 @@ fun EqualizerSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 6.dp)
         ) {
-            // Title + Master Toggle
+            // 2-tab switcher: 10-Band EQ | Speed & Balance
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SecondarySurface)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column {
-                    Text("10-Band Equalizer", style = MaterialTheme.typography.titleMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (eqState.limiterActive) Color(0xFF30D158) else colors.textMuted)
-                        )
-                        Text(
-                            text = "${eqState.activeRouteLabel} · ${if (eqState.limiterActive) "Limiter Active (-0.3 dB)" else "Limiter Ready (-0.3 dB)"}",
-                            style = MaterialTheme.typography.labelSmall.tabular,
-                            color = colors.textMuted
-                        )
-                    }
-                }
-                Switch(
-                    checked = eqState.enabled,
-                    onCheckedChange = { onUpdateEq(eqState.copy(enabled = it)) },
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = colors.accent,
-                        checkedThumbColor = Color.White
-                    )
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Preset chips (rounded rectangles, zero pills)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(presetNames) { name ->
-                    val selected = eqState.presetName.equals(name, ignoreCase = true)
+                listOf("10-Band EQ", "Speed & Balance").forEachIndexed { idx, label ->
+                    val selected = activeTab == idx
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) colors.accent else SecondarySurface)
-                            .clickable {
-                                if (name != "Custom") onSelectPreset(name)
-                            }
-                            .padding(horizontal = 13.dp, vertical = 8.dp)
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) colors.accent else Color.Transparent)
+                            .clickable { activeTab = idx }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = name,
-                            style = MaterialTheme.typography.labelMedium.copy(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = if (selected) Color.White else colors.textSecondary
@@ -143,92 +130,341 @@ fun EqualizerSheet(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // 10 vertical band sliders
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(SecondarySurface.copy(alpha = 0.7f))
-                    .padding(horizontal = 8.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                eqState.bandsDb.forEachIndexed { idx, valueDb ->
-                    VerticalEqSlider(
-                        label = EqUiState.BAND_LABELS.getOrElse(idx) { "" },
-                        valueDb = valueDb,
-                        enabled = eqState.enabled,
-                        accentColor = colors.accent,
-                        modifier = Modifier.weight(1f),
-                        onValueChange = { nextDb ->
-                            val updatedBands = eqState.bandsDb.toMutableList().apply {
-                                this[idx] = nextDb
-                            }
-                            onUpdateEq(
-                                eqState.copy(
-                                    enabled = true,
-                                    presetName = "Custom",
-                                    bandsDb = updatedBands
-                                )
+            if (activeTab == 0) {
+                // Title + Master Toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("10-Band Equalizer", style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (eqState.limiterActive) Color(0xFF30D158) else colors.textMuted)
+                            )
+                            Text(
+                                text = "${eqState.activeRouteLabel} · ${if (eqState.limiterActive) "Limiter Active (-0.3 dB)" else "Limiter Ready (-0.3 dB)"}",
+                                style = MaterialTheme.typography.labelSmall.tabular,
+                                color = colors.textMuted
                             )
                         }
+                    }
+                    Switch(
+                        checked = eqState.enabled,
+                        onCheckedChange = { onUpdateEq(eqState.copy(enabled = it)) },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.accent,
+                            checkedThumbColor = Color.White
+                        )
                     )
                 }
-            }
 
-            Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
 
-            // Bass Boost
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Bass Boost", style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                Text(
-                    "+%.1f dB".format(eqState.bassBoostDb),
-                    style = MaterialTheme.typography.labelMedium.tabular,
-                    color = colors.textMuted
-                )
-            }
-            Slider(
-                value = eqState.bassBoostDb,
-                onValueChange = { onUpdateEq(eqState.copy(enabled = eqState.enabled || it > 0.05f, bassBoostDb = it)) },
-                valueRange = 0f..6f,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = colors.accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                )
-            )
+                // Preset chips (rounded rectangles, zero pills)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(presetNames) { name ->
+                        val selected = eqState.presetName.equals(name, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) colors.accent else SecondarySurface)
+                                .clickable {
+                                    if (name != "Custom") onSelectPreset(name)
+                                }
+                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) Color.White else colors.textSecondary
+                            )
+                        }
+                    }
+                }
 
-            HorizontalDivider(color = colors.divider)
-            Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(20.dp))
 
-            // Auto-switch EQ by output device
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Auto-Switch EQ by Device", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                // 10 vertical band sliders
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SecondarySurface.copy(alpha = 0.7f))
+                        .padding(horizontal = 8.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    eqState.bandsDb.forEachIndexed { idx, valueDb ->
+                        VerticalEqSlider(
+                            label = EqUiState.BAND_LABELS.getOrElse(idx) { "" },
+                            valueDb = valueDb,
+                            enabled = eqState.enabled,
+                            accentColor = colors.accent,
+                            modifier = Modifier.weight(1f),
+                            onValueChange = { nextDb ->
+                                val updatedBands = eqState.bandsDb.toMutableList().apply {
+                                    this[idx] = nextDb
+                                }
+                                onUpdateEq(
+                                    eqState.copy(
+                                        enabled = true,
+                                        presetName = "Custom",
+                                        bandsDb = updatedBands
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Bass Boost
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Bass Boost", style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     Text(
-                        "Remember separate tuning for Speaker, Bluetooth & USB DAC.",
-                        style = MaterialTheme.typography.labelSmall,
+                        "+%.1f dB".format(eqState.bassBoostDb),
+                        style = MaterialTheme.typography.labelMedium.tabular,
                         color = colors.textMuted
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                Switch(
-                    checked = eqState.autoSwitchByDevice,
-                    onCheckedChange = onToggleAutoSwitchByDevice,
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = colors.accent,
-                        checkedThumbColor = Color.White
+                Slider(
+                    value = eqState.bassBoostDb,
+                    onValueChange = { onUpdateEq(eqState.copy(enabled = eqState.enabled || it > 0.05f, bassBoostDb = it)) },
+                    valueRange = 0f..6f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
                     )
                 )
+
+                HorizontalDivider(color = colors.divider)
+                Spacer(Modifier.height(8.dp))
+
+                // Auto-switch EQ by output device
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Switch EQ by Device", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        Text(
+                            "Remember separate tuning for Speaker, Bluetooth & USB DAC.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = eqState.autoSwitchByDevice,
+                        onCheckedChange = onToggleAutoSwitchByDevice,
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.accent,
+                            checkedThumbColor = Color.White
+                        )
+                    )
+                }
+            } else {
+                // Speed & Pitch header + 1-tap Reset 1.0x
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("Playback Speed", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "%.2fx".format(playbackSpeed),
+                            style = MaterialTheme.typography.labelLarge.tabular,
+                            color = colors.accent
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SecondarySurface)
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onResetSpeedAndPitch()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("Reset 1.0x", style = MaterialTheme.typography.labelMedium, color = colors.accent)
+                    }
+                }
+                Slider(
+                    value = playbackSpeed,
+                    onValueChange = { raw ->
+                        val step = (raw * 20f).roundToInt().coerceIn(10, 40)
+                        val quantized = step / 20f
+                        if (step != lastSpeedDetent) {
+                            lastSpeedDetent = step
+                            if (step == 20) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        onSetSpeedAndPitch(quantized, if (lockPitch) 1.0f else playbackPitch, lockPitch)
+                    },
+                    valueRange = 0.50f..2.00f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                    )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Lock Pitch", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        Text(
+                            "Preserve natural vocal tone when changing speed.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = lockPitch,
+                        onCheckedChange = { locked ->
+                            onSetSpeedAndPitch(playbackSpeed, if (locked) 1.0f else playbackPitch, locked)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.accent,
+                            checkedThumbColor = Color.White
+                        )
+                    )
+                }
+
+                if (!lockPitch) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Pitch", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        Text(
+                            text = "%.2fx".format(playbackPitch),
+                            style = MaterialTheme.typography.labelMedium.tabular,
+                            color = colors.textMuted
+                        )
+                    }
+                    Slider(
+                        value = playbackPitch,
+                        onValueChange = { raw ->
+                            val step = (raw * 20f).roundToInt().coerceIn(10, 40)
+                            val quantized = step / 20f
+                            if (step != lastPitchDetent) {
+                                lastPitchDetent = step
+                                if (step == 20) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            onSetSpeedAndPitch(playbackSpeed, quantized, false)
+                        },
+                        valueRange = 0.50f..2.00f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = colors.accent,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                        )
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = colors.divider)
+                Spacer(Modifier.height(14.dp))
+
+                // Stereo L/R Balance
+                val balLabel = when {
+                    kotlin.math.abs(stereoBalance) <= 0.04f -> "Center"
+                    stereoBalance < 0f -> "L ${(kotlin.math.abs(stereoBalance) * 100f).roundToInt()}%"
+                    else -> "R ${(stereoBalance * 100f).roundToInt()}%"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("L / R Stereo Balance", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                    Text(
+                        text = balLabel,
+                        style = MaterialTheme.typography.labelMedium.tabular,
+                        color = if (balLabel == "Center") colors.textMuted else colors.accent
+                    )
+                }
+                Slider(
+                    value = stereoBalance,
+                    onValueChange = { raw ->
+                        val snapped = if (kotlin.math.abs(raw) <= 0.04f) 0f else raw.coerceIn(-1f, 1f)
+                        val centeredNow = if (snapped == 0f) 1 else 0
+                        if (centeredNow == 1 && lastBalanceCentered == 0) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        lastBalanceCentered = centeredNow
+                        onSetStereoBalance(snapped)
+                    },
+                    valueRange = -1.0f..1.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                    )
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("L", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                    Text(
+                        "Center",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textMuted,
+                        modifier = Modifier.clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSetStereoBalance(0f)
+                        }
+                    )
+                    Text("R", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = colors.divider)
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Mono Audio", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        Text(
+                            "Averages L + R for single-earbud listening.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = monoDownmix,
+                        onCheckedChange = onSetMonoDownmix,
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.accent,
+                            checkedThumbColor = Color.White
+                        )
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
         }

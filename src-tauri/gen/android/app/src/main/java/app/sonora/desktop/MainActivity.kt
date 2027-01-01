@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import app.sonora.desktop.data.NewReleasesWorker
 import app.sonora.desktop.data.SonoraCoilSetup
 import app.sonora.desktop.data.SonoraPreferences
 import app.sonora.desktop.ui.SonoraApp
@@ -64,6 +65,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         SonoraCoilSetup.init(applicationContext)
+        NewReleasesWorker.schedulePeriodic(applicationContext)
         requestNotificationPermissionOnceIfNeeded()
         handleIncomingIntent(intent)
 
@@ -107,9 +109,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(SonoraWidgetProvider.EXTRA_OPEN_NOW_PLAYING, false) == true) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(SonoraWidgetProvider.EXTRA_OPEN_NOW_PLAYING, false)) {
             intent.removeExtra(SonoraWidgetProvider.EXTRA_OPEN_NOW_PLAYING)
             SonoraPlaybackCoordinator.emitOpenNowPlaying()
+        }
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!sharedText.isNullOrBlank()) {
+                    intent.removeExtra(Intent.EXTRA_TEXT)
+                    IncomingLinkRouter.enqueueRawInput(sharedText)
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val dataStr = intent.dataString
+                if (!dataStr.isNullOrBlank()) {
+                    intent.data = null
+                    IncomingLinkRouter.enqueueRawInput(dataStr)
+                }
+            }
         }
     }
 

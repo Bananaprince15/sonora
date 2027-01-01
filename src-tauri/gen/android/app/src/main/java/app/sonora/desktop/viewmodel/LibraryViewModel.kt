@@ -13,6 +13,8 @@ import app.sonora.desktop.SpotifyImportPreview
 import app.sonora.desktop.SpotifyImporter
 import app.sonora.desktop.data.NativeTrackItem
 import app.sonora.desktop.data.TrackDownloadWorker
+import app.sonora.desktop.db.ArtistNewReleaseEntity
+import app.sonora.desktop.db.FollowedArtistEntity
 import app.sonora.desktop.db.PinnedItemEntity
 import app.sonora.desktop.db.PlaylistEntity
 import app.sonora.desktop.db.PlaylistTrackEntity
@@ -60,7 +62,9 @@ data class LibraryUiState(
     val localTracks: List<NativeTrackItem> = emptyList(),
     val recentHistory: List<NativeTrackItem> = emptyList(),
     val mostPlayed: List<NativeTrackItem> = emptyList(),
-    val playlists: List<PlaylistUiSummary> = emptyList()
+    val playlists: List<PlaylistUiSummary> = emptyList(),
+    val followedArtists: List<FollowedArtistEntity> = emptyList(),
+    val newReleases: List<ArtistNewReleaseEntity> = emptyList()
 )
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -139,10 +143,24 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     localTracks = _uiState.value.localTracks,
                     recentHistory = _uiState.value.recentHistory,
                     mostPlayed = _uiState.value.mostPlayed,
-                    playlists = summaries
+                    playlists = summaries,
+                    followedArtists = _uiState.value.followedArtists,
+                    newReleases = _uiState.value.newReleases
                 )
             }.collect { next ->
                 _uiState.value = next
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            db.followedArtistDao().observeAll().collect { artists ->
+                _uiState.update { it.copy(followedArtists = artists) }
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            db.artistNewReleaseDao().observeRecent(20).collect { releases ->
+                _uiState.update { it.copy(newReleases = releases) }
             }
         }
 

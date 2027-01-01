@@ -55,6 +55,10 @@ object SonoraIcons {
     val VolumeMute = R.drawable.ic_ph_volume_mute
     val VolumeLow = R.drawable.ic_ph_volume_low
     val VolumeHigh = R.drawable.ic_ph_volume_high
+    val ShareNetwork = R.drawable.ic_ph_share_network
+    val CloudRain = R.drawable.ic_ph_cloud_rain
+    val User = R.drawable.ic_ph_user
+    val Bell = R.drawable.ic_ph_bell
 }
 
 @Composable

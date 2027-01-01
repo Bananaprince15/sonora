@@ -133,6 +133,8 @@ fun NowPlayingScreen(
     onDownload: (NativeTrackItem) -> Unit,
     onAddToPlaylist: (String, NativeTrackItem) -> Unit,
     onGoToAlbum: ((String) -> Unit)?,
+    onGoToArtist: ((String) -> Unit)? = null,
+    onOpenFocusMixer: (() -> Unit)? = null,
     onOpenLyrics: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -418,7 +420,13 @@ fun NowPlayingScreen(
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                             color = Color.White.copy(alpha = 0.72f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (onGoToArtist != null && track.artist.isNotBlank()) {
+                                Modifier.clickable {
+                                    onDismiss()
+                                    onGoToArtist(track.artist)
+                                }
+                            } else Modifier
                         )
                     }
                     Spacer(Modifier.width(10.dp))
@@ -470,7 +478,8 @@ fun NowPlayingScreen(
                     isPlaying = state.isPlaying,
                     active = !overlayActive,
                     positionMsFlow = positionMsFlow,
-                    onClick = onOpenLyrics
+                    onClick = onOpenLyrics,
+                    playbackSpeed = state.playbackSpeed
                 )
 
                 Spacer(Modifier.height(16.dp))
@@ -482,7 +491,9 @@ fun NowPlayingScreen(
                     audioFormatSpec = state.audioFormatSpec,
                     onSeek = onSeek,
                     onSpecClick = { specDialogOpen = true },
-                    sponsorSegments = state.sponsorSegments
+                    sponsorSegments = state.sponsorSegments,
+                    playbackSpeed = state.playbackSpeed,
+                    onSpeedClick = onOpenEqualizer
                 )
 
                 Spacer(Modifier.height(20.dp))
@@ -611,6 +622,10 @@ fun NowPlayingScreen(
             onGoToAlbum = track.collectionId?.takeIf { it.isNotBlank() }?.let { cid ->
                 { onDismiss(); onGoToAlbum?.invoke(cid) }
             },
+            onGoToArtist = onGoToArtist?.takeIf { track.artist.isNotBlank() }?.let { open ->
+                { onDismiss(); open(track.artist) }
+            },
+            onOpenFocusMixer = onOpenFocusMixer,
             onSwitchAudioVersion = {
                 versionPickerOpen = true
                 onRequestAudioVersions(track)

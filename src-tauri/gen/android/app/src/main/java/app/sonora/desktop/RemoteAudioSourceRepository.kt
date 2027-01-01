@@ -40,10 +40,42 @@ object RemoteServerPrefs {
     private const val KEY_PREFER_STUDIO_MASTERS = "audio_prefer_studio_masters"
     private const val KEY_SKIP_SPONSORBLOCK = "audio_skip_sponsorblock"
     private const val KEY_GAPLESS_ENABLED = "audio_gapless_enabled"
+    private const val KEY_STEREO_BALANCE = "audio_stereo_balance"
+    private const val KEY_MONO_DOWNMIX = "audio_mono_downmix"
     const val MODE_ON_DEVICE = "on_device"
     const val MODE_REMOTE = "remote"
     const val CODEC_OPUS = "opus"
     const val CODEC_AAC = "aac"
+
+    fun getStereoBalance(context: Context): Float = try {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_STEREO_BALANCE, 0.0f).coerceIn(-1.0f, 1.0f)
+    } catch (_: Throwable) {
+        0.0f
+    }
+
+    fun setStereoBalance(context: Context, balance: Float) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putFloat(KEY_STEREO_BALANCE, balance.coerceIn(-1.0f, 1.0f)).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getMonoDownmix(context: Context): Boolean = try {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MONO_DOWNMIX, false)
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun setMonoDownmix(context: Context, enabled: Boolean) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_MONO_DOWNMIX, enabled).apply()
+        } catch (_: Throwable) {
+        }
+    }
 
     fun getPreferStudioMasters(context: Context): Boolean = try {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

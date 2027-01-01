@@ -2,14 +2,18 @@ package app.sonora.desktop.ui.components
 
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,9 +88,10 @@ import kotlin.math.abs
 /**
  * Full-screen 60–120fps word-by-word luminous synced lyrics overlay over the shared
  * Live Fluid Mesh Canvas. Renders intact Unicode/Sinhala/Hindi/Tamil words inside `FlowRow`
- * with horizontal gradient sweep, -2dp active-word lift, soft glow shadow, and zero blur.
+ * with horizontal gradient sweep, -2dp active-word lift, soft glow shadow, zero blur,
+ * and 1–4 consecutive-line Shareable Lyric Poster Card selection mode.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun LyricsOverlay(
     track: NativeTrackItem?,
@@ -101,7 +106,8 @@ fun LyricsOverlay(
     onTogglePronunciation: () -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onRefresh: () -> Unit,
-    playbackSpeed: Float = 1f
+    playbackSpeed: Float = 1f,
+    onShowToast: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -136,7 +142,44 @@ fun LyricsOverlay(
 
     var showOffsetStrip by remember { mutableStateOf(false) }
     var userScrolling by remember { mutableStateOf(false) }
+    var selectionMode by remember(lyricsState.trackId) { mutableStateOf(false) }
+    var selectedRange by remember(lyricsState.trackId) { mutableStateOf<IntRange?>(null) }
+    var cardSheetOpen by remember { mutableStateOf(false) }
+
     val isDragging by remember { derivedStateOf { listState.isScrollInProgress } }
+
+    BackHandler(enabled = cardSheetOpen || selectionMode) {
+        if (cardSheetOpen) {
+            cardSheetOpen = false
+        } else {
+            selectionMode = false
+            selectedRange = null
+        }
+    }
+
+    fun toggleLineSelection(idx: Int, maxCount: Int) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        val cur = selectedRange
+        selectedRange = when {
+            cur == null -> idx..idx
+            idx in cur -> {
+                when {
+                    cur.first == cur.last -> null
+                    idx == cur.first -> (cur.first + 1)..cur.last
+                    idx == cur.last -> cur.first..(cur.last - 1)
+                    else -> idx..idx
+                }
+            }
+            idx == cur.first - 1 && cur.count() < 4 -> idx..cur.last
+            idx == cur.last + 1 && cur.count() < 4 -> cur.first..idx
+            idx >= cur.first && idx - cur.first < 4 -> cur.first..idx
+            idx < cur.first && cur.last - idx < 4 -> idx..cur.last
+            else -> {
+                onShowToast("Select up to 4 consecutive lines")
+                idx..idx.coerceAtMost(maxCount - 1)
+            }
+        }
+    }
 
     LaunchedEffect(isDragging) {
         if (isDragging) {
@@ -149,6 +192,10 @@ fun LyricsOverlay(
 
     val effectiveMs = smoothPosMs + lyricsState.offsetMs
     val lines = lyricsState.lines
+    val plainLineItems = remember(lyricsState.plainLyrics) {
+        lyricsState.plainLyrics?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.toList().orEmpty()
+    }
+    val selectableCount = if (lines.isNotEmpty()) lines.size else plainLineItems.size
     val activeIdx = remember(lines, effectiveMs) {
         if (lines.isEmpty()) -1
         else {
@@ -160,8 +207,8 @@ fun LyricsOverlay(
         }
     }
 
-    LaunchedEffect(activeIdx, userScrolling) {
-        if (!userScrolling && activeIdx >= 0 && activeIdx < lines.size) {
+    LaunchedEffect(activeIdx, userScrolling, selectionMode) {
+        if (!userScrolling && !selectionMode && activeIdx >= 0 && activeIdx < lines.size) {
             listState.animateScrollToItem(
                 index = (activeIdx - 2).coerceAtLeast(0),
                 scrollOffset = 0
@@ -172,7 +219,7 @@ fun LyricsOverlay(
     Box(modifier = Modifier.fillMaxSize()) {
         FluidMeshBackground(
             artworkUrl = track?.artworkUrl,
-            active = true,
+            active = !cardSheetOpen,
             motionEnabled = motionEnabled
         )
 
@@ -221,6 +268,26 @@ fun LyricsOverlay(
                     )
                 }
 
+                if (selectableCount > 0) {
+                    HeaderIconChip(
+                        iconRes = SonoraIcons.ShareNetwork,
+                        contentDescription = "Create Lyric Card",
+                        active = selectionMode,
+                        onClick = {
+                            if (selectionMode) {
+                                selectionMode = false
+                                selectedRange = null
+                            } else {
+                                selectionMode = true
+                                userScrolling = true
+                                selectedRange = if (lines.isNotEmpty() && activeIdx in lines.indices) {
+                                    activeIdx..activeIdx
+                                } else 0..0
+                            }
+                        }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 HeaderGlassChip(
                     label = "Tr",
                     active = lyricsState.translateEnabled,
@@ -243,7 +310,14 @@ fun LyricsOverlay(
                     modifier = Modifier
                         .size(38.dp)
                         .specularGlass(CircleShape)
-                        .clickable(onClick = onClose),
+                        .clickable {
+                            if (selectionMode) {
+                                selectionMode = false
+                                selectedRange = null
+                            } else {
+                                onClose()
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     PhIcon(SonoraIcons.Close, "Close Lyrics", tint = Color.White, size = 18.dp)
@@ -310,7 +384,7 @@ fun LyricsOverlay(
                         LazyColumn(
                             state = listState,
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 72.dp),
-                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (activeIdx == -1 && (lines.firstOrNull()?.timeMs ?: 0L) > 5_000L) {
@@ -318,8 +392,10 @@ fun LyricsOverlay(
                             }
                             itemsIndexed(lines, key = { idx, l -> "${l.timeMs}_$idx" }) { idx, line ->
                                 val isActive = idx == activeIdx
+                                val isSelected = selectedRange?.contains(idx) == true
                                 val distance = if (activeIdx < 0) 2 else abs(idx - activeIdx)
                                 val targetAlpha = when {
+                                    selectionMode -> if (isSelected) 1f else 0.45f
                                     userScrolling -> if (isActive) 1f else 0.72f
                                     isActive -> 1f
                                     distance == 1 -> 0.34f
@@ -347,12 +423,35 @@ fun LyricsOverlay(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .alpha(animatedAlpha)
-                                        .clickable {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            onSeek((line.timeMs - lyricsState.offsetMs).coerceAtLeast(0L))
-                                        }
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                                    .border(1.5.dp, colors.accent, RoundedCornerShape(14.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (selectionMode) {
+                                                    toggleLineSelection(idx, lines.size)
+                                                } else {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    onSeek((line.timeMs - lyricsState.offsetMs).coerceAtLeast(0L))
+                                                }
+                                            },
+                                            onLongClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                selectionMode = true
+                                                userScrolling = true
+                                                selectedRange = idx..idx
+                                            }
+                                        )
                                 ) {
-                                    if (isActive) {
+                                    if (isActive && !selectionMode) {
                                         WordLitActiveLine(
                                             line = line,
                                             lineEndMs = lineEndMs,
@@ -390,7 +489,7 @@ fun LyricsOverlay(
                                             color = Color.White.copy(alpha = if (isActive) 0.78f else 0.52f)
                                         )
                                     }
-                                    if (isActive && interludeGapMs > 5_000L && effectiveMs >= lineEndMs - 200L) {
+                                    if (isActive && !selectionMode && interludeGapMs > 5_000L && effectiveMs >= lineEndMs - 200L) {
                                         Spacer(Modifier.height(14.dp))
                                         InterludeDots()
                                     }
@@ -398,19 +497,42 @@ fun LyricsOverlay(
                             }
                         }
                     }
-                    !lyricsState.plainLyrics.isNullOrBlank() -> {
+                    plainLineItems.isNotEmpty() -> {
                         LazyColumn(
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            item {
+                            itemsIndexed(plainLineItems, key = { idx, _ -> "plain_$idx" }) { idx, textLine ->
+                                val isSelected = selectedRange?.contains(idx) == true
                                 Text(
-                                    text = lyricsState.plainLyrics,
+                                    text = textLine,
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontSize = 22.sp,
-                                        lineHeight = 34.sp
+                                        lineHeight = 32.sp
                                     ),
-                                    color = Color.White.copy(alpha = 0.88f)
+                                    color = Color.White.copy(alpha = if (!selectionMode || isSelected) 0.90f else 0.42f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                                    .border(1.5.dp, colors.accent, RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            } else Modifier
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (selectionMode) toggleLineSelection(idx, plainLineItems.size)
+                                            },
+                                            onLongClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                selectionMode = true
+                                                selectedRange = idx..idx
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -442,44 +564,135 @@ fun LyricsOverlay(
                 }
             }
 
-            // Compact bottom mini control bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = when (lyricsState.source) {
-                        "youtube-captions" -> "YOUTUBE CAPTIONS"
-                        else -> "LRCLIB"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                    color = Color.White.copy(alpha = 0.45f)
-                )
-                Box(
+            if (selectionMode) {
+                val chosenCount = selectedRange?.count() ?: 0
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .specularGlass(CircleShape)
-                        .clickable(onClick = onPlayPause),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .specularGlass(RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    PhIcon(
-                        if (isPlaying) SonoraIcons.PauseFill else SonoraIcons.PlayFill,
-                        if (isPlaying) "Pause" else "Play",
-                        tint = Color.White,
-                        size = 20.dp
+                    Text(
+                        text = "$chosenCount/4 lines selected",
+                        style = MaterialTheme.typography.labelLarge.tabular,
+                        color = Color.White
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .clickable {
+                                    selectionMode = false
+                                    selectedRange = null
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (chosenCount in 1..4) colors.accent else Color.White.copy(alpha = 0.16f))
+                                .clickable(enabled = chosenCount in 1..4 && track != null) {
+                                    cardSheetOpen = true
+                                }
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = "Create Card",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Compact bottom mini control bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when (lyricsState.source) {
+                            "youtube-captions" -> "YOUTUBE CAPTIONS"
+                            else -> "LRCLIB"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                        color = Color.White.copy(alpha = 0.45f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .specularGlass(CircleShape)
+                            .clickable(onClick = onPlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PhIcon(
+                            if (isPlaying) SonoraIcons.PauseFill else SonoraIcons.PlayFill,
+                            if (isPlaying) "Pause" else "Play",
+                            tint = Color.White,
+                            size = 20.dp
+                        )
+                    }
+                    Text(
+                        text = if (userScrolling) "Sync" else formatDurationMs(effectiveMs).ifEmpty { "0:00" },
+                        style = MaterialTheme.typography.labelMedium.tabular,
+                        color = if (userScrolling) colors.accent else Color.White.copy(alpha = 0.56f),
+                        modifier = Modifier.clickable(enabled = userScrolling) { userScrolling = false }
                     )
                 }
-                Text(
-                    text = if (userScrolling) "Sync" else formatDurationMs(effectiveMs).ifEmpty { "0:00" },
-                    style = MaterialTheme.typography.labelMedium.tabular,
-                    color = if (userScrolling) colors.accent else Color.White.copy(alpha = 0.56f),
-                    modifier = Modifier.clickable(enabled = userScrolling) { userScrolling = false }
-                )
             }
         }
+    }
+
+    if (cardSheetOpen && track != null && selectedRange != null) {
+        val range = selectedRange!!
+        val selectedTexts = if (lines.isNotEmpty()) {
+            range.mapNotNull { i -> lines.getOrNull(i)?.text?.takeIf { it.isNotBlank() } }
+        } else {
+            range.mapNotNull { i -> plainLineItems.getOrNull(i)?.takeIf { it.isNotBlank() } }
+        }
+        if (selectedTexts.isNotEmpty()) {
+            LyricCardSheet(
+                track = track,
+                selectedLines = selectedTexts.take(4),
+                onDismiss = { cardSheetOpen = false },
+                onShowToast = onShowToast
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconChip(
+    iconRes: Int,
+    contentDescription: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .specularGlass(RoundedCornerShape(10.dp))
+            .background(if (active) Color.White.copy(alpha = 0.22f) else Color.Transparent, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        PhIcon(
+            resId = iconRes,
+            contentDescription = contentDescription,
+            tint = if (active) Color.White else Color.White.copy(alpha = 0.78f),
+            size = 17.dp
+        )
     }
 }
 

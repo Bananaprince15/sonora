@@ -513,6 +513,70 @@ interface TrackSourceOverrideDao {
     suspend fun getAll(): List<TrackSourceOverrideEntity>
 }
 
+@Entity(tableName = "followed_artists")
+data class FollowedArtistEntity(
+    @PrimaryKey val artistId: String,
+    val name: String,
+    val artworkUrl: String?,
+    val followedAt: Long,
+    val latestReleaseId: String?
+)
+
+@Dao
+interface FollowedArtistDao {
+    @Query("SELECT * FROM followed_artists ORDER BY followedAt DESC")
+    fun observeAll(): Flow<List<FollowedArtistEntity>>
+
+    @Query("SELECT * FROM followed_artists ORDER BY followedAt DESC")
+    suspend fun getAll(): List<FollowedArtistEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM followed_artists WHERE artistId = :artistId)")
+    fun observeIsFollowed(artistId: String): Flow<Boolean>
+
+    @Query("SELECT * FROM followed_artists WHERE artistId = :artistId LIMIT 1")
+    suspend fun getById(artistId: String): FollowedArtistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: FollowedArtistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<FollowedArtistEntity>)
+
+    @Query("UPDATE followed_artists SET latestReleaseId = :latestReleaseId WHERE artistId = :artistId")
+    suspend fun updateLatestRelease(artistId: String, latestReleaseId: String)
+
+    @Query("DELETE FROM followed_artists WHERE artistId = :artistId")
+    suspend fun deleteById(artistId: String)
+}
+
+@Entity(tableName = "artist_new_releases")
+data class ArtistNewReleaseEntity(
+    @PrimaryKey val releaseId: String,
+    val artistId: String,
+    val artistName: String,
+    val title: String,
+    val artworkUrl: String?,
+    val releaseDate: String,
+    val releaseType: String,
+    val collectionId: String,
+    val discoveredAt: Long
+)
+
+@Dao
+interface ArtistNewReleaseDao {
+    @Query("SELECT * FROM artist_new_releases ORDER BY releaseDate DESC, discoveredAt DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 20): Flow<List<ArtistNewReleaseEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<ArtistNewReleaseEntity>)
+
+    @Query("DELETE FROM artist_new_releases WHERE artistId = :artistId")
+    suspend fun deleteByArtist(artistId: String)
+
+    @Query("DELETE FROM artist_new_releases WHERE discoveredAt < :cutoffMs")
+    suspend fun pruneOlderThan(cutoffMs: Long)
+}
+
 @Database(
     entities = [
         CachedLyricsEntity::class,
@@ -526,9 +590,11 @@ interface TrackSourceOverrideDao {
         LyricsOffsetEntity::class,
         PlaylistEntity::class,
         PlaylistTrackEntity::class,
-        TrackSourceOverrideEntity::class
+        TrackSourceOverrideEntity::class,
+        FollowedArtistEntity::class,
+        ArtistNewReleaseEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class SonoraDatabase : RoomDatabase() {
@@ -543,6 +609,8 @@ abstract class SonoraDatabase : RoomDatabase() {
     abstract fun lyricsOffsetDao(): LyricsOffsetDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun trackSourceOverrideDao(): TrackSourceOverrideDao
+    abstract fun followedArtistDao(): FollowedArtistDao
+    abstract fun artistNewReleaseDao(): ArtistNewReleaseDao
 
     companion object {
         @Volatile
@@ -721,6 +789,37 @@ abstract class SonoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS followed_artists (
+                        artistId TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        followedAt INTEGER NOT NULL,
+                        latestReleaseId TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS artist_new_releases (
+                        releaseId TEXT NOT NULL PRIMARY KEY,
+                        artistId TEXT NOT NULL,
+                        artistName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        releaseDate TEXT NOT NULL,
+                        releaseType TEXT NOT NULL,
+                        collectionId TEXT NOT NULL,
+                        discoveredAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SonoraDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -728,7 +827,15 @@ abstract class SonoraDatabase : RoomDatabase() {
                     SonoraDatabase::class.java,
                     "sonora_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
+                    )
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }

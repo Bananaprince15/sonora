@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -23,10 +24,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -161,6 +165,7 @@ object SonoraPlaybackCoordinator {
     val tickFlow = MutableStateFlow("")
     val openNowPlayingFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val sponsorSkipFlow = MutableSharedFlow<SponsorSkipEvent>(extraBufferCapacity = 4)
+    val ambientStateFlow = MutableStateFlow(AmbientMixerState())
 
     fun getAdjustedFullSnapshotJson(): String {
         return try {
@@ -305,6 +310,9 @@ class SonoraPlaybackService : MediaSessionService() {
         private const val TAG = "SonoraPlayback"
         const val CUSTOM_CMD_TOGGLE_LIKE = "SONORA_TOGGLE_LIKE"
         const val PLAYBACK_CHANNEL_ID = "sonora_media_playback"
+        const val ACTION_FOCUS_PLAY_PAUSE = "app.sonora.desktop.action.FOCUS_PLAY_PAUSE"
+        const val ACTION_FOCUS_STOP = "app.sonora.desktop.action.FOCUS_STOP"
+        private const val FOCUS_NOTIF_ID = 4207
         private const val PENDING_SCHEME_PREFIX = "sonora://pending/"
         private const val STARTUP_STALL_TIMEOUT_MS = 14_000L
 
@@ -326,6 +334,9 @@ class SonoraPlaybackService : MediaSessionService() {
     private var skipSponsorBlockEnabled: Boolean = true
     private var userVolume: Float = 0.85f
     private var isMuted: Boolean = false
+    private var currentPlaybackSpeed: Float = 1.0f
+    private var currentPlaybackPitch: Float = 1.0f
+    private var lockPitchEnabled: Boolean = true
     private var sleepTimerEndOfTrack: Boolean = false
     private var sleepTimerEndAtMs: Long = 0L
     private var skipSilenceEnabled: Boolean = false
@@ -339,6 +350,28 @@ class SonoraPlaybackService : MediaSessionService() {
     private var lastPaletteArtwork: String? = null
     private var activeTrackLiked: Boolean = false
     private var lastPreloadedTrackId: String? = null
+
+    private var focusWakeLock: PowerManager.WakeLock? = null
+    private val ambientEngine = AmbientNoiseEngine { next ->
+        SonoraPlaybackCoordinator.ambientStateFlow.value = next
+    }
+    private val focusTimerTicker = object : Runnable {
+        override fun run() {
+            val endAt = ambientEngine.currentState().timerEndAtMs
+            if (endAt <= 0L) return
+            val rem = endAt - System.currentTimeMillis()
+            if (rem <= 0L) {
+                stopAmbientMixer()
+                return
+            }
+            if (rem <= 5_000L) {
+                ambientEngine.setFadeMultiplier((rem.toFloat() / 5_000f).coerceIn(0f, 1f))
+            } else {
+                ambientEngine.setFadeMultiplier(1f)
+            }
+            handler.postDelayed(this, 200L)
+        }
+    }
 
     // SponsorBlock non-music intro/outro skip state
     @Volatile
@@ -662,6 +695,10 @@ class SonoraPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        val effectivePitch = if (lockPitchEnabled) 1.0f else currentPlaybackPitch
+        if (currentPlaybackSpeed != 1.0f || effectivePitch != 1.0f) {
+            instance.playbackParameters = PlaybackParameters(currentPlaybackSpeed, effectivePitch)
+        }
 
         instance.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -873,6 +910,16 @@ class SonoraPlaybackService : MediaSessionService() {
         skipSilenceEnabled = RemoteServerPrefs.getSkipSilenceEnabled(this)
         usbBitPerfectEnabled = RemoteServerPrefs.getUsbBitPerfectEnabled(this)
         currentNormalizationEnabled = RemoteServerPrefs.getNormalizationEnabled(this)
+        currentBalance = RemoteServerPrefs.getStereoBalance(this)
+        currentMonoDownmix = RemoteServerPrefs.getMonoDownmix(this)
+        balanceProcessor.updateParameters(
+            balanceValue = currentBalance,
+            mono = currentMonoDownmix,
+            preampDb = currentPreampDb,
+            normalizationEnabled = currentNormalizationEnabled,
+            replayGainDb = 0f,
+            trackLoudnessDb = null
+        )
         crossfadeMs = RemoteServerPrefs.getCrossfadeMs(this)
         gaplessEnabled = RemoteServerPrefs.getGaplessEnabled(this)
         skipSponsorBlockEnabled = RemoteServerPrefs.getSkipSponsorBlock(this)
@@ -1024,15 +1071,23 @@ class SonoraPlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        if (
-            action == SonoraWidgetProvider.ACTION_WIDGET_PLAY_PAUSE ||
-            action == SonoraWidgetProvider.ACTION_WIDGET_NEXT ||
-            action == SonoraWidgetProvider.ACTION_WIDGET_PREV ||
-            action == SonoraWidgetProvider.ACTION_WIDGET_TOGGLE_LIKE
-        ) {
-            handler.post {
-                restorePersistedSessionIfEmpty()
-                handleWidgetAction(action)
+        when (action) {
+            ACTION_FOCUS_PLAY_PAUSE -> {
+                handler.post { toggleSoloFocusPlayPause() }
+                return super.onStartCommand(intent, flags, startId)
+            }
+            ACTION_FOCUS_STOP -> {
+                handler.post { stopAmbientMixer() }
+                return super.onStartCommand(intent, flags, startId)
+            }
+            SonoraWidgetProvider.ACTION_WIDGET_PLAY_PAUSE,
+            SonoraWidgetProvider.ACTION_WIDGET_NEXT,
+            SonoraWidgetProvider.ACTION_WIDGET_PREV,
+            SonoraWidgetProvider.ACTION_WIDGET_TOGGLE_LIKE -> {
+                handler.post {
+                    restorePersistedSessionIfEmpty()
+                    handleWidgetAction(action)
+                }
             }
         }
         return super.onStartCommand(intent, flags, startId)
@@ -1072,10 +1127,11 @@ class SonoraPlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         flushActiveListeningEvent()
         saveSessionState()
-        val keepPlaying = this::activePlayer.isInitialized &&
+        val keepPlaying = (this::activePlayer.isInitialized &&
             activePlayer.playWhenReady &&
             activePlayer.mediaItemCount > 0 &&
-            activePlayer.playbackState != Player.STATE_ENDED
+            activePlayer.playbackState != Player.STATE_ENDED) ||
+            ambientEngine.isSoloRunning()
         if (!keepPlaying) {
             stopSelf()
         }
@@ -1088,6 +1144,10 @@ class SonoraPlaybackService : MediaSessionService() {
         handler.removeCallbacks(startupStallWatchdog)
         handler.removeCallbacks(progressTicker)
         handler.removeCallbacks(sleepTimerTicker)
+        handler.removeCallbacks(focusTimerTicker)
+        ambientEngine.release()
+        cancelFocusNotification()
+        releaseFocusWakeLock()
         unregisterNetworkCallbackSafely()
         try {
             audioManagerRef?.unregisterAudioDeviceCallback(usbDeviceCallback)
@@ -2151,11 +2211,220 @@ class SonoraPlaybackService : MediaSessionService() {
     }
 
     fun setPlaybackSpeed(speed: Float) {
+        setPlaybackSpeedAndPitch(
+            speed = speed,
+            pitch = if (lockPitchEnabled) 1.0f else currentPlaybackPitch,
+            lockPitch = lockPitchEnabled
+        )
+    }
+
+    fun setPlaybackSpeedAndPitch(speed: Float, pitch: Float, lockPitch: Boolean) {
         runOnMain {
-            val clamped = speed.coerceIn(0.5f, 2.0f)
-            activePlayer.playbackParameters = PlaybackParameters(clamped)
-            crossfadeEngine.getSecondaryOrNull()?.let { it.playbackParameters = PlaybackParameters(clamped) }
+            val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+            val clampedPitch = pitch.coerceIn(0.5f, 2.0f)
+            currentPlaybackSpeed = clampedSpeed
+            currentPlaybackPitch = clampedPitch
+            lockPitchEnabled = lockPitch
+            val effectivePitch = if (lockPitch) 1.0f else clampedPitch
+            val params = PlaybackParameters(clampedSpeed, effectivePitch)
+            activePlayer.playbackParameters = params
+            crossfadeEngine.getSecondaryOrNull()?.let { it.playbackParameters = params }
             broadcastSnapshot(persist = true)
+        }
+    }
+
+    fun setStereoBalanceAndMono(balance: Float, mono: Boolean) {
+        runOnMain {
+            val clampedBalance = balance.coerceIn(-1.0f, 1.0f)
+            val wasBypassed = balanceProcessor.isBypassed()
+            currentBalance = clampedBalance
+            currentMonoDownmix = mono
+            RemoteServerPrefs.setStereoBalance(applicationContext, clampedBalance)
+            RemoteServerPrefs.setMonoDownmix(applicationContext, mono)
+            val active = if (this::activePlayer.isInitialized) {
+                queueTracks.getOrNull(activePlayer.currentMediaItemIndex)
+            } else null
+            balanceProcessor.updateParameters(
+                balanceValue = clampedBalance,
+                mono = mono,
+                preampDb = currentPreampDb,
+                normalizationEnabled = currentNormalizationEnabled,
+                replayGainDb = 0f,
+                trackLoudnessDb = active?.loudnessDb
+            )
+            // Media3 caches AudioProcessor.isActive() on pipeline flush; force one flush when leaving bypass mid-track
+            if (wasBypassed && !balanceProcessor.isBypassed() && this::activePlayer.isInitialized && activePlayer.mediaItemCount > 0) {
+                activePlayer.seekTo(activePlayer.currentPosition)
+            }
+            broadcastSnapshot(persist = false)
+        }
+    }
+
+    fun updateAmbientMixer(
+        brown: Float,
+        pink: Float,
+        rain: Float,
+        masterVol: Float,
+        blendWithMusic: Boolean
+    ) {
+        runOnMain {
+            ambientEngine.updateLevels(brown, pink, rain, masterVol, blendWithMusic)
+            val st = ambientEngine.currentState()
+            if (!st.hasActiveLevels) {
+                handler.removeCallbacks(focusTimerTicker)
+                cancelFocusNotification()
+                releaseFocusWakeLock()
+            } else if (!blendWithMusic) {
+                if (this::activePlayer.isInitialized && activePlayer.playWhenReady) {
+                    activePlayer.playWhenReady = false
+                }
+                if (st.soloModeActive) {
+                    acquireFocusWakeLock()
+                    startSoloFocusForeground(isPlaying = true)
+                } else {
+                    releaseFocusWakeLock()
+                }
+            } else {
+                cancelFocusNotification()
+                releaseFocusWakeLock()
+            }
+        }
+    }
+
+    fun toggleSoloFocusPlayPause() {
+        runOnMain {
+            val st = ambientEngine.currentState()
+            if (!st.hasActiveLevels) return@runOnMain
+            if (st.blendWithMusic) return@runOnMain
+            val nextPaused = st.soloModeActive
+            ambientEngine.setSoloPaused(nextPaused)
+            if (nextPaused) {
+                releaseFocusWakeLock()
+                startSoloFocusForeground(isPlaying = false)
+            } else {
+                if (this::activePlayer.isInitialized && activePlayer.playWhenReady) {
+                    activePlayer.playWhenReady = false
+                }
+                acquireFocusWakeLock()
+                startSoloFocusForeground(isPlaying = true)
+            }
+        }
+    }
+
+    fun stopAmbientMixer() {
+        runOnMain {
+            handler.removeCallbacks(focusTimerTicker)
+            ambientEngine.stopAll()
+            cancelFocusNotification()
+            releaseFocusWakeLock()
+        }
+    }
+
+    fun setAmbientFocusTimerMinutes(minutes: Int) {
+        runOnMain {
+            handler.removeCallbacks(focusTimerTicker)
+            if (minutes <= 0) {
+                ambientEngine.setTimerEndAtMs(0L)
+            } else {
+                val endAt = System.currentTimeMillis() + minutes * 60_000L
+                ambientEngine.setTimerEndAtMs(endAt)
+                handler.post(focusTimerTicker)
+            }
+        }
+    }
+
+    private fun acquireFocusWakeLock() {
+        try {
+            if (focusWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                focusWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sonora:focus_mixer")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (focusWakeLock?.isHeld != true) {
+                focusWakeLock?.acquire(4 * 60 * 60 * 1000L)
+            }
+        } catch (err: Throwable) {
+            Log.w(TAG, "Focus WakeLock acquire failed: ${err.message}")
+        }
+    }
+
+    private fun releaseFocusWakeLock() {
+        runCatching {
+            if (focusWakeLock?.isHeld == true) {
+                focusWakeLock?.release()
+            }
+        }
+    }
+
+    private fun startSoloFocusForeground(isPlaying: Boolean) {
+        try {
+            val openAppIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val contentPi = PendingIntent.getActivity(
+                this, 420, openAppIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val toggleIntent = Intent(this, SonoraPlaybackService::class.java).apply {
+                action = ACTION_FOCUS_PLAY_PAUSE
+            }
+            val togglePi = PendingIntent.getService(
+                this, 421, toggleIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val stopIntent = Intent(this, SonoraPlaybackService::class.java).apply {
+                action = ACTION_FOCUS_STOP
+            }
+            val stopPi = PendingIntent.getService(
+                this, 422, stopIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val notification = NotificationCompat.Builder(this, PLAYBACK_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_sonora)
+                .setContentTitle("SONORA Focus Mixer")
+                .setContentText(if (isPlaying) "Ambient soundscape playing" else "Ambient soundscape paused")
+                .setContentIntent(contentPi)
+                .setOngoing(isPlaying)
+                .setSilent(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .addAction(
+                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (isPlaying) "Pause" else "Play",
+                    togglePi
+                )
+                .addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    "Stop",
+                    stopPi
+                )
+                .build()
+
+            if (isPlaying) {
+                ServiceCompat.startForeground(
+                    this,
+                    FOCUS_NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.notify(FOCUS_NOTIF_ID, notification)
+            }
+        } catch (err: Throwable) {
+            Log.w(TAG, "Unable to start Focus Mixer foreground notification: ${err.message}")
+        }
+    }
+
+    private fun cancelFocusNotification() {
+        try {
+            val musicActive = this::activePlayer.isInitialized && activePlayer.isPlaying
+            if (!musicActive) {
+                runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            }
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.cancel(FOCUS_NOTIF_ID)
+        } catch (_: Throwable) {
         }
     }
 
@@ -2395,8 +2664,16 @@ class SonoraPlaybackService : MediaSessionService() {
             val preampDb = dspJson.optDouble("preampDb", 0.0).toFloat()
             val bassDb = dspJson.optDouble("bassBoostDb", 0.0).toFloat()
             val trebleDb = dspJson.optDouble("trebleBoostDb", 0.0).toFloat()
-            val balance = dspJson.optDouble("balance", 0.0).toFloat()
-            val mono = dspJson.optBoolean("monoDownmix", false)
+            val balance = if (dspJson.has("balance")) {
+                dspJson.optDouble("balance", currentBalance.toDouble()).toFloat().coerceIn(-1.0f, 1.0f)
+            } else {
+                currentBalance
+            }
+            val mono = if (dspJson.has("monoDownmix")) {
+                dspJson.optBoolean("monoDownmix", currentMonoDownmix)
+            } else {
+                currentMonoDownmix
+            }
             val norm = dspJson.optBoolean("normalizationEnabled", false)
             val replayGain = dspJson.optDouble("replaygainDb", 0.0).toFloat()
             crossfadeMs = dspJson.optInt("crossfadeMs", RemoteServerPrefs.DEFAULT_CROSSFADE_MS).coerceIn(0, 12000)
@@ -2694,6 +2971,10 @@ class SonoraPlaybackService : MediaSessionService() {
             put("shuffle", activePlayer.shuffleModeEnabled)
             put("repeatMode", repeatStr)
             put("playbackSpeed", activePlayer.playbackParameters.speed.toDouble())
+            put("playbackPitch", currentPlaybackPitch.toDouble())
+            put("lockPitch", lockPitchEnabled)
+            put("stereoBalance", currentBalance.toDouble())
+            put("monoDownmix", currentMonoDownmix)
             put("audioQualityLabel", effectiveQualityBadge ?: JSONObject.NULL)
             put("bitrateKbps", effectiveQuality?.bitrateKbps ?: JSONObject.NULL)
             put("sampleRateHz", effectiveQuality?.sampleRateHz ?: JSONObject.NULL)

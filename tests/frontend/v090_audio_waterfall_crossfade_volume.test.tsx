@@ -11,7 +11,7 @@ const read = (abs: string) => fs.readFileSync(abs, 'utf8');
 describe('SONORA v0.9.0 Audio Waterfall, Version Override, SponsorBlock, Crossfade & Volume Bar', () => {
   it('adds Room v7 track_source_overrides table with non-destructive MIGRATION_6_7', () => {
     const dbKt = read(path.join(ANDROID_KT, 'db/SonoraDatabase.kt'));
-    expect(dbKt).toContain('version = 7');
+    expect(dbKt).toContain('version = 8');
     expect(dbKt).toContain('data class TrackSourceOverrideEntity(');
     expect(dbKt).toContain('interface TrackSourceOverrideDao');
     expect(dbKt).toContain('val MIGRATION_6_7 = object : Migration(6, 7)');
@@ -121,18 +121,19 @@ describe('SONORA v0.9.0 Audio Waterfall, Version Override, SponsorBlock, Crossfa
     expect(vmKt).toContain('fun setSkipSponsorBlock(');
   });
 
-  it('bumps version consistently to v0.9.0 (versionCode 900) across build configs', () => {
+  it('bumps version consistently to v0.9.0 or newer across build configs', () => {
     const appGradle = read(path.join(ANDROID_APP, 'build.gradle.kts'));
-    expect(appGradle).toContain('versionCode = 900');
-    expect(appGradle).toContain('versionName = "0.9.0"');
+    const codeMatch = appGradle.match(/versionCode\s*=\s*(\d+)/);
+    expect(Number(codeMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(900);
+    expect(appGradle).toMatch(/versionName\s*=\s*"(?:0\.9|1\.\d+)\.\d+"/);
 
     const pkg = JSON.parse(read(path.join(ROOT, 'package.json')));
-    expect(pkg.version).toBe('0.9.0');
+    expect(pkg.version).toMatch(/^(?:0\.9|1\.\d+)\.\d+$/);
 
     const cargo = read(path.join(ROOT, 'src-tauri/Cargo.toml'));
-    expect(cargo).toContain('version = "0.9.0"');
+    expect(cargo).toMatch(/version\s*=\s*"(?:0\.9|1\.\d+)\.\d+"/);
 
     const tauri = JSON.parse(read(path.join(ROOT, 'src-tauri/tauri.conf.json')));
-    expect(tauri.version).toBe('0.9.0');
+    expect(tauri.version).toMatch(/^(?:0\.9|1\.\d+)\.\d+$/);
   });
 });

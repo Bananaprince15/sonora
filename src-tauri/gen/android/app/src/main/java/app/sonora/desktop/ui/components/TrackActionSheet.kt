@@ -46,6 +46,8 @@ fun TrackActionSheet(
     onDownload: () -> Unit,
     onAddToPlaylist: (String) -> Unit,
     onGoToAlbum: (() -> Unit)? = null,
+    onGoToArtist: (() -> Unit)? = null,
+    onOpenFocusMixer: (() -> Unit)? = null,
     onSwitchAudioVersion: (() -> Unit)? = null,
     onSendToFriend: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
@@ -117,8 +119,14 @@ fun TrackActionSheet(
                 ) { onTogglePin(); onDismiss() }
                 TrackActionRow("Add to Playlist", SonoraIcons.Plus) { pickingPlaylist = true }
                 TrackActionRow("Download Offline", SonoraIcons.DownloadSimple) { onDownload(); onDismiss() }
+                if (onGoToArtist != null) {
+                    TrackActionRow("Go to Artist", SonoraIcons.User) { onGoToArtist(); onDismiss() }
+                }
                 if (onGoToAlbum != null) {
                     TrackActionRow("Go to Album", SonoraIcons.MusicNote) { onGoToAlbum(); onDismiss() }
+                }
+                if (onOpenFocusMixer != null) {
+                    TrackActionRow("Ambient Focus Mixer", SonoraIcons.CloudRain) { onOpenFocusMixer(); onDismiss() }
                 }
                 if (onSwitchAudioVersion != null) {
                     TrackActionRow("Switch Audio Version", SonoraIcons.Refresh) { onSwitchAudioVersion(); onDismiss() }

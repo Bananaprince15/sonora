@@ -387,6 +387,10 @@ fun SettingsScreen(
                         scope.launch { SonoraPreferences.setMotionAndTilt(context, next) }
                     }
                     InsetDivider()
+                    SettingsToggleRow("New Release Alerts", prefs.newReleaseNotifications) { next ->
+                        scope.launch { SonoraPreferences.setNewReleaseNotifications(context, next) }
+                    }
+                    InsetDivider()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

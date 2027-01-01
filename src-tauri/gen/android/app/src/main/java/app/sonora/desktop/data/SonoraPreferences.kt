@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -35,6 +36,8 @@ data class SonoraSettingsSnapshot(
     val autoSwitchEqByDevice: Boolean = true,
     val preferStudioMasters: Boolean = true,
     val skipSponsorBlock: Boolean = true,
+    val stereoBalance: Float = 0.0f,
+    val monoDownmix: Boolean = false,
     // Storage & Library
     val offlineMode: Boolean = false,
     val autoDownloadLikedWifi: Boolean = true,
@@ -45,6 +48,7 @@ data class SonoraSettingsSnapshot(
     val lyricsTargetLang: String = "en",
     val newYear2027Edition: Boolean = false,
     val motionAndTiltEffects: Boolean = true,
+    val newReleaseNotifications: Boolean = false,
     val accentOption: AccentOption = AccentOption.CORAL,
     // Sources & Advanced
     val musicSource: String = "on_device",
@@ -73,6 +77,8 @@ object SonoraPreferences {
     private val KEY_AUTO_SWITCH_EQ = booleanPreferencesKey("auto_switch_eq_device")
     private val KEY_PREFER_STUDIO_MASTERS = booleanPreferencesKey("prefer_studio_masters")
     private val KEY_SKIP_SPONSORBLOCK = booleanPreferencesKey("skip_sponsorblock")
+    private val KEY_STEREO_BALANCE = floatPreferencesKey("stereo_balance")
+    private val KEY_MONO_DOWNMIX = booleanPreferencesKey("mono_downmix")
 
     // Storage & Library
     private val KEY_OFFLINE_MODE = booleanPreferencesKey("offline_mode")
@@ -86,6 +92,7 @@ object SonoraPreferences {
     private val KEY_LYRICS_TARGET_LANG = stringPreferencesKey("lyrics_target_lang")
     private val KEY_NEW_YEAR_2027 = booleanPreferencesKey("new_year_2027_edition")
     private val KEY_MOTION_TILT = booleanPreferencesKey("motion_and_tilt_effects")
+    private val KEY_NEW_RELEASE_NOTIFS = booleanPreferencesKey("new_release_notifications")
 
     // Sources & Social
     private val KEY_MUSIC_SOURCE = stringPreferencesKey("music_source_priority")
@@ -112,6 +119,8 @@ object SonoraPreferences {
         autoSwitchEqByDevice = prefs[KEY_AUTO_SWITCH_EQ] ?: true,
         preferStudioMasters = prefs[KEY_PREFER_STUDIO_MASTERS] ?: true,
         skipSponsorBlock = prefs[KEY_SKIP_SPONSORBLOCK] ?: true,
+        stereoBalance = (prefs[KEY_STEREO_BALANCE] ?: 0.0f).coerceIn(-1.0f, 1.0f),
+        monoDownmix = prefs[KEY_MONO_DOWNMIX] ?: false,
         offlineMode = prefs[KEY_OFFLINE_MODE] ?: false,
         autoDownloadLikedWifi = prefs[KEY_AUTO_DL_LIKED_WIFI] ?: true,
         audioCacheLimitMb = prefs[KEY_CACHE_LIMIT_MB] ?: 2048L,
@@ -123,6 +132,7 @@ object SonoraPreferences {
         lyricsTargetLang = prefs[KEY_LYRICS_TARGET_LANG]?.takeIf { it.isNotBlank() } ?: "en",
         newYear2027Edition = prefs[KEY_NEW_YEAR_2027] ?: false,
         motionAndTiltEffects = prefs[KEY_MOTION_TILT] ?: true,
+        newReleaseNotifications = prefs[KEY_NEW_RELEASE_NOTIFS] ?: false,
         accentOption = AccentOption.fromKey(prefs[KEY_ACCENT]),
         musicSource = if (prefs[KEY_MUSIC_SOURCE] == "remote") "remote" else "on_device",
         remoteServerUrl = prefs[KEY_REMOTE_SERVER_URL].orEmpty(),
@@ -243,6 +253,21 @@ object SonoraPreferences {
     suspend fun setSkipSponsorBlock(context: Context, enabled: Boolean) {
         RemoteServerPrefs.setSkipSponsorBlock(context, enabled)
         context.applicationContext.sonoraDataStore.edit { it[KEY_SKIP_SPONSORBLOCK] = enabled }
+    }
+
+    suspend fun setStereoBalance(context: Context, balance: Float) {
+        val clamped = balance.coerceIn(-1.0f, 1.0f)
+        RemoteServerPrefs.setStereoBalance(context, clamped)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_STEREO_BALANCE] = clamped }
+    }
+
+    suspend fun setMonoDownmix(context: Context, enabled: Boolean) {
+        RemoteServerPrefs.setMonoDownmix(context, enabled)
+        context.applicationContext.sonoraDataStore.edit { it[KEY_MONO_DOWNMIX] = enabled }
+    }
+
+    suspend fun setNewReleaseNotifications(context: Context, enabled: Boolean) {
+        context.applicationContext.sonoraDataStore.edit { it[KEY_NEW_RELEASE_NOTIFS] = enabled }
     }
 
     suspend fun setTrimSilence(context: Context, enabled: Boolean) {
@@ -383,6 +408,8 @@ object SonoraPreferences {
             put("autoSwitchEqByDevice", snap.autoSwitchEqByDevice)
             put("preferStudioMasters", snap.preferStudioMasters)
             put("skipSponsorBlock", snap.skipSponsorBlock)
+            put("stereoBalance", snap.stereoBalance.toDouble())
+            put("monoDownmix", snap.monoDownmix)
             put("offlineMode", snap.offlineMode)
             put("autoDownloadLikedWifi", snap.autoDownloadLikedWifi)
             put("audioCacheLimitMb", snap.audioCacheLimitMb)
@@ -391,6 +418,7 @@ object SonoraPreferences {
             put("lyricsTargetLang", snap.lyricsTargetLang)
             put("newYear2027Edition", snap.newYear2027Edition)
             put("motionAndTiltEffects", snap.motionAndTiltEffects)
+            put("newReleaseNotifications", snap.newReleaseNotifications)
             put("accentOption", snap.accentOption.key)
             put("musicSource", snap.musicSource)
             put("remoteServerUrl", snap.remoteServerUrl)
@@ -409,6 +437,8 @@ object SonoraPreferences {
         if (o.has("autoSwitchEqByDevice")) setAutoSwitchEqByDevice(context, o.optBoolean("autoSwitchEqByDevice", true))
         if (o.has("preferStudioMasters")) setPreferStudioMasters(context, o.optBoolean("preferStudioMasters", true))
         if (o.has("skipSponsorBlock")) setSkipSponsorBlock(context, o.optBoolean("skipSponsorBlock", true))
+        if (o.has("stereoBalance")) setStereoBalance(context, o.optDouble("stereoBalance", 0.0).toFloat())
+        if (o.has("monoDownmix")) setMonoDownmix(context, o.optBoolean("monoDownmix", false))
         if (o.has("offlineMode")) setOfflineMode(context, o.optBoolean("offlineMode", false))
         if (o.has("autoDownloadLikedWifi")) setAutoDownloadLikedWifi(context, o.optBoolean("autoDownloadLikedWifi", true))
         if (o.has("audioCacheLimitMb")) setAudioCacheLimitMb(context, o.optLong("audioCacheLimitMb", 2048L))
@@ -417,6 +447,7 @@ object SonoraPreferences {
         if (o.has("lyricsTargetLang")) setLyricsTargetLang(context, o.optString("lyricsTargetLang", "en"))
         if (o.has("newYear2027Edition")) setNewYear2027(context, o.optBoolean("newYear2027Edition", false))
         if (o.has("motionAndTiltEffects")) setMotionAndTilt(context, o.optBoolean("motionAndTiltEffects", true))
+        if (o.has("newReleaseNotifications")) setNewReleaseNotifications(context, o.optBoolean("newReleaseNotifications", false))
         if (o.has("accentOption")) setAccentOption(context, AccentOption.fromKey(o.optString("accentOption")))
         if (o.has("musicSource")) setMusicSource(context, o.optString("musicSource", "on_device"))
         if (o.has("remoteServerUrl")) setRemoteServerUrl(context, o.optString("remoteServerUrl", ""))

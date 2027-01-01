@@ -139,8 +139,8 @@ describe('SONORA v0.8.0 Pure Native Jetpack Compose (Phases 2 & 3 Complete)', ()
     expect(appGradle).not.toContain('id("rust")');
     expect(appGradle).not.toContain('androidx.webkit');
     expect(appGradle).not.toContain('tauri.build.gradle.kts');
-    expect(appGradle).toMatch(/versionCode\s*=\s*(?:8|9)\d\d/);
-    expect(appGradle).toMatch(/versionName\s*=\s*"0\.(?:8|9)\.\d+"/);
+    expect(appGradle).toMatch(/versionCode\s*=\s*(?:[89]\d\d|1\d{3})/);
+    expect(appGradle).toMatch(/versionName\s*=\s*"(?:0\.(?:8|9)|1\.\d+)\.\d+"/);
     expect(appGradle).toContain('SUPABASE_URL');
     expect(appGradle).toContain('SUPABASE_ANON_KEY');
     expect(appGradle).toContain('isMinifyEnabled = true');
@@ -165,6 +165,6 @@ describe('SONORA v0.8.0 Pure Native Jetpack Compose (Phases 2 & 3 Complete)', ()
     expect(ci).not.toContain('tauri android build');
 
     const pkg = JSON.parse(read(path.join(ROOT, 'package.json')));
-    expect(pkg.version).toMatch(/^0\.(?:8|9)\.\d+$/);
+    expect(pkg.version).toMatch(/^(?:0\.(?:8|9)|1\.\d+)\.\d+$/);
   });
 });

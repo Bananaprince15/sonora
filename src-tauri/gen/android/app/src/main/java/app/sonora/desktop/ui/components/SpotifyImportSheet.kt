@@ -67,14 +67,15 @@ fun SpotifyImportSheet(
     onPickCsvUri: (android.net.Uri) -> Unit,
     onParseCsvText: (rawText: String, suggestedName: String) -> Unit,
     onSaveImport: (name: String, destination: String) -> Unit,
-    onBackToInput: () -> Unit
+    onBackToInput: () -> Unit,
+    initialLinkUrl: String? = null
 ) {
     val colors = LocalSonoraColors.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var mode by remember { mutableStateOf("link") } // "link" | "csv"
-    var linkInput by remember { mutableStateOf("") }
+    var linkInput by remember(initialLinkUrl) { mutableStateOf(initialLinkUrl.orEmpty()) }
     var rawTextInput by remember { mutableStateOf("") }
     var customCsvName by remember { mutableStateOf("") }
     var editablePlaylistName by remember { mutableStateOf("") }
@@ -84,6 +85,14 @@ fun SpotifyImportSheet(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onPickCsvUri(uri)
+    }
+
+    LaunchedEffect(initialLinkUrl) {
+        if (!initialLinkUrl.isNullOrBlank()) {
+            mode = "link"
+            linkInput = initialLinkUrl
+            onImportLink(initialLinkUrl)
+        }
     }
 
     LaunchedEffect(state.preview?.name) {

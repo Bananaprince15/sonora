@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.sonora.desktop.data.NativeTrackItem
@@ -66,7 +69,11 @@ fun LibraryScreen(
     onOpenPlaylist: (String) -> Unit,
     onOpenSpotifyImport: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
-    onPlayTracks: (List<NativeTrackItem>, Int) -> Unit
+    onPlayTracks: (List<NativeTrackItem>, Int) -> Unit,
+    focusMixerActive: Boolean = false,
+    onOpenFocusMixer: () -> Unit = {},
+    onOpenArtist: (String) -> Unit = {},
+    onOpenAlbum: (String) -> Unit = {}
 ) {
     val colors = LocalSonoraColors.current
     val context = LocalContext.current
@@ -92,6 +99,14 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.headlineLarge,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onOpenFocusMixer) {
+                    PhIcon(
+                        SonoraIcons.CloudRain,
+                        "Ambient Focus Mixer",
+                        tint = if (focusMixerActive) colors.accent else colors.textPrimary,
+                        size = 21.dp
+                    )
+                }
                 IconButton(onClick = onOpenSpotifyImport) {
                     PhIcon(SonoraIcons.Import, "Import from Spotify", tint = colors.textPrimary, size = 21.dp)
                 }
@@ -221,6 +236,104 @@ fun LibraryScreen(
                                 }
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+            }
+        }
+
+        // Quiet New Releases Radar (populated every 48h by NewReleasesWorker)
+        if (state.newReleases.isNotEmpty()) {
+            item(key = "lib_new_releases") {
+                Text(
+                    text = "New Releases",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(state.newReleases, key = { it.releaseId }) { rel ->
+                        Column(
+                            modifier = Modifier
+                                .width(132.dp)
+                                .clickable { onOpenAlbum(rel.collectionId) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(132.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GroupedSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!rel.artworkUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(rel.artworkUrl).size(300).crossfade(true).build(),
+                                        contentDescription = rel.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    PhIcon(SonoraIcons.MusicNote, null, tint = colors.textMuted, size = 24.dp)
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(rel.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(rel.artistName, style = MaterialTheme.typography.bodySmall, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+            }
+        }
+
+        // Followed Artists row
+        if (state.followedArtists.isNotEmpty()) {
+            item(key = "lib_followed_artists") {
+                Text(
+                    text = "Following",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(state.followedArtists, key = { it.artistId }) { artist ->
+                        Column(
+                            modifier = Modifier
+                                .width(78.dp)
+                                .clickable { onOpenArtist(artist.artistId.takeIf { !it.startsWith("name:") } ?: artist.name) },
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .background(GroupedSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!artist.artworkUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(artist.artworkUrl).size(200).crossfade(true).build(),
+                                        contentDescription = artist.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    PhIcon(SonoraIcons.User, null, tint = colors.textMuted, size = 24.dp)
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = artist.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

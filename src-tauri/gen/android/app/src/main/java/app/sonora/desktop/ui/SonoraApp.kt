@@ -10,17 +10,30 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,7 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -41,16 +58,22 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.sonora.desktop.IncomingLinkRouter
+import app.sonora.desktop.IncomingLinkTarget
+import app.sonora.desktop.SpotifyImporter
+import app.sonora.desktop.YouTubePlaylistPreview
 import app.sonora.desktop.data.NativeTrackItem
 import app.sonora.desktop.data.SonoraPreferences
 import app.sonora.desktop.data.SonoraSettingsSnapshot
 import app.sonora.desktop.ui.components.EqualizerSheet
+import app.sonora.desktop.ui.components.FocusMixerSheet
 import app.sonora.desktop.ui.components.LyricsOverlay
 import app.sonora.desktop.ui.components.QueueSheet
 import app.sonora.desktop.ui.components.SonoraFloatingBar
 import app.sonora.desktop.ui.components.SpotifyImportSheet
 import app.sonora.desktop.ui.components.TrackActionSheet
 import app.sonora.desktop.ui.screens.AlbumDetailScreen
+import app.sonora.desktop.ui.screens.ArtistDetailScreen
 import app.sonora.desktop.ui.screens.FriendsScreen
 import app.sonora.desktop.ui.screens.HomeScreen
 import app.sonora.desktop.ui.screens.LibraryScreen
@@ -59,15 +82,21 @@ import app.sonora.desktop.ui.screens.NowPlayingScreen
 import app.sonora.desktop.ui.screens.PlaylistDetailScreen
 import app.sonora.desktop.ui.screens.SearchScreen
 import app.sonora.desktop.ui.screens.SettingsScreen
+import app.sonora.desktop.ui.theme.GroupedSurface
+import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.OledBlack
 import app.sonora.desktop.ui.theme.SecondarySurface
 import app.sonora.desktop.ui.theme.SonoraTheme
+import app.sonora.desktop.ui.theme.specularGlass
+import app.sonora.desktop.ui.theme.tabular
 import app.sonora.desktop.viewmodel.FriendsViewModel
 import app.sonora.desktop.viewmodel.HomeViewModel
 import app.sonora.desktop.viewmodel.LibraryViewModel
 import app.sonora.desktop.viewmodel.LyricsViewModel
 import app.sonora.desktop.viewmodel.PlaybackViewModel
 import app.sonora.desktop.viewmodel.SearchViewModel
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -86,6 +115,8 @@ fun SonoraApp(
     val settings by SonoraPreferences.settingsSnapshot(context).collectAsState(initial = SonoraSettingsSnapshot())
 
     val playbackState by playbackViewModel.uiState.collectAsState()
+    val ambientState by playbackViewModel.ambientState.collectAsState()
+    val incomingShare by IncomingLinkRouter.pendingEvent.collectAsState()
     val homeState by homeViewModel.uiState.collectAsState()
     val searchState by searchViewModel.uiState.collectAsState()
     val libraryState by libraryViewModel.uiState.collectAsState()
@@ -102,10 +133,21 @@ fun SonoraApp(
     var lyricsOpen by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
     var eqOpen by remember { mutableStateOf(false) }
+    var focusMixerOpen by remember { mutableStateOf(false) }
     var spotifyImportOpen by remember { mutableStateOf(false) }
+    var prefilledSpotifyUrl by remember { mutableStateOf<String?>(null) }
+    var incomingStatusText by remember { mutableStateOf<String?>(null) }
+    var ytPlaylistPreview by remember { mutableStateOf<YouTubePlaylistPreview?>(null) }
     var actionTrack by remember { mutableStateOf<Pair<NativeTrackItem, String?>?>(null) }
     var friendPickerTrack by remember { mutableStateOf<NativeTrackItem?>(null) }
     var toastText by remember { mutableStateOf<String?>(null) }
+
+    fun openArtist(artistKey: String) {
+        val clean = artistKey.trim()
+        if (clean.isNotEmpty()) {
+            navController.navigate("artist/${Uri.encode(clean)}")
+        }
+    }
 
     fun showToast(msg: String) {
         scope.launch {
@@ -153,6 +195,74 @@ fun SonoraApp(
         }
     }
 
+    // Handle incoming Share-Sheet & deep-link intents (cold & warm)
+    LaunchedEffect(incomingShare?.id) {
+        val event = incomingShare ?: return@LaunchedEffect
+        IncomingLinkRouter.consumeEvent(event.id)
+        try {
+            val resolvedTarget = if (event.target is IncomingLinkTarget.SpotifyShortLink) {
+                incomingStatusText = "Resolving Spotify link..."
+                val resolvedUrl = IncomingLinkRouter.resolveShortSpotifyUrl(event.target.url)
+                IncomingLinkRouter.classifyUrl(resolvedUrl)
+            } else {
+                event.target
+            }
+            when (resolvedTarget) {
+                is IncomingLinkTarget.YouTubeTrack -> {
+                    incomingStatusText = "Opening shared track..."
+                    val track = IncomingLinkRouter.resolveYouTubeTrack(resolvedTarget.videoId)
+                    if (track != null) {
+                        playbackViewModel.playTrack(track)
+                        nowPlayingOpen = true
+                    } else {
+                        showToast("Could not load YouTube track")
+                    }
+                }
+                is IncomingLinkTarget.YouTubePlaylist -> {
+                    incomingStatusText = "Loading playlist..."
+                    val preview = IncomingLinkRouter.resolveYouTubePlaylist(resolvedTarget.listId)
+                    if (preview != null) {
+                        ytPlaylistPreview = preview
+                    } else {
+                        showToast("Could not load YouTube playlist")
+                    }
+                }
+                is IncomingLinkTarget.SpotifyTrack -> {
+                    incomingStatusText = "Opening shared track..."
+                    val res = SpotifyImporter.importFromLink(resolvedTarget.url)
+                    val first = res.tracks.firstOrNull()
+                    if (res.ok && first != null) {
+                        playbackViewModel.playTrack(
+                            NativeTrackItem(
+                                canonicalId = first.canonicalId,
+                                title = first.title,
+                                artist = first.artist,
+                                album = first.album,
+                                artworkUrl = first.artworkUrl ?: res.artworkUrl,
+                                durationMs = first.durationMs,
+                                sourceType = "spotify"
+                            )
+                        )
+                        nowPlayingOpen = true
+                    } else {
+                        showToast(res.error ?: "Could not open Spotify track")
+                    }
+                }
+                is IncomingLinkTarget.SpotifyCollection -> {
+                    prefilledSpotifyUrl = resolvedTarget.url
+                    libraryViewModel.resetImportState()
+                    spotifyImportOpen = true
+                }
+                is IncomingLinkTarget.SpotifyShortLink,
+                IncomingLinkTarget.Unsupported -> {
+                    showToast("No supported YouTube or Spotify link found")
+                }
+            }
+        } finally {
+            incomingStatusText = null
+        }
+    }
+
     // Load synced lyrics whenever active track or its matched YouTube videoId changes while Now Playing or Lyrics is open
     LaunchedEffect(
         playbackState.currentTrack?.canonicalId,
@@ -177,14 +287,17 @@ fun SonoraApp(
         }
     }
 
-    // Native Predictive Back Stack: modals -> Lyrics/Queue/EQ -> Now Playing -> NavHost -> Home -> background
+    // Native Predictive Back Stack: modals -> Lyrics/Queue/EQ/Focus -> Now Playing -> NavHost -> Home -> background
     BackHandler {
         when {
             friendPickerTrack != null -> friendPickerTrack = null
             actionTrack != null -> actionTrack = null
+            ytPlaylistPreview != null -> ytPlaylistPreview = null
+            focusMixerOpen -> focusMixerOpen = false
             spotifyImportOpen -> {
                 if (!importState.saving) {
                     spotifyImportOpen = false
+                    prefilledSpotifyUrl = null
                     libraryViewModel.resetImportState()
                 }
             }
@@ -261,11 +374,16 @@ fun SonoraApp(
                             navController.navigate("playlist/${Uri.encode(id)}")
                         },
                         onOpenSpotifyImport = {
+                            prefilledSpotifyUrl = null
                             libraryViewModel.resetImportState()
                             spotifyImportOpen = true
                         },
                         onCreatePlaylist = { name -> libraryViewModel.createPlaylist(name) },
-                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) }
+                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                        focusMixerActive = ambientState.isRunning,
+                        onOpenFocusMixer = { focusMixerOpen = true },
+                        onOpenArtist = ::openArtist,
+                        onOpenAlbum = { cid -> navController.navigate("album/${Uri.encode(cid)}") }
                     )
                 }
 
@@ -300,6 +418,7 @@ fun SonoraApp(
                         onBack = { navController.popBackStack() },
                         onOpenEqualizer = { eqOpen = true },
                         onOpenSpotifyImport = {
+                            prefilledSpotifyUrl = null
                             libraryViewModel.resetImportState()
                             spotifyImportOpen = true
                         },
@@ -333,7 +452,27 @@ fun SonoraApp(
                         onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
                         onPlayNext = playbackViewModel::playNext,
                         onAddToQueue = playbackViewModel::addToQueue,
-                        onTrackMore = { track -> actionTrack = track to null }
+                        onTrackMore = { track -> actionTrack = track to null },
+                        onOpenArtist = ::openArtist
+                    )
+                }
+
+                composable(
+                    route = "artist/{artistKey}",
+                    arguments = listOf(navArgument("artistKey") { type = NavType.StringType })
+                ) { entry ->
+                    val rawKey = entry.arguments?.getString("artistKey").orEmpty()
+                    ArtistDetailScreen(
+                        artistKey = Uri.decode(rawKey),
+                        activeTrackId = playbackState.currentTrack?.canonicalId,
+                        onBack = { navController.popBackStack() },
+                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                        onPlayNext = playbackViewModel::playNext,
+                        onAddToQueue = playbackViewModel::addToQueue,
+                        onTrackMore = { track -> actionTrack = track to null },
+                        onOpenAlbum = { cid -> navController.navigate("album/${Uri.encode(cid)}") },
+                        onOpenArtist = ::openArtist,
+                        onShowToast = ::showToast
                     )
                 }
 
@@ -396,7 +535,7 @@ fun SonoraApp(
                     lyricsState = lyricsState,
                     playlists = libraryState.playlists,
                     motionEnabled = settings.motionAndTiltEffects,
-                    overlayActive = lyricsOpen || queueOpen || eqOpen,
+                    overlayActive = lyricsOpen || queueOpen || eqOpen || focusMixerOpen,
                     onDismiss = { nowPlayingOpen = false },
                     onPlayPause = playbackViewModel::togglePlayPause,
                     onSkipNext = playbackViewModel::skipNext,
@@ -418,6 +557,11 @@ fun SonoraApp(
                         nowPlayingOpen = false
                         navController.navigate("album/${Uri.encode(cid)}")
                     },
+                    onGoToArtist = { artistKey ->
+                        nowPlayingOpen = false
+                        openArtist(artistKey)
+                    },
+                    onOpenFocusMixer = { focusMixerOpen = true },
                     onOpenLyrics = { lyricsOpen = true },
                     onOpenEqualizer = { eqOpen = true },
                     onOpenQueue = { queueOpen = true },
@@ -449,7 +593,9 @@ fun SonoraApp(
                     onToggleTranslate = lyricsViewModel::toggleTranslate,
                     onTogglePronunciation = lyricsViewModel::togglePronunciation,
                     onAdjustOffset = lyricsViewModel::adjustOffset,
-                    onRefresh = lyricsViewModel::refreshLyrics
+                    onRefresh = lyricsViewModel::refreshLyrics,
+                    playbackSpeed = playbackState.playbackSpeed,
+                    onShowToast = ::showToast
                 )
             }
 
@@ -481,7 +627,27 @@ fun SonoraApp(
                     onDismiss = { eqOpen = false },
                     onUpdateEq = playbackViewModel::applyDspState,
                     onSelectPreset = playbackViewModel::selectEqPreset,
-                    onToggleAutoSwitchByDevice = playbackViewModel::setAutoSwitchDeviceEq
+                    onToggleAutoSwitchByDevice = playbackViewModel::setAutoSwitchDeviceEq,
+                    playbackSpeed = playbackState.playbackSpeed,
+                    playbackPitch = playbackState.playbackPitch,
+                    lockPitch = playbackState.lockPitch,
+                    stereoBalance = playbackState.stereoBalance,
+                    monoDownmix = playbackState.monoDownmix,
+                    onSetSpeedAndPitch = playbackViewModel::setPlaybackSpeedAndPitch,
+                    onResetSpeedAndPitch = playbackViewModel::resetSpeedAndPitch,
+                    onSetStereoBalance = playbackViewModel::setStereoBalance,
+                    onSetMonoDownmix = playbackViewModel::setMonoDownmix
+                )
+            }
+
+            if (focusMixerOpen) {
+                FocusMixerSheet(
+                    state = ambientState,
+                    onUpdateLevels = playbackViewModel::updateAmbientMixer,
+                    onToggleSoloPlayPause = playbackViewModel::toggleSoloFocusPlayPause,
+                    onStopAll = playbackViewModel::stopAmbientMixer,
+                    onSetTimerMinutes = playbackViewModel::setAmbientFocusTimerMinutes,
+                    onDismiss = { focusMixerOpen = false }
                 )
             }
 
@@ -490,6 +656,7 @@ fun SonoraApp(
                     state = importState,
                     onDismiss = {
                         spotifyImportOpen = false
+                        prefilledSpotifyUrl = null
                         libraryViewModel.resetImportState()
                     },
                     onImportLink = libraryViewModel::importSpotifyLink,
@@ -498,9 +665,29 @@ fun SonoraApp(
                     onSaveImport = { name, dest ->
                         libraryViewModel.saveSpotifyImport(name, dest)
                         spotifyImportOpen = false
+                        prefilledSpotifyUrl = null
                         showToast("Imported to Library")
                     },
-                    onBackToInput = libraryViewModel::clearImportPreview
+                    onBackToInput = libraryViewModel::clearImportPreview,
+                    initialLinkUrl = prefilledSpotifyUrl
+                )
+            }
+
+            ytPlaylistPreview?.let { preview ->
+                YouTubePlaylistPreviewSheet(
+                    preview = preview,
+                    onDismiss = { ytPlaylistPreview = null },
+                    onPlayAll = {
+                        playbackViewModel.playQueue(preview.tracks, 0, true)
+                        ytPlaylistPreview = null
+                        nowPlayingOpen = true
+                    },
+                    onSavePlaylist = {
+                        libraryViewModel.saveTracksAsPlaylist(preview.title, preview.tracks) {
+                            showToast("Saved \"${preview.title}\"")
+                        }
+                        ytPlaylistPreview = null
+                    }
                 )
             }
 
@@ -522,6 +709,9 @@ fun SonoraApp(
                     },
                     onGoToAlbum = track.collectionId?.takeIf { it.isNotBlank() }?.let { cid ->
                         { navController.navigate("album/${Uri.encode(cid)}") }
+                    },
+                    onGoToArtist = track.artist.takeIf { it.isNotBlank() }?.let { art ->
+                        { openArtist(art) }
                     },
                     onSendToFriend = { handleSendToFriend(track) },
                     onShare = { handleShareTrack(track) },
@@ -561,9 +751,37 @@ fun SonoraApp(
                 )
             }
 
+            // Non-blocking top status pill while resolving incoming shared links
+            AnimatedVisibility(
+                visible = incomingStatusText != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .specularGlass(RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = LocalSonoraColors.current.accent
+                    )
+                    Text(
+                        text = incomingStatusText.orEmpty(),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
             // Quiet Toast Banner (kept above modals)
             AnimatedVisibility(
-                visible = toastText != null,
+                visible = toastText != null && incomingStatusText == null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -582,6 +800,137 @@ fun SonoraApp(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun YouTubePlaylistPreviewSheet(
+    preview: YouTubePlaylistPreview,
+    onDismiss: () -> Unit,
+    onPlayAll: () -> Unit,
+    onSavePlaylist: () -> Unit
+) {
+    val colors = LocalSonoraColors.current
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        containerColor = GroupedSurface,
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(preview.artworkUrl)
+                        .size(200)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = preview.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SecondarySurface)
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = preview.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${preview.author} · ${preview.tracks.size} tracks",
+                        style = MaterialTheme.typography.bodySmall.tabular,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accent)
+                        .clickable(onClick = onPlayAll)
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Play All",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SecondarySurface)
+                        .clickable(onClick = onSavePlaylist)
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Save as Playlist",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((preview.tracks.size.coerceAtMost(5) * 52).dp)
+            ) {
+                items(preview.tracks.take(25), key = { it.canonicalId }) { track ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

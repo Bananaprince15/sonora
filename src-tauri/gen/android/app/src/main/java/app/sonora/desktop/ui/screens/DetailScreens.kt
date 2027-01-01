@@ -76,7 +76,8 @@ fun AlbumDetailScreen(
     onPlayTracks: (List<NativeTrackItem>, Int) -> Unit,
     onPlayNext: (NativeTrackItem) -> Unit,
     onAddToQueue: (NativeTrackItem) -> Unit,
-    onTrackMore: (NativeTrackItem) -> Unit
+    onTrackMore: (NativeTrackItem) -> Unit,
+    onOpenArtist: ((String) -> Unit)? = null
 ) {
     val colors = LocalSonoraColors.current
     val context = LocalContext.current
@@ -140,7 +141,10 @@ fun AlbumDetailScreen(
                         Text(
                             text = listOfNotNull(album?.artist, album?.releaseDate?.take(4)?.takeIf { it.isNotBlank() }).joinToString(" · "),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary
+                            color = if (onOpenArtist != null && !album?.artist.isNullOrBlank()) colors.accent else colors.textSecondary,
+                            modifier = if (onOpenArtist != null && !album?.artist.isNullOrBlank()) {
+                                Modifier.clickable { onOpenArtist(album?.artist.orEmpty()) }
+                            } else Modifier
                         )
                         Spacer(Modifier.height(18.dp))
                         PlayShuffleRow(

@@ -59,7 +59,9 @@ fun ExpandingScrubber(
     onSeek: (Long) -> Unit,
     onSpecClick: () -> Unit,
     modifier: Modifier = Modifier,
-    sponsorSegments: List<SponsorSegment> = emptyList()
+    sponsorSegments: List<SponsorSegment> = emptyList(),
+    playbackSpeed: Float = 1.0f,
+    onSpeedClick: (() -> Unit)? = null
 ) {
     val view = LocalView.current
     val posMs by positionMsFlow.collectAsState()
@@ -177,23 +179,52 @@ fun ExpandingScrubber(
                 style = MaterialTheme.typography.labelMedium.tabular.copy(fontSize = 12.sp),
                 color = Color.White.copy(alpha = 0.56f)
             )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .clickable(onClick = onSpecClick)
-                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = (audioFormatSpec?.takeIf { it.isNotBlank() } ?: "OPUS · 48 kHz").uppercase(),
-                    style = MaterialTheme.typography.labelSmall.tabular.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.4.sp
-                    ),
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onSpecClick)
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = (audioFormatSpec?.takeIf { it.isNotBlank() } ?: "OPUS · 48 kHz").uppercase(),
+                        style = MaterialTheme.typography.labelSmall.tabular.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.4.sp
+                        ),
+                        color = Color.White.copy(alpha = 0.65f),
+                        maxLines = 1
+                    )
+                }
+                if (kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f) {
+                    val speedText = if (playbackSpeed % 0.1f == 0f || kotlin.math.abs(playbackSpeed * 10f - kotlin.math.round(playbackSpeed * 10f)) < 0.01f) {
+                        "%.1fx".format(playbackSpeed)
+                    } else {
+                        "%.2fx".format(playbackSpeed)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable(onClick = onSpeedClick ?: onSpecClick)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = speedText,
+                            style = MaterialTheme.typography.labelSmall.tabular.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = Color.White.copy(alpha = 0.88f),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
             Text(
                 text = if (durationMs > 0L) "-${formatDurationMs(remaining)}" else "0:00",

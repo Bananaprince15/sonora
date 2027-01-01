@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import app.sonora.desktop.AmbientMixerState
 import app.sonora.desktop.AndroidQueueTrack
 import app.sonora.desktop.AudioSourceWaterfall
 import app.sonora.desktop.AudioVersionOption
@@ -124,6 +125,11 @@ data class PlaybackUiState(
     val activeEqPreset: String = "Flat",
     val limiterActive: Boolean = false,
     val eqState: EqUiState = EqUiState(),
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val lockPitch: Boolean = true,
+    val stereoBalance: Float = 0.0f,
+    val monoDownmix: Boolean = false,
     val history: List<NativeTrackItem> = emptyList(),
     val undoClearQueue: List<NativeTrackItem>? = null,
     val undoClearIndex: Int = 0,
@@ -141,6 +147,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    val ambientState: StateFlow<AmbientMixerState> = SonoraPlaybackCoordinator.ambientStateFlow
 
     /** Strictly separated high-frequency position flow collected only inside leaf scrubbers/timers. */
     private val _positionMs = MutableStateFlow(0L)
@@ -244,7 +252,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     eqState = hydrated,
                     activeEqPreset = hydrated.presetName,
-                    autoplayEnabled = snap.autoplaySimilarTracks
+                    autoplayEnabled = snap.autoplaySimilarTracks,
+                    stereoBalance = snap.stereoBalance,
+                    monoDownmix = snap.monoDownmix
                 )
             }
         }
@@ -403,6 +413,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             val sleepEot = o.optBoolean("sleepTimerEndOfTrack", false)
             val limiter = o.optBoolean("limiterActive", false)
             val eqPreset = o.optString("activeEqPreset").takeIf { it.isNotBlank() && it != "null" }
+            val speed = o.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.5f, 2.0f)
+            val pitch = o.optDouble("playbackPitch", 1.0).toFloat().coerceIn(0.5f, 2.0f)
+            val lockPitch = o.optBoolean("lockPitch", true)
+            val balance = o.optDouble("stereoBalance", 0.0).toFloat().coerceIn(-1.0f, 1.0f)
+            val mono = o.optBoolean("monoDownmix", false)
             val formatSpec = o.optString("audioFormatSpec")
                 .ifBlank { o.optString("audioQualityLabel") }
                 .takeIf { it.isNotBlank() && it != "null" }
@@ -430,6 +445,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                     activeEqPreset = nextPreset,
                     limiterActive = limiter,
                     eqState = prev.eqState.copy(limiterActive = limiter, presetName = nextPreset),
+                    playbackSpeed = speed,
+                    playbackPitch = pitch,
+                    lockPitch = lockPitch,
+                    stereoBalance = balance,
+                    monoDownmix = mono,
                     sponsorSegments = sponsorSegments,
                     playbackError = err,
                     lastPlayedTrack = currentTrack ?: prev.lastPlayedTrack
@@ -752,6 +772,80 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) { SonoraPreferences.setGapless(appCtx, enabled) }
         SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
             svc.setGaplessEnabled(enabled)
+        }
+    }
+
+    fun setPlaybackSpeedAndPitch(speed: Float, pitch: Float, lockPitch: Boolean) {
+        val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+        val clampedPitch = pitch.coerceIn(0.5f, 2.0f)
+        _uiState.update {
+            it.copy(
+                playbackSpeed = clampedSpeed,
+                playbackPitch = clampedPitch,
+                lockPitch = lockPitch
+            )
+        }
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setPlaybackSpeedAndPitch(clampedSpeed, clampedPitch, lockPitch)
+        }
+    }
+
+    fun resetSpeedAndPitch() {
+        setPlaybackSpeedAndPitch(speed = 1.0f, pitch = 1.0f, lockPitch = true)
+    }
+
+    fun setStereoBalance(balance: Float) {
+        val clamped = balance.coerceIn(-1.0f, 1.0f)
+        _uiState.update { it.copy(stereoBalance = clamped) }
+        viewModelScope.launch(Dispatchers.IO) {
+            SonoraPreferences.setStereoBalance(appCtx, clamped)
+        }
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setStereoBalanceAndMono(clamped, _uiState.value.monoDownmix)
+        }
+    }
+
+    fun setMonoDownmix(mono: Boolean) {
+        _uiState.update { it.copy(monoDownmix = mono) }
+        viewModelScope.launch(Dispatchers.IO) {
+            SonoraPreferences.setMonoDownmix(appCtx, mono)
+        }
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setStereoBalanceAndMono(_uiState.value.stereoBalance, mono)
+        }
+    }
+
+    fun updateAmbientMixer(
+        brown: Float,
+        pink: Float,
+        rain: Float,
+        masterVol: Float,
+        blendWithMusic: Boolean
+    ) {
+        val requireFg = !blendWithMusic && (brown > 0.005f || pink > 0.005f || rain > 0.005f)
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = requireFg) { svc ->
+            svc.updateAmbientMixer(brown, pink, rain, masterVol, blendWithMusic)
+        }
+    }
+
+    fun toggleSoloFocusPlayPause() {
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.toggleSoloFocusPlayPause()
+        }
+    }
+
+    fun stopAmbientMixer() {
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.stopAmbientMixer()
+        }
+    }
+
+    fun setAmbientFocusTimerMinutes(minutes: Int) {
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.setAmbientFocusTimerMinutes(minutes)
+        }
+        if (minutes > 0) {
+            _toastEvents.tryEmit("Focus timer: ${minutes}m")
         }
     }
 
