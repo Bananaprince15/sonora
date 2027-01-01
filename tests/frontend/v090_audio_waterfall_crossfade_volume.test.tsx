@@ -61,16 +61,17 @@ describe('SONORA v0.9.0 Audio Waterfall, Version Override, SponsorBlock, Crossfa
     expect(licensesKt).toContain('CC BY-NC-SA 4.0');
   });
 
-  it('implements lazy equal-power CrossfadeEngine with smart sequential album gapless bypass', () => {
+  it('implements single-player equal-power CrossfadeEngine with smart sequential album gapless bypass', () => {
     const cfKt = read(path.join(ANDROID_KT, 'CrossfadeEngine.kt'));
     expect(cfKt).toContain('const val RAMP_STEP_MS = 30L');
     expect(cfKt).toContain('fun equalPowerGains(');
     expect(cfKt).toContain('fun shouldBypassForAlbumGapless(');
-    expect(cfKt).toContain('private var secondaryPlayer: ExoPlayer? = null');
+    expect(cfKt).toContain('fun onNaturalAutoTransition(');
+    expect(cfKt).not.toContain('secondaryPlayer');
 
     const svcKt = read(path.join(ANDROID_KT, 'SonoraPlaybackService.kt'));
     expect(svcKt).toContain('crossfadeEngine = CrossfadeEngine(');
-    expect(svcKt).toContain('handleAudioFocus = false');
+    expect(svcKt).not.toContain('mediaSession?.player =');
     expect(svcKt).toContain('crossfadeEngine.release()');
     expect(svcKt).not.toContain('standbyPlayer');
     expect(svcKt).not.toContain('crossfadeRampRunnable');

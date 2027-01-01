@@ -170,6 +170,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var tickerJob: Job? = null
+    private var playQueueJob: Job? = null
     private var lastPersistedTrackId: String? = null
     private var routeMonitor: SonoraAudioRouteMonitor? = null
 
@@ -462,8 +463,12 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             updatePositionTicker(isPlaying)
             if (currentTrack != null && currentTrack.canonicalId != lastPersistedTrackId) {
                 lastPersistedTrackId = currentTrack.canonicalId
+                val safeRef = currentTrack.streamRef?.takeIf {
+                    it.startsWith("file://") || it.startsWith("content://")
+                }
+                val persistedTrack = currentTrack.copy(streamRef = safeRef)
                 viewModelScope.launch(Dispatchers.IO) {
-                    SonoraPreferences.saveLastTrack(appCtx, currentTrack.toJsonString())
+                    SonoraPreferences.saveLastTrack(appCtx, persistedTrack.toJsonString())
                 }
             }
         }
@@ -519,7 +524,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     fun playQueue(tracks: List<NativeTrackItem>, startIndex: Int = 0, autoPlay: Boolean = true) {
         if (tracks.isEmpty()) return
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
-        viewModelScope.launch(Dispatchers.IO) {
+        playQueueJob?.cancel()
+        playQueueJob = viewModelScope.launch(Dispatchers.IO) {
             val queue = tracks.mapIndexed { idx, item ->
                 if (idx == safeIdx || idx == safeIdx + 1) toQueueTrackWithOffline(item)
                 else item.toAndroidQueueTrack()
@@ -658,6 +664,29 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissUndoClear() {
         _uiState.update { it.copy(undoClearQueue = null) }
+    }
+
+    fun resetPlaybackEngine() {
+        playQueueJob?.cancel()
+        playQueueJob = null
+        _uiState.update {
+            it.copy(
+                playbackError = null,
+                isBuffering = false,
+                isPlaying = false,
+                queue = emptyList(),
+                currentIndex = -1,
+                currentTrack = null
+            )
+        }
+        _positionMs.value = 0L
+        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+            svc.resetPlaybackEngine {
+                _richToastEvents.tryEmit(
+                    SonoraToastEvent(message = "Playback engine reset")
+                )
+            }
+        }
     }
 
     fun togglePlayPause() {

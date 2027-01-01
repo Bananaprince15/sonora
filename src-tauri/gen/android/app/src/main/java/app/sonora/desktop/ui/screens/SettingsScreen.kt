@@ -101,6 +101,7 @@ fun SettingsScreen(
     onApplyAutoSwitchEq: (Boolean) -> Unit,
     onApplyPreferStudioMasters: (Boolean) -> Unit,
     onApplySkipSponsorBlock: (Boolean) -> Unit,
+    onResetPlaybackEngine: () -> Unit = {},
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -113,6 +114,7 @@ fun SettingsScreen(
     var lyricsBytes by remember { mutableLongStateOf(0L) }
     var advancedExpanded by remember { mutableStateOf(false) }
     var inspectorOpen by remember { mutableStateOf(false) }
+    var resetEngineDialogOpen by remember { mutableStateOf(false) }
     var subsonicOpen by remember { mutableStateOf(false) }
     var remoteUrlOpen by remember { mutableStateOf(false) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
@@ -482,6 +484,12 @@ fun SettingsScreen(
                                 value = "View logs",
                                 onClick = { inspectorOpen = true }
                             )
+                            InsetDivider()
+                            SettingsValueRow(
+                                label = "Reset Playback Engine",
+                                value = "Recover",
+                                onClick = { resetEngineDialogOpen = true }
+                            )
                         }
                     }
                 }
@@ -570,6 +578,33 @@ fun SettingsScreen(
                 crossfadeDialogOpen = false
             },
             onDismiss = { crossfadeDialogOpen = false }
+        )
+    }
+
+    if (resetEngineDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { resetEngineDialogOpen = false },
+            containerColor = GroupedSurface,
+            title = { Text("Reset Playback Engine?", color = Color.White) },
+            text = {
+                Text(
+                    "Cancels active loads, resets ExoPlayer, restores volume to 100%, and clears only the temporary stream cache. Your Liked Songs, Playlists, and Offline Downloads are preserved.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    resetEngineDialogOpen = false
+                    onResetPlaybackEngine()
+                    cacheBytes = 0L
+                }) { Text("Reset", color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { resetEngineDialogOpen = false }) {
+                    Text("Cancel", color = MutedValueColor)
+                }
+            }
         )
     }
 

@@ -15,7 +15,8 @@ import kotlin.math.sqrt
  * and a linked true-peak Limiter (`attack=1ms, release=60ms, ratio=10:1, threshold=-0.3dB`).
  *
  * Fallback path: Delegates cleanly to legacy `SonoraAudioEffectsController` only if
- * `DynamicsProcessing` throws on a restricted OEM audio HAL.
+ * `DynamicsProcessing` throws on a restricted OEM audio HAL. Every create/update/release
+ * call is wrapped safely so OEM audio HAL quirks can never crash or lock up playback.
  */
 class SonoraAudioDspEngine {
 
@@ -69,14 +70,37 @@ class SonoraAudioDspEngine {
                 Log.i(TAG, "DynamicsProcessing 10-band EQ + Limiter attached (session=$audioSessionId)")
             } catch (err: Throwable) {
                 Log.w(TAG, "DynamicsProcessing unavailable on session $audioSessionId, falling back to legacy EQ: ${err.message}")
+                PlaybackLogBuffer.log(
+                    source = "DSP",
+                    errorCode = err.javaClass.simpleName,
+                    message = "DynamicsProcessing init failed (session=$audioSessionId): ${err.message.orEmpty()}"
+                )
                 dynamicsProcessing = null
-                legacyFallback = SonoraAudioEffectsController().also { it.attachToSession(audioSessionId) }
+                attachLegacyFallbackSafely(audioSessionId)
             }
         } else {
-            legacyFallback = SonoraAudioEffectsController().also { it.attachToSession(audioSessionId) }
+            attachLegacyFallbackSafely(audioSessionId)
         }
 
         applyCurrentSettings()
+    }
+
+    private fun attachLegacyFallbackSafely(audioSessionId: Int) {
+        try {
+            legacyFallback?.release()
+        } catch (_: Throwable) {
+        }
+        legacyFallback = try {
+            SonoraAudioEffectsController().also { it.attachToSession(audioSessionId) }
+        } catch (err: Throwable) {
+            Log.w(TAG, "Legacy EQ fallback unavailable on session $audioSessionId: ${err.message}")
+            PlaybackLogBuffer.log(
+                source = "DSP",
+                errorCode = err.javaClass.simpleName,
+                message = "Legacy EQ fallback failed (session=$audioSessionId): ${err.message.orEmpty()}"
+            )
+            null
+        }
     }
 
     @Synchronized
@@ -167,40 +191,64 @@ class SonoraAudioDspEngine {
                 limiterActiveFlag = true
             } catch (err: Throwable) {
                 Log.w(TAG, "Failed applying DynamicsProcessing, falling back to legacy EQ: ${err.message}")
+                PlaybackLogBuffer.log(
+                    source = "DSP",
+                    errorCode = err.javaClass.simpleName,
+                    message = "DynamicsProcessing apply failed: ${err.message.orEmpty()}"
+                )
                 val sessionId = currentSessionId
                 try {
                     dp.enabled = false
+                } catch (_: Throwable) {
+                }
+                try {
                     dp.release()
                 } catch (_: Throwable) {
                 }
                 dynamicsProcessing = null
                 limiterActiveFlag = false
                 if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
-                    legacyFallback = runCatching {
-                        SonoraAudioEffectsController().also { it.attachToSession(sessionId) }
-                    }.getOrNull()
-                    legacyFallback?.updateDsp(
-                        enabled = eqEnabled,
-                        newBandsDb = bandsDb,
-                        bassDb = bassBoostDb,
-                        trebleDb = trebleBoostDb,
-                        normalization = normalizationEnabled,
-                        preamp = preampDb
-                    )
+                    attachLegacyFallbackSafely(sessionId)
+                    try {
+                        legacyFallback?.updateDsp(
+                            enabled = eqEnabled,
+                            newBandsDb = bandsDb,
+                            bassDb = bassBoostDb,
+                            trebleDb = trebleBoostDb,
+                            normalization = normalizationEnabled,
+                            preamp = preampDb
+                        )
+                    } catch (fbErr: Throwable) {
+                        Log.w(TAG, "Legacy EQ update failed: ${fbErr.message}")
+                        PlaybackLogBuffer.log(
+                            source = "DSP",
+                            errorCode = fbErr.javaClass.simpleName,
+                            message = "Legacy EQ update failed: ${fbErr.message.orEmpty()}"
+                        )
+                    }
                 }
             }
             return
         }
 
         // Legacy fallback path
-        legacyFallback?.updateDsp(
-            enabled = eqEnabled,
-            newBandsDb = bandsDb,
-            bassDb = bassBoostDb,
-            trebleDb = trebleBoostDb,
-            normalization = normalizationEnabled,
-            preamp = preampDb
-        )
+        try {
+            legacyFallback?.updateDsp(
+                enabled = eqEnabled,
+                newBandsDb = bandsDb,
+                bassDb = bassBoostDb,
+                trebleDb = trebleBoostDb,
+                normalization = normalizationEnabled,
+                preamp = preampDb
+            )
+        } catch (err: Throwable) {
+            Log.w(TAG, "Legacy EQ apply failed: ${err.message}")
+            PlaybackLogBuffer.log(
+                source = "DSP",
+                errorCode = err.javaClass.simpleName,
+                message = "Legacy EQ apply failed: ${err.message.orEmpty()}"
+            )
+        }
         limiterActiveFlag = false
     }
 
@@ -208,11 +256,17 @@ class SonoraAudioDspEngine {
     fun release() {
         try {
             dynamicsProcessing?.enabled = false
+        } catch (_: Throwable) {
+        }
+        try {
             dynamicsProcessing?.release()
         } catch (_: Throwable) {
         }
         dynamicsProcessing = null
-        legacyFallback?.release()
+        try {
+            legacyFallback?.release()
+        } catch (_: Throwable) {
+        }
         legacyFallback = null
         limiterActiveFlag = false
         currentSessionId = C.AUDIO_SESSION_ID_UNSET

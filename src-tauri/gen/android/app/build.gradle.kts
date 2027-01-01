@@ -51,8 +51,8 @@ android {
         applicationId = "app.sonora.desktop"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1100
-        versionName = "1.1.0"
+        versionCode = 1101
+        versionName = "1.1.1"
 
         buildConfigField("String", "SUPABASE_URL", escapeBuildConfigString(supabaseUrl))
         buildConfigField("String", "SUPABASE_ANON_KEY", escapeBuildConfigString(supabaseAnonKey))

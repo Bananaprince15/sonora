@@ -9,7 +9,7 @@ import org.json.JSONObject
  * so playback issues can be diagnosed directly on-device without ADB.
  */
 object PlaybackLogBuffer {
-    private const val MAX_ENTRIES = 60
+    private const val MAX_ENTRIES = 120
 
     data class Entry(
         val timestampMs: Long,

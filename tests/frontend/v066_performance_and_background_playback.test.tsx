@@ -40,7 +40,8 @@ describe('SONORA v0.6.6 Background Playback & 120fps Performance', () => {
     expect(svc).toContain('serviceScope.launch(Dispatchers.IO)');
     expect(svc).not.toMatch(/serviceScope\.launch\s*\{/);
     expect(svc).toContain('handleAudioFocus = true');
-    expect(svc).toContain('handleAudioFocus = false');
+    expect(svc).toContain('activePlayer.playbackState != Player.STATE_IDLE');
+    expect(svc).toContain('activePlayer.playerError == null');
     expect(svc).toContain('setHandleAudioBecomingNoisy(true)');
     expect(svc).toContain('setWakeMode(C.WAKE_MODE_NETWORK)');
     expect(svc).toContain('activePlayer.playbackState != Player.STATE_ENDED');

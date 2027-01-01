@@ -485,6 +485,7 @@ fun SonoraApp(
                                 onApplyAutoSwitchEq = playbackViewModel::setAutoSwitchDeviceEq,
                                 onApplyPreferStudioMasters = playbackViewModel::setPreferStudioMasters,
                                 onApplySkipSponsorBlock = playbackViewModel::setSkipSponsorBlock,
+                                onResetPlaybackEngine = playbackViewModel::resetPlaybackEngine,
                                 onShowToast = ::showToast
                             )
                         }
