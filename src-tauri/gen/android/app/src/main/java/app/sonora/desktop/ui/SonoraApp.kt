@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -35,9 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,14 +67,18 @@ import app.sonora.desktop.IncomingLinkRouter
 import app.sonora.desktop.IncomingLinkTarget
 import app.sonora.desktop.SpotifyImporter
 import app.sonora.desktop.YouTubePlaylistPreview
+import app.sonora.desktop.data.ArtistCreditParser
 import app.sonora.desktop.data.NativeTrackItem
 import app.sonora.desktop.data.SonoraPreferences
 import app.sonora.desktop.data.SonoraSettingsSnapshot
+import app.sonora.desktop.ui.components.ArtistPickerSheet
 import app.sonora.desktop.ui.components.EqualizerSheet
 import app.sonora.desktop.ui.components.FocusMixerSheet
 import app.sonora.desktop.ui.components.LyricsOverlay
 import app.sonora.desktop.ui.components.QueueSheet
 import app.sonora.desktop.ui.components.SonoraFloatingBar
+import app.sonora.desktop.ui.components.SonoraToastController
+import app.sonora.desktop.ui.components.SonoraToastHost
 import app.sonora.desktop.ui.components.SpotifyImportSheet
 import app.sonora.desktop.ui.components.TrackActionSheet
 import app.sonora.desktop.ui.screens.AlbumDetailScreen
@@ -83,10 +92,14 @@ import app.sonora.desktop.ui.screens.PlaylistDetailScreen
 import app.sonora.desktop.ui.screens.SearchScreen
 import app.sonora.desktop.ui.screens.SettingsScreen
 import app.sonora.desktop.ui.theme.GroupedSurface
+import app.sonora.desktop.ui.theme.LocalAnimatedVisibilityScope
+import app.sonora.desktop.ui.theme.LocalReducedMotion
+import app.sonora.desktop.ui.theme.LocalSharedTransitionScope
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.OledBlack
 import app.sonora.desktop.ui.theme.SecondarySurface
 import app.sonora.desktop.ui.theme.SonoraTheme
+import app.sonora.desktop.ui.theme.isSystemReducedMotion
 import app.sonora.desktop.ui.theme.specularGlass
 import app.sonora.desktop.ui.theme.tabular
 import app.sonora.desktop.viewmodel.FriendsViewModel
@@ -97,9 +110,9 @@ import app.sonora.desktop.viewmodel.PlaybackViewModel
 import app.sonora.desktop.viewmodel.SearchViewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SonoraApp(
     onExitToBackground: () -> Unit,
@@ -112,6 +125,8 @@ fun SonoraApp(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val reducedMotion = remember(context) { isSystemReducedMotion(context) }
+    val toastController = remember(scope) { SonoraToastController(scope) }
     val settings by SonoraPreferences.settingsSnapshot(context).collectAsState(initial = SonoraSettingsSnapshot())
 
     val playbackState by playbackViewModel.uiState.collectAsState()
@@ -140,21 +155,38 @@ fun SonoraApp(
     var ytPlaylistPreview by remember { mutableStateOf<YouTubePlaylistPreview?>(null) }
     var actionTrack by remember { mutableStateOf<Pair<NativeTrackItem, String?>?>(null) }
     var friendPickerTrack by remember { mutableStateOf<NativeTrackItem?>(null) }
-    var toastText by remember { mutableStateOf<String?>(null) }
+    var artistPickerChoices by remember { mutableStateOf<Pair<List<String>, String?>?>(null) }
+    var searchFocusTrigger by remember { mutableIntStateOf(0) }
 
-    fun openArtist(artistKey: String) {
-        val clean = artistKey.trim()
-        if (clean.isNotEmpty()) {
-            navController.navigate("artist/${Uri.encode(clean)}")
+    fun navigateToArtist(artistName: String, dzId: String? = null, knownTrackTitle: String? = null) {
+        val clean = artistName.trim()
+        if (clean.isEmpty() && dzId.isNullOrBlank()) return
+        val encName = Uri.encode(clean.ifBlank { dzId.orEmpty() })
+        val encDz = Uri.encode(dzId.orEmpty())
+        val encTrack = Uri.encode(knownTrackTitle.orEmpty())
+        navController.navigate("artist/$encName?dzId=$encDz&track=$encTrack")
+    }
+
+    fun requestOpenArtist(rawCredit: String, knownTrackTitle: String? = null, directDzId: String? = null) {
+        if (!directDzId.isNullOrBlank()) {
+            navigateToArtist(rawCredit, dzId = directDzId, knownTrackTitle = knownTrackTitle)
+            return
+        }
+        val clean = rawCredit.trim()
+        if (clean.startsWith("dz:")) {
+            navigateToArtist("", dzId = clean.removePrefix("dz:"), knownTrackTitle = knownTrackTitle)
+            return
+        }
+        val split = ArtistCreditParser.splitArtists(clean)
+        when {
+            split.isEmpty() -> Unit
+            split.size == 1 -> navigateToArtist(split.first(), knownTrackTitle = knownTrackTitle)
+            else -> artistPickerChoices = split to knownTrackTitle
         }
     }
 
     fun showToast(msg: String) {
-        scope.launch {
-            toastText = msg
-            delay(2100L)
-            if (toastText == msg) toastText = null
-        }
+        toastController.show(msg)
     }
 
     fun handleSendToFriend(track: NativeTrackItem) {
@@ -191,7 +223,13 @@ fun SonoraApp(
 
     LaunchedEffect(Unit) {
         playbackViewModel.toastEvents.collect { msg ->
-            showToast(msg)
+            toastController.show(msg)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        playbackViewModel.richToastEvents.collect { evt ->
+            toastController.showEvent(evt)
         }
     }
 
@@ -290,6 +328,7 @@ fun SonoraApp(
     // Native Predictive Back Stack: modals -> Lyrics/Queue/EQ/Focus -> Now Playing -> NavHost -> Home -> background
     BackHandler {
         when {
+            artistPickerChoices != null -> artistPickerChoices = null
             friendPickerTrack != null -> friendPickerTrack = null
             actionTrack != null -> actionTrack = null
             ytPlaylistPreview != null -> ytPlaylistPreview = null
@@ -315,488 +354,535 @@ fun SonoraApp(
     }
 
     SonoraTheme(accent = settings.accentOption) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(OledBlack)
-        ) {
-            NavHost(
-                navController = navController,
-                startDestination = "home",
-                modifier = Modifier.fillMaxSize()
-            ) {
-                composable("home") {
-                    HomeScreen(
-                        state = homeState,
-                        activeTrackId = playbackState.currentTrack?.canonicalId,
-                        listState = homeListState,
-                        onRefresh = homeViewModel::refresh,
-                        onSelectRegion = homeViewModel::selectChartRegion,
-                        onOpenLibrary = { navController.navigate("library") { launchSingleTop = true } },
-                        onOpenFriends = { navController.navigate("friends") { launchSingleTop = true } },
-                        onOpenSettings = { navController.navigate("settings") { launchSingleTop = true } },
-                        onOpenAlbum = { alb ->
-                            navController.navigate("album/${Uri.encode(alb.collectionId)}")
-                        },
-                        onOpenMix = { catId ->
-                            navController.navigate("playlist/${Uri.encode("mix:$catId")}")
-                        },
-                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
-                        onTrackMore = { track -> actionTrack = track to null }
-                    )
-                }
-
-                composable("search") {
-                    SearchScreen(
-                        state = searchState,
-                        activeTrackId = playbackState.currentTrack?.canonicalId,
-                        onQueryChange = searchViewModel::onQueryChange,
-                        onSubmitQuery = searchViewModel::submitQuery,
-                        onRemoveRecent = searchViewModel::removeRecent,
-                        onClearRecents = searchViewModel::clearRecents,
-                        onOpenMix = { catId ->
-                            navController.navigate("playlist/${Uri.encode("mix:$catId")}")
-                        },
-                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
-                        onPlayNext = playbackViewModel::playNext,
-                        onAddToQueue = playbackViewModel::addToQueue,
-                        onTrackMore = { track -> actionTrack = track to null }
-                    )
-                }
-
-                composable("library") {
-                    LibraryScreen(
-                        state = libraryState,
-                        onOpenSmartList = { key ->
-                            navController.navigate("playlist/${Uri.encode(key)}")
-                        },
-                        onOpenPlaylist = { id ->
-                            navController.navigate("playlist/${Uri.encode(id)}")
-                        },
-                        onOpenSpotifyImport = {
-                            prefilledSpotifyUrl = null
-                            libraryViewModel.resetImportState()
-                            spotifyImportOpen = true
-                        },
-                        onCreatePlaylist = { name -> libraryViewModel.createPlaylist(name) },
-                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
-                        focusMixerActive = ambientState.isRunning,
-                        onOpenFocusMixer = { focusMixerOpen = true },
-                        onOpenArtist = ::openArtist,
-                        onOpenAlbum = { cid -> navController.navigate("album/${Uri.encode(cid)}") }
-                    )
-                }
-
-                composable("friends") {
-                    FriendsScreen(
-                        state = friendsState,
-                        currentTrack = playbackState.currentTrack,
-                        onBack = { navController.popBackStack() },
-                        onSaveHandle = friendsViewModel::saveHandle,
-                        onAddFriend = friendsViewModel::addFriendByCode,
-                        onRefresh = friendsViewModel::refreshFriends,
-                        onSendTrackToFriend = { code ->
-                            playbackState.currentTrack?.let { tr ->
-                                friendsViewModel.sendTrackToFriend(code, tr, ::showToast)
-                            }
-                        },
-                        onStartOrJoinJam = { code ->
-                            friendsViewModel.startOrJoinJam(
-                                roomCode = code,
-                                getLocalPositionMs = playbackViewModel::getLatestPositionMs,
-                                onSeekToRemote = playbackViewModel::seekTo,
-                                onPlayRemoteTrack = playbackViewModel::playTrack
-                            )
-                        },
-                        onLeaveJam = friendsViewModel::leaveJam
-                    )
-                }
-
-                composable("settings") {
-                    SettingsScreen(
-                        limiterActive = playbackState.limiterActive,
-                        onBack = { navController.popBackStack() },
-                        onOpenEqualizer = { eqOpen = true },
-                        onOpenSpotifyImport = {
-                            prefilledSpotifyUrl = null
-                            libraryViewModel.resetImportState()
-                            spotifyImportOpen = true
-                        },
-                        onOpenLicenses = { navController.navigate("licenses") { launchSingleTop = true } },
-                        onApplyCrossfade = playbackViewModel::setCrossfadeSec,
-                        onApplyNormalization = playbackViewModel::setNormalization,
-                        onApplyGapless = playbackViewModel::setGaplessEnabled,
-                        onApplySkipSilence = playbackViewModel::setSkipSilence,
-                        onApplyAutoplay = playbackViewModel::setAutoplayEnabled,
-                        onApplyUsbBitPerfect = playbackViewModel::setUsbBitPerfect,
-                        onApplyAutoSwitchEq = playbackViewModel::setAutoSwitchDeviceEq,
-                        onApplyPreferStudioMasters = playbackViewModel::setPreferStudioMasters,
-                        onApplySkipSponsorBlock = playbackViewModel::setSkipSponsorBlock,
-                        onShowToast = ::showToast
-                    )
-                }
-
-                composable("licenses") {
-                    LicensesScreen(onBack = { navController.popBackStack() })
-                }
-
-                composable(
-                    route = "album/{collectionId}",
-                    arguments = listOf(navArgument("collectionId") { type = NavType.StringType })
-                ) { entry ->
-                    val cid = entry.arguments?.getString("collectionId").orEmpty()
-                    AlbumDetailScreen(
-                        collectionId = Uri.decode(cid),
-                        activeTrackId = playbackState.currentTrack?.canonicalId,
-                        onBack = { navController.popBackStack() },
-                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
-                        onPlayNext = playbackViewModel::playNext,
-                        onAddToQueue = playbackViewModel::addToQueue,
-                        onTrackMore = { track -> actionTrack = track to null },
-                        onOpenArtist = ::openArtist
-                    )
-                }
-
-                composable(
-                    route = "artist/{artistKey}",
-                    arguments = listOf(navArgument("artistKey") { type = NavType.StringType })
-                ) { entry ->
-                    val rawKey = entry.arguments?.getString("artistKey").orEmpty()
-                    ArtistDetailScreen(
-                        artistKey = Uri.decode(rawKey),
-                        activeTrackId = playbackState.currentTrack?.canonicalId,
-                        onBack = { navController.popBackStack() },
-                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
-                        onPlayNext = playbackViewModel::playNext,
-                        onAddToQueue = playbackViewModel::addToQueue,
-                        onTrackMore = { track -> actionTrack = track to null },
-                        onOpenAlbum = { cid -> navController.navigate("album/${Uri.encode(cid)}") },
-                        onOpenArtist = ::openArtist,
-                        onShowToast = ::showToast
-                    )
-                }
-
-                composable(
-                    route = "playlist/{playlistId}",
-                    arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
-                ) { entry ->
-                    val pid = entry.arguments?.getString("playlistId").orEmpty()
-                    PlaylistDetailScreen(
-                        routeKey = Uri.decode(pid),
-                        libraryState = libraryState,
-                        libraryViewModel = libraryViewModel,
-                        activeTrackId = playbackState.currentTrack?.canonicalId,
-                        onBack = { navController.popBackStack() },
-                        onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
-                        onPlayNext = playbackViewModel::playNext,
-                        onAddToQueue = playbackViewModel::addToQueue,
-                        onTrackMore = { track, currentPlId -> actionTrack = track to currentPlId }
-                    )
-                }
-            }
-
-            // Single-row Floating Spatial Chrome
-            SonoraFloatingBar(
-                playbackState = playbackState,
-                isOnHome = currentRoute == "home",
-                isOnSearch = currentRoute == "search",
-                onHomeClick = {
-                    if (currentRoute == "home") {
-                        scope.launch { homeListState.animateScrollToItem(0) }
-                    } else {
-                        navController.navigate("home") {
-                            popUpTo("home") { inclusive = false }
-                            launchSingleTop = true
-                        }
-                    }
-                },
-                onSearchClick = {
-                    if (currentRoute != "search") {
-                        navController.navigate("search") { launchSingleTop = true }
-                    }
-                },
-                onMiniPlayerClick = { nowPlayingOpen = true },
-                onPlayPauseClick = playbackViewModel::togglePlayPause,
-                onSkipNext = playbackViewModel::skipNext,
-                onSkipPrevious = playbackViewModel::skipPrevious,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-
-            // Full-Screen Gesture-Driven Now Playing Sheet
-            AnimatedVisibility(
-                visible = nowPlayingOpen,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-            ) {
-                NowPlayingScreen(
-                    state = playbackState,
-                    positionMsFlow = playbackViewModel.positionMs,
-                    sponsorSkipEvents = playbackViewModel.sponsorSkipEvents,
-                    lyricsState = lyricsState,
-                    playlists = libraryState.playlists,
-                    motionEnabled = settings.motionAndTiltEffects,
-                    overlayActive = lyricsOpen || queueOpen || eqOpen || focusMixerOpen,
-                    onDismiss = { nowPlayingOpen = false },
-                    onPlayPause = playbackViewModel::togglePlayPause,
-                    onSkipNext = playbackViewModel::skipNext,
-                    onSkipPrevious = playbackViewModel::skipPrevious,
-                    onSeek = playbackViewModel::seekTo,
-                    onSeekByDelta = playbackViewModel::seekByDelta,
-                    onUndoSponsorSkip = playbackViewModel::undoSponsorSkip,
-                    onToggleShuffle = playbackViewModel::toggleShuffle,
-                    onCycleRepeat = playbackViewModel::cycleRepeat,
-                    onToggleLike = playbackViewModel::toggleLike,
-                    onTogglePin = playbackViewModel::togglePin,
-                    onAddToQueue = playbackViewModel::addToQueue,
-                    onDownload = playbackViewModel::downloadTrack,
-                    onAddToPlaylist = { plId, tr ->
-                        libraryViewModel.addTrackToPlaylist(plId, tr)
-                        showToast("Added to playlist")
-                    },
-                    onGoToAlbum = { cid ->
-                        nowPlayingOpen = false
-                        navController.navigate("album/${Uri.encode(cid)}")
-                    },
-                    onGoToArtist = { artistKey ->
-                        nowPlayingOpen = false
-                        openArtist(artistKey)
-                    },
-                    onOpenFocusMixer = { focusMixerOpen = true },
-                    onOpenLyrics = { lyricsOpen = true },
-                    onOpenEqualizer = { eqOpen = true },
-                    onOpenQueue = { queueOpen = true },
-                    onSetSleepTimerMinutes = playbackViewModel::setSleepTimerMinutes,
-                    onRequestAudioVersions = playbackViewModel::loadAudioVersionCandidates,
-                    onSelectAudioVersion = playbackViewModel::selectAudioVersion,
-                    onResetAudioVersion = playbackViewModel::resetAudioVersionOverride,
-                    onClearAudioVersions = playbackViewModel::clearAudioVersionCandidates,
-                    onSendToFriend = ::handleSendToFriend,
-                    onShare = ::handleShareTrack
-                )
-            }
-
-            // 60-120fps Synced Lyrics Overlay
-            AnimatedVisibility(
-                visible = lyricsOpen,
-                enter = fadeIn() + slideInVertically(initialOffsetY = { it / 6 }),
-                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 6 })
-            ) {
-                LyricsOverlay(
-                    track = playbackState.currentTrack ?: playbackState.lastPlayedTrack,
-                    isPlaying = playbackState.isPlaying,
-                    lyricsState = lyricsState,
-                    positionMsFlow = playbackViewModel.positionMs,
-                    motionEnabled = settings.motionAndTiltEffects,
-                    onClose = { lyricsOpen = false },
-                    onSeek = playbackViewModel::seekTo,
-                    onPlayPause = playbackViewModel::togglePlayPause,
-                    onToggleTranslate = lyricsViewModel::toggleTranslate,
-                    onTogglePronunciation = lyricsViewModel::togglePronunciation,
-                    onAdjustOffset = lyricsViewModel::adjustOffset,
-                    onRefresh = lyricsViewModel::refreshLyrics,
-                    playbackSpeed = playbackState.playbackSpeed,
-                    onShowToast = ::showToast
-                )
-            }
-
-            if (queueOpen) {
-                QueueSheet(
-                    state = playbackState,
-                    onDismiss = { queueOpen = false },
-                    onPlayQueueIndex = { idx -> playbackViewModel.playQueue(playbackState.queue, idx, true) },
-                    onPlayHistoryTrack = { tr -> playbackViewModel.playTrack(tr) },
-                    onMoveQueueItem = playbackViewModel::moveQueueItem,
-                    onRemoveQueueItem = playbackViewModel::removeFromQueue,
-                    onPromoteToNext = playbackViewModel::promoteQueueItemToNext,
-                    onToggleShuffle = playbackViewModel::toggleShuffle,
-                    onCycleRepeat = playbackViewModel::cycleRepeat,
-                    onToggleAutoplay = { playbackViewModel.setAutoplayEnabled(!playbackState.autoplayEnabled) },
-                    onClearQueue = playbackViewModel::clearQueueWithUndo,
-                    onUndoClear = playbackViewModel::restoreClearedQueue,
-                    onSaveQueueAsPlaylist = { name ->
-                        libraryViewModel.saveTracksAsPlaylist(name, playbackState.queue) {
-                            showToast("Saved \"$name\"")
-                        }
-                    }
-                )
-            }
-
-            if (eqOpen) {
-                EqualizerSheet(
-                    eqState = playbackState.eqState,
-                    onDismiss = { eqOpen = false },
-                    onUpdateEq = playbackViewModel::applyDspState,
-                    onSelectPreset = playbackViewModel::selectEqPreset,
-                    onToggleAutoSwitchByDevice = playbackViewModel::setAutoSwitchDeviceEq,
-                    playbackSpeed = playbackState.playbackSpeed,
-                    playbackPitch = playbackState.playbackPitch,
-                    lockPitch = playbackState.lockPitch,
-                    stereoBalance = playbackState.stereoBalance,
-                    monoDownmix = playbackState.monoDownmix,
-                    onSetSpeedAndPitch = playbackViewModel::setPlaybackSpeedAndPitch,
-                    onResetSpeedAndPitch = playbackViewModel::resetSpeedAndPitch,
-                    onSetStereoBalance = playbackViewModel::setStereoBalance,
-                    onSetMonoDownmix = playbackViewModel::setMonoDownmix
-                )
-            }
-
-            if (focusMixerOpen) {
-                FocusMixerSheet(
-                    state = ambientState,
-                    onUpdateLevels = playbackViewModel::updateAmbientMixer,
-                    onToggleSoloPlayPause = playbackViewModel::toggleSoloFocusPlayPause,
-                    onStopAll = playbackViewModel::stopAmbientMixer,
-                    onSetTimerMinutes = playbackViewModel::setAmbientFocusTimerMinutes,
-                    onDismiss = { focusMixerOpen = false }
-                )
-            }
-
-            if (spotifyImportOpen) {
-                SpotifyImportSheet(
-                    state = importState,
-                    onDismiss = {
-                        spotifyImportOpen = false
-                        prefilledSpotifyUrl = null
-                        libraryViewModel.resetImportState()
-                    },
-                    onImportLink = libraryViewModel::importSpotifyLink,
-                    onPickCsvUri = libraryViewModel::parseSpotifyCsvUri,
-                    onParseCsvText = libraryViewModel::parseSpotifyCsvText,
-                    onSaveImport = { name, dest ->
-                        libraryViewModel.saveSpotifyImport(name, dest)
-                        spotifyImportOpen = false
-                        prefilledSpotifyUrl = null
-                        showToast("Imported to Library")
-                    },
-                    onBackToInput = libraryViewModel::clearImportPreview,
-                    initialLinkUrl = prefilledSpotifyUrl
-                )
-            }
-
-            ytPlaylistPreview?.let { preview ->
-                YouTubePlaylistPreviewSheet(
-                    preview = preview,
-                    onDismiss = { ytPlaylistPreview = null },
-                    onPlayAll = {
-                        playbackViewModel.playQueue(preview.tracks, 0, true)
-                        ytPlaylistPreview = null
-                        nowPlayingOpen = true
-                    },
-                    onSavePlaylist = {
-                        libraryViewModel.saveTracksAsPlaylist(preview.title, preview.tracks) {
-                            showToast("Saved \"${preview.title}\"")
-                        }
-                        ytPlaylistPreview = null
-                    }
-                )
-            }
-
-            actionTrack?.let { (track, currentPlId) ->
-                TrackActionSheet(
-                    track = track,
-                    isLiked = track.canonicalId in playbackState.likedIds,
-                    isPinned = track.canonicalId in playbackState.pinnedIds,
-                    playlists = libraryState.playlists,
-                    onDismiss = { actionTrack = null },
-                    onPlayNext = { playbackViewModel.playNext(track) },
-                    onAddToQueue = { playbackViewModel.addToQueue(track) },
-                    onToggleLike = { playbackViewModel.toggleLike(track) },
-                    onTogglePin = { playbackViewModel.togglePin(track) },
-                    onDownload = { playbackViewModel.downloadTrack(track) },
-                    onAddToPlaylist = { plId ->
-                        libraryViewModel.addTrackToPlaylist(plId, track)
-                        showToast("Added to playlist")
-                    },
-                    onGoToAlbum = track.collectionId?.takeIf { it.isNotBlank() }?.let { cid ->
-                        { navController.navigate("album/${Uri.encode(cid)}") }
-                    },
-                    onGoToArtist = track.artist.takeIf { it.isNotBlank() }?.let { art ->
-                        { openArtist(art) }
-                    },
-                    onSendToFriend = { handleSendToFriend(track) },
-                    onShare = { handleShareTrack(track) },
-                    onRemoveFromCurrentPlaylist = currentPlId?.let { plId ->
-                        { libraryViewModel.removeTrackFromPlaylist(plId, track.canonicalId) }
-                    }
-                )
-            }
-
-            friendPickerTrack?.let { tr ->
-                AlertDialog(
-                    onDismissRequest = { friendPickerTrack = null },
-                    containerColor = SecondarySurface,
-                    title = { Text("Send \"${tr.title}\" to", style = MaterialTheme.typography.titleMedium) },
-                    text = {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            friendsState.friends.forEach { friend ->
-                                Text(
-                                    text = "@${friend.handle}",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            friendsViewModel.sendTrackToFriend(friend.friendCode, tr, ::showToast)
-                                            friendPickerTrack = null
-                                        }
-                                        .padding(vertical = 12.dp)
-                                )
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { friendPickerTrack = null }) {
-                            Text("Cancel")
-                        }
-                    }
-                )
-            }
-
-            // Non-blocking top status pill while resolving incoming shared links
-            AnimatedVisibility(
-                visible = incomingStatusText != null,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 56.dp, start = 24.dp, end = 24.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .specularGlass(RoundedCornerShape(14.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = LocalSonoraColors.current.accent
-                    )
-                    Text(
-                        text = incomingStatusText.orEmpty(),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-
-            // Quiet Toast Banner (kept above modals)
-            AnimatedVisibility(
-                visible = toastText != null && incomingStatusText == null,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+        SharedTransitionLayout {
+            CompositionLocalProvider(
+                LocalSharedTransitionScope provides this,
+                LocalReducedMotion provides reducedMotion
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SecondarySurface)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .fillMaxSize()
+                        .background(OledBlack)
                 ) {
-                    Text(
-                        text = toastText.orEmpty(),
-                        style = MaterialTheme.typography.labelLarge
+                    NavHost(
+                        navController = navController,
+                        startDestination = "home",
+                        enterTransition = { fadeIn(tween(if (reducedMotion) 120 else 220)) },
+                        exitTransition = { fadeOut(tween(if (reducedMotion) 120 else 220)) },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        composable("home") {
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                HomeScreen(
+                                    state = homeState,
+                                    activeTrackId = playbackState.currentTrack?.canonicalId,
+                                    listState = homeListState,
+                                    onRefresh = homeViewModel::refresh,
+                                    onSelectRegion = homeViewModel::selectChartRegion,
+                                    onOpenLibrary = { navController.navigate("library") { launchSingleTop = true } },
+                                    onOpenFriends = { navController.navigate("friends") { launchSingleTop = true } },
+                                    onOpenSettings = { navController.navigate("settings") { launchSingleTop = true } },
+                                    onOpenAlbum = { alb ->
+                                        navController.navigate("album/${Uri.encode(alb.collectionId)}")
+                                    },
+                                    onOpenMix = { catId ->
+                                        navController.navigate("playlist/${Uri.encode("mix:$catId")}")
+                                    },
+                                    onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                                    onTrackMore = { track -> actionTrack = track to null }
+                                )
+                            }
+                        }
+
+                        composable("search") {
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                SearchScreen(
+                                    state = searchState,
+                                    activeTrackId = playbackState.currentTrack?.canonicalId,
+                                    onQueryChange = searchViewModel::onQueryChange,
+                                    onSubmitQuery = searchViewModel::submitQuery,
+                                    onRemoveRecent = searchViewModel::removeRecent,
+                                    onClearRecents = searchViewModel::clearRecents,
+                                    onOpenMix = { catId ->
+                                        navController.navigate("playlist/${Uri.encode("mix:$catId")}")
+                                    },
+                                    onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                                    onPlayNext = playbackViewModel::playNext,
+                                    onAddToQueue = playbackViewModel::addToQueue,
+                                    onTrackMore = { track -> actionTrack = track to null },
+                                    focusTrigger = searchFocusTrigger
+                                )
+                            }
+                        }
+
+                        composable("library") {
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                LibraryScreen(
+                                    state = libraryState,
+                                    onOpenSmartList = { key ->
+                                        navController.navigate("playlist/${Uri.encode(key)}")
+                                    },
+                                    onOpenPlaylist = { id ->
+                                        navController.navigate("playlist/${Uri.encode(id)}")
+                                    },
+                                    onOpenSpotifyImport = {
+                                        prefilledSpotifyUrl = null
+                                        libraryViewModel.resetImportState()
+                                        spotifyImportOpen = true
+                                    },
+                                    onCreatePlaylist = { name -> libraryViewModel.createPlaylist(name) },
+                                    onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                                    focusMixerActive = ambientState.isRunning,
+                                    onOpenFocusMixer = { focusMixerOpen = true },
+                                    onOpenArtist = { key -> requestOpenArtist(key) },
+                                    onOpenAlbum = { cid -> navController.navigate("album/${Uri.encode(cid)}") }
+                                )
+                            }
+                        }
+
+                        composable("friends") {
+                            FriendsScreen(
+                                state = friendsState,
+                                currentTrack = playbackState.currentTrack,
+                                onBack = { navController.popBackStack() },
+                                onSaveHandle = friendsViewModel::saveHandle,
+                                onAddFriend = friendsViewModel::addFriendByCode,
+                                onRefresh = friendsViewModel::refreshFriends,
+                                onSendTrackToFriend = { code ->
+                                    playbackState.currentTrack?.let { tr ->
+                                        friendsViewModel.sendTrackToFriend(code, tr, ::showToast)
+                                    }
+                                },
+                                onStartOrJoinJam = { code ->
+                                    friendsViewModel.startOrJoinJam(
+                                        roomCode = code,
+                                        getLocalPositionMs = playbackViewModel::getLatestPositionMs,
+                                        onSeekToRemote = playbackViewModel::seekTo,
+                                        onPlayRemoteTrack = playbackViewModel::playTrack
+                                    )
+                                },
+                                onLeaveJam = friendsViewModel::leaveJam
+                            )
+                        }
+
+                        composable("settings") {
+                            SettingsScreen(
+                                limiterActive = playbackState.limiterActive,
+                                onBack = { navController.popBackStack() },
+                                onOpenEqualizer = { eqOpen = true },
+                                onOpenSpotifyImport = {
+                                    prefilledSpotifyUrl = null
+                                    libraryViewModel.resetImportState()
+                                    spotifyImportOpen = true
+                                },
+                                onOpenLicenses = { navController.navigate("licenses") { launchSingleTop = true } },
+                                onApplyCrossfade = playbackViewModel::setCrossfadeSec,
+                                onApplyNormalization = playbackViewModel::setNormalization,
+                                onApplyGapless = playbackViewModel::setGaplessEnabled,
+                                onApplySkipSilence = playbackViewModel::setSkipSilence,
+                                onApplyAutoplay = playbackViewModel::setAutoplayEnabled,
+                                onApplyUsbBitPerfect = playbackViewModel::setUsbBitPerfect,
+                                onApplyAutoSwitchEq = playbackViewModel::setAutoSwitchDeviceEq,
+                                onApplyPreferStudioMasters = playbackViewModel::setPreferStudioMasters,
+                                onApplySkipSponsorBlock = playbackViewModel::setSkipSponsorBlock,
+                                onShowToast = ::showToast
+                            )
+                        }
+
+                        composable("licenses") {
+                            LicensesScreen(onBack = { navController.popBackStack() })
+                        }
+
+                        composable(
+                            route = "album/{collectionId}",
+                            arguments = listOf(navArgument("collectionId") { type = NavType.StringType })
+                        ) { entry ->
+                            val cid = entry.arguments?.getString("collectionId").orEmpty()
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                AlbumDetailScreen(
+                                    collectionId = Uri.decode(cid),
+                                    activeTrackId = playbackState.currentTrack?.canonicalId,
+                                    onBack = { navController.popBackStack() },
+                                    onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                                    onPlayNext = playbackViewModel::playNext,
+                                    onAddToQueue = playbackViewModel::addToQueue,
+                                    onTrackMore = { track -> actionTrack = track to null },
+                                    onOpenArtist = { credit -> requestOpenArtist(credit) }
+                                )
+                            }
+                        }
+
+                        composable(
+                            route = "artist/{artistName}?dzId={dzId}&track={track}",
+                            arguments = listOf(
+                                navArgument("artistName") { type = NavType.StringType },
+                                navArgument("dzId") { type = NavType.StringType; defaultValue = "" },
+                                navArgument("track") { type = NavType.StringType; defaultValue = "" }
+                            )
+                        ) { entry ->
+                            val rawName = Uri.decode(entry.arguments?.getString("artistName").orEmpty())
+                            val dzId = Uri.decode(entry.arguments?.getString("dzId").orEmpty()).takeIf { it.isNotBlank() }
+                            val trackHint = Uri.decode(entry.arguments?.getString("track").orEmpty()).takeIf { it.isNotBlank() }
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                ArtistDetailScreen(
+                                    artistName = rawName,
+                                    deezerArtistId = dzId,
+                                    knownTrackTitle = trackHint,
+                                    activeTrackId = playbackState.currentTrack?.canonicalId,
+                                    onBack = { navController.popBackStack() },
+                                    onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                                    onPlayNext = playbackViewModel::playNext,
+                                    onAddToQueue = playbackViewModel::addToQueue,
+                                    onTrackMore = { track -> actionTrack = track to null },
+                                    onOpenAlbum = { cid -> navController.navigate("album/${Uri.encode(cid)}") },
+                                    onOpenArtist = { name, nextDzId -> requestOpenArtist(name, directDzId = nextDzId) },
+                                    onShowToast = ::showToast
+                                )
+                            }
+                        }
+
+                        composable(
+                            route = "playlist/{playlistId}",
+                            arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
+                        ) { entry ->
+                            val pid = entry.arguments?.getString("playlistId").orEmpty()
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                PlaylistDetailScreen(
+                                    routeKey = Uri.decode(pid),
+                                    libraryState = libraryState,
+                                    libraryViewModel = libraryViewModel,
+                                    activeTrackId = playbackState.currentTrack?.canonicalId,
+                                    onBack = { navController.popBackStack() },
+                                    onPlayTracks = { list, idx -> playbackViewModel.playQueue(list, idx, true) },
+                                    onPlayNext = playbackViewModel::playNext,
+                                    onAddToQueue = playbackViewModel::addToQueue,
+                                    onTrackMore = { track, currentPlId -> actionTrack = track to currentPlId }
+                                )
+                            }
+                        }
+                    }
+
+                    // Single-row Floating Spatial Chrome (shared artwork bounds into Now Playing)
+                    AnimatedVisibility(
+                        visible = !nowPlayingOpen,
+                        enter = fadeIn(tween(if (reducedMotion) 120 else 180)),
+                        exit = fadeOut(tween(if (reducedMotion) 120 else 180)),
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    ) {
+                        CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                            SonoraFloatingBar(
+                                playbackState = playbackState,
+                                isOnHome = currentRoute == "home",
+                                isOnSearch = currentRoute == "search",
+                                onHomeClick = {
+                                    if (currentRoute == "home") {
+                                        scope.launch { homeListState.animateScrollToItem(0) }
+                                    } else {
+                                        navController.navigate("home") {
+                                            popUpTo("home") { inclusive = false }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onSearchClick = {
+                                    if (currentRoute == "search") {
+                                        searchFocusTrigger++
+                                    } else {
+                                        navController.navigate("search") { launchSingleTop = true }
+                                    }
+                                },
+                                onMiniPlayerClick = { nowPlayingOpen = true },
+                                onPlayPauseClick = playbackViewModel::togglePlayPause,
+                                onSkipNext = playbackViewModel::skipNext,
+                                onSkipPrevious = playbackViewModel::skipPrevious
+                            )
+                        }
+                    }
+
+                    // Full-Screen Gesture-Driven Now Playing Sheet
+                    AnimatedVisibility(
+                        visible = nowPlayingOpen,
+                        enter = if (reducedMotion) fadeIn(tween(120)) else slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                        exit = if (reducedMotion) fadeOut(tween(120)) else slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                    ) {
+                        CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                            NowPlayingScreen(
+                                state = playbackState,
+                                positionMsFlow = playbackViewModel.positionMs,
+                                sponsorSkipEvents = playbackViewModel.sponsorSkipEvents,
+                                lyricsState = lyricsState,
+                                playlists = libraryState.playlists,
+                                motionEnabled = settings.motionAndTiltEffects && !reducedMotion,
+                                overlayActive = lyricsOpen || queueOpen || eqOpen || focusMixerOpen,
+                                onDismiss = { nowPlayingOpen = false },
+                                onPlayPause = playbackViewModel::togglePlayPause,
+                                onSkipNext = playbackViewModel::skipNext,
+                                onSkipPrevious = playbackViewModel::skipPrevious,
+                                onSeek = playbackViewModel::seekTo,
+                                onSeekByDelta = playbackViewModel::seekByDelta,
+                                onUndoSponsorSkip = playbackViewModel::undoSponsorSkip,
+                                onToggleShuffle = playbackViewModel::toggleShuffle,
+                                onCycleRepeat = playbackViewModel::cycleRepeat,
+                                onToggleLike = playbackViewModel::toggleLike,
+                                onTogglePin = playbackViewModel::togglePin,
+                                onAddToQueue = playbackViewModel::addToQueue,
+                                onDownload = playbackViewModel::downloadTrack,
+                                onAddToPlaylist = { plId, tr ->
+                                    libraryViewModel.addTrackToPlaylist(plId, tr)
+                                    showToast("Added to playlist")
+                                },
+                                onGoToAlbum = { cid ->
+                                    nowPlayingOpen = false
+                                    navController.navigate("album/${Uri.encode(cid)}")
+                                },
+                                onGoToArtist = { artistName, knownTrack ->
+                                    nowPlayingOpen = false
+                                    requestOpenArtist(artistName, knownTrackTitle = knownTrack)
+                                },
+                                onOpenFocusMixer = { focusMixerOpen = true },
+                                onOpenLyrics = { lyricsOpen = true },
+                                onOpenEqualizer = { eqOpen = true },
+                                onOpenQueue = { queueOpen = true },
+                                onSetSleepTimerMinutes = playbackViewModel::setSleepTimerMinutes,
+                                onRequestAudioVersions = playbackViewModel::loadAudioVersionCandidates,
+                                onSelectAudioVersion = playbackViewModel::selectAudioVersion,
+                                onResetAudioVersion = playbackViewModel::resetAudioVersionOverride,
+                                onClearAudioVersions = playbackViewModel::clearAudioVersionCandidates,
+                                onSendToFriend = ::handleSendToFriend,
+                                onShare = ::handleShareTrack
+                            )
+                        }
+                    }
+
+                    // 60-120fps Synced Lyrics Overlay
+                    AnimatedVisibility(
+                        visible = lyricsOpen,
+                        enter = if (reducedMotion) fadeIn(tween(120)) else fadeIn() + slideInVertically(initialOffsetY = { it / 6 }),
+                        exit = if (reducedMotion) fadeOut(tween(120)) else fadeOut() + slideOutVertically(targetOffsetY = { it / 6 })
+                    ) {
+                        LyricsOverlay(
+                            track = playbackState.currentTrack ?: playbackState.lastPlayedTrack,
+                            isPlaying = playbackState.isPlaying,
+                            lyricsState = lyricsState,
+                            positionMsFlow = playbackViewModel.positionMs,
+                            motionEnabled = settings.motionAndTiltEffects && !reducedMotion,
+                            onClose = { lyricsOpen = false },
+                            onSeek = playbackViewModel::seekTo,
+                            onPlayPause = playbackViewModel::togglePlayPause,
+                            onToggleTranslate = lyricsViewModel::toggleTranslate,
+                            onTogglePronunciation = lyricsViewModel::togglePronunciation,
+                            onAdjustOffset = lyricsViewModel::adjustOffset,
+                            onRefresh = lyricsViewModel::refreshLyrics,
+                            playbackSpeed = playbackState.playbackSpeed,
+                            onShowToast = ::showToast
+                        )
+                    }
+
+                    if (queueOpen) {
+                        QueueSheet(
+                            state = playbackState,
+                            onDismiss = { queueOpen = false },
+                            onPlayQueueIndex = { idx -> playbackViewModel.playQueue(playbackState.queue, idx, true) },
+                            onPlayHistoryTrack = { tr -> playbackViewModel.playTrack(tr) },
+                            onMoveQueueItem = playbackViewModel::moveQueueItem,
+                            onRemoveQueueItem = playbackViewModel::removeFromQueue,
+                            onPromoteToNext = playbackViewModel::promoteQueueItemToNext,
+                            onToggleShuffle = playbackViewModel::toggleShuffle,
+                            onCycleRepeat = playbackViewModel::cycleRepeat,
+                            onToggleAutoplay = { playbackViewModel.setAutoplayEnabled(!playbackState.autoplayEnabled) },
+                            onClearQueue = playbackViewModel::clearQueueWithUndo,
+                            onUndoClear = playbackViewModel::restoreClearedQueue,
+                            onSaveQueueAsPlaylist = { name ->
+                                libraryViewModel.saveTracksAsPlaylist(name, playbackState.queue) {
+                                    showToast("Saved \"$name\"")
+                                }
+                            }
+                        )
+                    }
+
+                    if (eqOpen) {
+                        EqualizerSheet(
+                            eqState = playbackState.eqState,
+                            onDismiss = { eqOpen = false },
+                            onUpdateEq = playbackViewModel::applyDspState,
+                            onSelectPreset = playbackViewModel::selectEqPreset,
+                            onToggleAutoSwitchByDevice = playbackViewModel::setAutoSwitchDeviceEq,
+                            playbackSpeed = playbackState.playbackSpeed,
+                            playbackPitch = playbackState.playbackPitch,
+                            lockPitch = playbackState.lockPitch,
+                            stereoBalance = playbackState.stereoBalance,
+                            monoDownmix = playbackState.monoDownmix,
+                            onSetSpeedAndPitch = playbackViewModel::setPlaybackSpeedAndPitch,
+                            onResetSpeedAndPitch = playbackViewModel::resetSpeedAndPitch,
+                            onSetStereoBalance = playbackViewModel::setStereoBalance,
+                            onSetMonoDownmix = playbackViewModel::setMonoDownmix
+                        )
+                    }
+
+                    if (focusMixerOpen) {
+                        FocusMixerSheet(
+                            state = ambientState,
+                            onUpdateLevels = playbackViewModel::updateAmbientMixer,
+                            onToggleSoloPlayPause = playbackViewModel::toggleSoloFocusPlayPause,
+                            onStopAll = playbackViewModel::stopAmbientMixer,
+                            onSetTimerMinutes = playbackViewModel::setAmbientFocusTimerMinutes,
+                            onDismiss = { focusMixerOpen = false }
+                        )
+                    }
+
+                    if (spotifyImportOpen) {
+                        SpotifyImportSheet(
+                            state = importState,
+                            onDismiss = {
+                                spotifyImportOpen = false
+                                prefilledSpotifyUrl = null
+                                libraryViewModel.resetImportState()
+                            },
+                            onImportLink = libraryViewModel::importSpotifyLink,
+                            onPickCsvUri = libraryViewModel::parseSpotifyCsvUri,
+                            onParseCsvText = libraryViewModel::parseSpotifyCsvText,
+                            onSaveImport = { name, dest ->
+                                libraryViewModel.saveSpotifyImport(name, dest)
+                                spotifyImportOpen = false
+                                prefilledSpotifyUrl = null
+                                showToast("Imported to Library")
+                            },
+                            onBackToInput = libraryViewModel::clearImportPreview,
+                            initialLinkUrl = prefilledSpotifyUrl
+                        )
+                    }
+
+                    artistPickerChoices?.let { (artists, knownTrack) ->
+                        ArtistPickerSheet(
+                            artists = artists,
+                            onSelect = { name, dzId ->
+                                artistPickerChoices = null
+                                navigateToArtist(name, dzId = dzId, knownTrackTitle = knownTrack)
+                            },
+                            onDismiss = { artistPickerChoices = null }
+                        )
+                    }
+
+                    ytPlaylistPreview?.let { preview ->
+                        YouTubePlaylistPreviewSheet(
+                            preview = preview,
+                            onDismiss = { ytPlaylistPreview = null },
+                            onPlayAll = {
+                                playbackViewModel.playQueue(preview.tracks, 0, true)
+                                ytPlaylistPreview = null
+                                nowPlayingOpen = true
+                            },
+                            onSavePlaylist = {
+                                libraryViewModel.saveTracksAsPlaylist(preview.title, preview.tracks) {
+                                    showToast("Saved \"${preview.title}\"")
+                                }
+                                ytPlaylistPreview = null
+                            }
+                        )
+                    }
+
+                    actionTrack?.let { (track, currentPlId) ->
+                        TrackActionSheet(
+                            track = track,
+                            isLiked = track.canonicalId in playbackState.likedIds,
+                            isPinned = track.canonicalId in playbackState.pinnedIds,
+                            playlists = libraryState.playlists,
+                            onDismiss = { actionTrack = null },
+                            onPlayNext = { playbackViewModel.playNext(track) },
+                            onAddToQueue = { playbackViewModel.addToQueue(track) },
+                            onToggleLike = { playbackViewModel.toggleLike(track) },
+                            onTogglePin = { playbackViewModel.togglePin(track) },
+                            onDownload = { playbackViewModel.downloadTrack(track) },
+                            onAddToPlaylist = { plId ->
+                                libraryViewModel.addTrackToPlaylist(plId, track)
+                                showToast("Added to playlist")
+                            },
+                            onGoToAlbum = track.collectionId?.takeIf { it.isNotBlank() }?.let { cid ->
+                                { navController.navigate("album/${Uri.encode(cid)}") }
+                            },
+                            onGoToArtist = track.artist.takeIf { it.isNotBlank() }?.let { art ->
+                                { requestOpenArtist(art, knownTrackTitle = track.title) }
+                            },
+                            onSendToFriend = { handleSendToFriend(track) },
+                            onShare = { handleShareTrack(track) },
+                            onRemoveFromCurrentPlaylist = currentPlId?.let { plId ->
+                                {
+                                    libraryViewModel.removeTrackFromPlaylist(plId, track.canonicalId) { removed ->
+                                        toastController.show(
+                                            message = "Removed ${track.title}",
+                                            actionLabel = "Undo",
+                                            durationMs = 4_000L,
+                                            onAction = { libraryViewModel.restorePlaylistTrack(removed) }
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    friendPickerTrack?.let { tr ->
+                        AlertDialog(
+                            onDismissRequest = { friendPickerTrack = null },
+                            containerColor = SecondarySurface,
+                            title = { Text("Send \"${tr.title}\" to", style = MaterialTheme.typography.titleMedium) },
+                            text = {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    friendsState.friends.forEach { friend ->
+                                        Text(
+                                            text = "@${friend.handle}",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    friendsViewModel.sendTrackToFriend(friend.friendCode, tr, ::showToast)
+                                                    friendPickerTrack = null
+                                                }
+                                                .padding(vertical = 12.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { friendPickerTrack = null }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
+                    }
+
+                    // Non-blocking top status pill while resolving incoming shared links
+                    AnimatedVisibility(
+                        visible = incomingStatusText != null,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .specularGlass(RoundedCornerShape(14.dp))
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = LocalSonoraColors.current.accent
+                            )
+                            Text(
+                                text = incomingStatusText.orEmpty(),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    // Unified floating specular-glass 4-second Undo toast above the floating dock
+                    SonoraToastHost(
+                        controller = toastController,
+                        bottomPadding = if (nowPlayingOpen) 88.dp else 92.dp,
+                        modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
             }

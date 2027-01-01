@@ -26,6 +26,7 @@ import app.sonora.desktop.db.LikedSongEntity
 import app.sonora.desktop.db.PinnedItemEntity
 import app.sonora.desktop.db.SonoraDatabase
 import app.sonora.desktop.db.TrackSourceOverrideEntity
+import app.sonora.desktop.ui.components.SonoraToastEvent
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -162,6 +163,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
+
+    private val _richToastEvents = MutableSharedFlow<SonoraToastEvent>(extraBufferCapacity = 8)
+    val richToastEvents: SharedFlow<SonoraToastEvent> = _richToastEvents.asSharedFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
@@ -551,9 +555,42 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeFromQueue(index: Int) {
+        val state = _uiState.value
+        val removed = state.queue.getOrNull(index) ?: return
+        _uiState.update { prev ->
+            if (index !in prev.queue.indices) return@update prev
+            val next = prev.queue.toMutableList().apply { removeAt(index) }
+            val nextIdx = when {
+                next.isEmpty() -> -1
+                index < prev.currentIndex -> prev.currentIndex - 1
+                index == prev.currentIndex -> prev.currentIndex.coerceAtMost(next.lastIndex)
+                else -> prev.currentIndex
+            }
+            prev.copy(queue = next, currentIndex = nextIdx)
+        }
         SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
             svc.removeQueueItemInPlace(index)
         }
+        _richToastEvents.tryEmit(
+            SonoraToastEvent(
+                message = "Removed ${removed.title}",
+                actionLabel = "Undo",
+                durationMs = 4_000L,
+                onAction = {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val qTrack = toQueueTrackWithOffline(removed)
+                        val restoreIdx = index
+                        SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
+                            val targetSize = _uiState.value.queue.size
+                            svc.addTrackToQueueInPlace(qTrack)
+                            if (restoreIdx in 0 until targetSize) {
+                                svc.moveQueueItemInPlace(targetSize, restoreIdx)
+                            }
+                        }
+                    }
+                }
+            )
+        )
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -590,10 +627,26 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         val prev = _uiState.value.queue
         val prevIdx = _uiState.value.currentIndex.coerceAtLeast(0)
         if (prev.isEmpty()) return
-        _uiState.update { it.copy(undoClearQueue = prev, undoClearIndex = prevIdx) }
+        _uiState.update {
+            it.copy(
+                queue = emptyList(),
+                currentIndex = -1,
+                undoClearQueue = prev,
+                undoClearIndex = prevIdx
+            )
+        }
         SonoraPlaybackCoordinator.ensureServiceStarted(appCtx, requireForeground = false) { svc ->
             svc.loadQueueAndPlay(emptyList(), 0, false)
         }
+        _richToastEvents.tryEmit(
+            SonoraToastEvent(
+                message = "Queue cleared",
+                actionLabel = "Undo",
+                durationMs = 4_000L,
+                onAction = { restoreClearedQueue() },
+                onExpired = { dismissUndoClear() }
+            )
+        )
     }
 
     fun restoreClearedQueue() {
@@ -950,10 +1003,23 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleLike(track: NativeTrackItem) {
+        val prevState = _uiState.value
+        val wasLiked = track.canonicalId in prevState.likedIds
+        val nextLiked = !wasLiked
+
+        // Optimistic 0ms UI response before Room I/O completes
+        _uiState.update { state ->
+            val nextIds = if (nextLiked) state.likedIds + track.canonicalId else state.likedIds - track.canonicalId
+            val activeNow = state.currentTrack?.canonicalId == track.canonicalId
+            state.copy(
+                likedIds = nextIds,
+                isLiked = if (activeNow) nextLiked else state.isLiked
+            )
+        }
+        SonoraPlaybackCoordinator.service?.syncLikeStatusFromBridge(track.canonicalId, nextLiked)
+
         viewModelScope.launch(Dispatchers.IO) {
             val dao = db.likedSongDao()
-            val currentlyLiked = dao.isLiked(track.canonicalId)
-            val nextLiked = !currentlyLiked
             if (nextLiked) {
                 dao.upsert(
                     LikedSongEntity(
@@ -969,29 +1035,95 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                         likedAt = System.currentTimeMillis()
                     )
                 )
-                _toastEvents.tryEmit("Saved to Liked Songs")
+                _richToastEvents.tryEmit(SonoraToastEvent(message = "Saved to Liked Songs"))
             } else {
+                val previousEntity = dao.getAll().firstOrNull { it.canonicalId == track.canonicalId }
                 dao.deleteById(track.canonicalId)
-                _toastEvents.tryEmit("Removed from Liked Songs")
+                val hasDownload = runCatching {
+                    OfflineDownloadManager.getLocalAudioUri(appCtx, track.canonicalId) != null
+                }.getOrDefault(false)
+                if (hasDownload) {
+                    // Delay permanent offline file deletion for 4 seconds until Undo expires
+                    _richToastEvents.tryEmit(
+                        SonoraToastEvent(
+                            message = "Removed from Liked Songs",
+                            actionLabel = "Undo",
+                            durationMs = 4_000L,
+                            onAction = {
+                                _uiState.update { st ->
+                                    st.copy(
+                                        likedIds = st.likedIds + track.canonicalId,
+                                        isLiked = if (st.currentTrack?.canonicalId == track.canonicalId) true else st.isLiked
+                                    )
+                                }
+                                SonoraPlaybackCoordinator.service?.syncLikeStatusFromBridge(track.canonicalId, true)
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    if (previousEntity != null) dao.upsert(previousEntity)
+                                    else dao.upsert(
+                                        LikedSongEntity(
+                                            canonicalId = track.canonicalId,
+                                            title = track.title,
+                                            artist = track.artist,
+                                            album = track.album,
+                                            artworkUrl = track.artworkUrl,
+                                            durationMs = track.durationMs,
+                                            collectionId = track.collectionId,
+                                            sourceType = track.sourceType,
+                                            streamRef = track.streamRef ?: "sonora://pending/${track.canonicalId}",
+                                            likedAt = System.currentTimeMillis()
+                                        )
+                                    )
+                                }
+                            },
+                            onExpired = {
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    OfflineDownloadManager.removeDownload(appCtx, track.canonicalId)
+                                }
+                            }
+                        )
+                    )
+                } else {
+                    _richToastEvents.tryEmit(SonoraToastEvent(message = "Removed from Liked Songs"))
+                }
             }
-            SonoraPlaybackCoordinator.service?.syncLikeStatusFromBridge(track.canonicalId, nextLiked)
         }
     }
 
     fun togglePin(track: NativeTrackItem) {
+        val wasPinned = track.canonicalId in _uiState.value.pinnedIds
+        val pinId = "track:${track.canonicalId}"
+
+        // Optimistic 0ms UI update
+        if (wasPinned) {
+            _uiState.update { it.copy(pinnedIds = it.pinnedIds - track.canonicalId) }
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
             val dao = db.pinnedItemDao()
-            val pinId = "track:${track.canonicalId}"
             val existing = dao.getById(pinId)
             if (existing != null) {
                 dao.deleteById(pinId)
-                _toastEvents.tryEmit("Unpinned ${track.title}")
+                _richToastEvents.tryEmit(
+                    SonoraToastEvent(
+                        message = "Unpinned ${track.title}",
+                        actionLabel = "Undo",
+                        durationMs = 4_000L,
+                        onAction = {
+                            _uiState.update { it.copy(pinnedIds = it.pinnedIds + track.canonicalId) }
+                            viewModelScope.launch(Dispatchers.IO) {
+                                dao.upsert(existing)
+                            }
+                        }
+                    )
+                )
             } else {
                 val count = dao.countAll()
                 if (count >= 6) {
-                    _toastEvents.tryEmit("Pin limit reached (6 max)")
+                    _uiState.update { it.copy(pinnedIds = it.pinnedIds - track.canonicalId) }
+                    _richToastEvents.tryEmit(SonoraToastEvent(message = "Pin limit reached (6 max)"))
                     return@launch
                 }
+                _uiState.update { it.copy(pinnedIds = it.pinnedIds + track.canonicalId) }
                 dao.upsert(
                     PinnedItemEntity(
                         pinId = pinId,
@@ -1005,7 +1137,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                         pinnedAt = System.currentTimeMillis()
                     )
                 )
-                _toastEvents.tryEmit("Pinned to Library")
+                _richToastEvents.tryEmit(SonoraToastEvent(message = "Pinned to Library"))
             }
         }
     }

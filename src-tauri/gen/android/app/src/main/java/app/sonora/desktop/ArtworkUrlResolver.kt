@@ -75,44 +75,27 @@ object ArtworkUrlResolver {
         if (trimmed.isEmpty()) return null
 
         val lower = trimmed.lowercase()
-        if (lower.contains("mzstatic.com")) {
-            val plainDim = slot.appleDim.removeSuffix("bb")
-            return when {
-                APPLE_DIM_BB_REGEX.containsMatchIn(trimmed) ->
-                    trimmed.replace(APPLE_DIM_BB_REGEX, slot.appleDim)
-                APPLE_DIM_PLAIN_REGEX.containsMatchIn(trimmed) ->
-                    trimmed.replace(APPLE_DIM_PLAIN_REGEX, plainDim)
-                else -> trimmed
+        if (lower.contains("dzcdn.net") ||
+            lower.contains("lh3.googleusercontent.com") ||
+            lower.contains("yt3.ggpht.com") ||
+            lower.contains("yt3.googleusercontent.com") ||
+            lower.contains("mzstatic.com") ||
+            lower.contains("i.ytimg.com") ||
+            lower.contains("img.youtube.com") ||
+            lower.contains("/rest/getcoverart") ||
+            lower.contains("img.hearthis.at")
+        ) {
+            val tier = when (slot) {
+                ArtworkSlot.HERO -> ArtworkTier.HERO
+                ArtworkSlot.HERO_FALLBACK, ArtworkSlot.LOCK_SCREEN, ArtworkSlot.CARD -> ArtworkTier.CARD
+                ArtworkSlot.THUMB, ArtworkSlot.WIDGET -> ArtworkTier.THUMB
             }
-        }
-
-        if (lower.contains("/rest/getcoverart")) {
-            return if (SUBSONIC_SIZE_REGEX.containsMatchIn(trimmed)) {
-                trimmed.replace(SUBSONIC_SIZE_REGEX, "$1${slot.subsonicSize}")
-            } else {
-                val sep = if (trimmed.contains("?")) "&" else "?"
-                "$trimmed${sep}size=${slot.subsonicSize}"
+            if (slot == ArtworkSlot.HERO_FALLBACK && lower.contains("mzstatic.com")) {
+                return ArtworkUrlUpgrader.upgrade(trimmed, ArtworkTier.HERO)?.let {
+                    ArtworkUrlUpgrader.fallbackHeroUrl(it) ?: it
+                }
             }
-        }
-
-        if (lower.contains("i.ytimg.com") || lower.contains("img.youtube.com")) {
-            val variant = when (slot) {
-                ArtworkSlot.HERO, ArtworkSlot.HERO_FALLBACK, ArtworkSlot.LOCK_SCREEN, ArtworkSlot.CARD ->
-                    "maxresdefault.jpg"
-                ArtworkSlot.THUMB, ArtworkSlot.WIDGET ->
-                    "hqdefault.jpg"
-            }
-            if (YT_THUMB_VARIANT_REGEX.containsMatchIn(trimmed)) {
-                return trimmed.replace(YT_THUMB_VARIANT_REGEX, "$1$variant")
-            }
-        }
-
-        if (lower.contains("img.hearthis.at")) {
-            return if (slot == ArtworkSlot.THUMB) {
-                trimmed.replace("w500_h500", "w200_h200")
-            } else {
-                trimmed.replace("w200_h200", "w500_h500")
-            }
+            return ArtworkUrlUpgrader.upgrade(trimmed, tier)
         }
 
         return trimmed

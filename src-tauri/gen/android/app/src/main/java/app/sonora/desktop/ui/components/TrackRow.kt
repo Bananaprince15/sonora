@@ -204,11 +204,17 @@ fun TrackRow(
                             .background(SecondarySurface),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (track.artworkUrl != null) {
+                        val thumbUrl = remember(track.artworkUrl) {
+                            app.sonora.desktop.ArtworkUrlUpgrader.upgrade(
+                                track.artworkUrl,
+                                app.sonora.desktop.ArtworkTier.THUMB
+                            )
+                        }
+                        if (thumbUrl != null) {
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
-                                    .data(track.artworkUrl)
-                                    .size(160)
+                                    .data(thumbUrl)
+                                    .size(200)
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = track.title,

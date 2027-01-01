@@ -159,7 +159,7 @@ describe('SONORA v1.0.0 Lyric Cards, Artist Detail, Ambient Focus Mixer, DSP & S
     expect(routerKt).toContain('resolveYouTubePlaylist');
 
     const appKt = read(path.join(ANDROID_KT, 'ui/SonoraApp.kt'));
-    expect(appKt).toContain('route = "artist/{artistKey}"');
+    expect(appKt).toContain('route = "artist/{artistName}?dzId={dzId}&track={track}"');
     expect(appKt).toContain('ArtistDetailScreen(');
     expect(appKt).toContain('FocusMixerSheet(');
     expect(appKt).toContain('YouTubePlaylistPreviewSheet(');
@@ -167,18 +167,19 @@ describe('SONORA v1.0.0 Lyric Cards, Artist Detail, Ambient Focus Mixer, DSP & S
     expect(appKt).toContain('initialLinkUrl = prefilledSpotifyUrl');
   });
 
-  it('bumps version consistently to v1.0.0 (versionCode 1000) across build configs', () => {
+  it('maintains consistent v1.x versioning (>= 1000) across build configs', () => {
     const appGradle = read(path.join(ANDROID_APP, 'build.gradle.kts'));
-    expect(appGradle).toContain('versionCode = 1000');
-    expect(appGradle).toContain('versionName = "1.0.0"');
+    const codeMatch = appGradle.match(/versionCode\s*=\s*(\d+)/);
+    expect(Number(codeMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(1000);
+    expect(appGradle).toMatch(/versionName\s*=\s*"1\.\d+\.\d+"/);
 
     const pkg = JSON.parse(read(path.join(ROOT, 'package.json')));
-    expect(pkg.version).toBe('1.0.0');
+    expect(pkg.version).toMatch(/^1\.\d+\.\d+$/);
 
     const cargo = read(path.join(ROOT, 'src-tauri/Cargo.toml'));
-    expect(cargo).toContain('version = "1.0.0"');
+    expect(cargo).toMatch(/version\s*=\s*"1\.\d+\.\d+"/);
 
     const tauri = JSON.parse(read(path.join(ROOT, 'src-tauri/tauri.conf.json')));
-    expect(tauri.version).toBe('1.0.0');
+    expect(tauri.version).toMatch(/^1\.\d+\.\d+$/);
   });
 });

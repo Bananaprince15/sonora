@@ -48,10 +48,12 @@ fun PlaylistCollageArt(
     ) {
         when {
             !customArtworkUrl.isNullOrBlank() -> {
+                val tier = if (iconSize >= 36.dp) app.sonora.desktop.ArtworkTier.HERO else app.sonora.desktop.ArtworkTier.CARD
+                val url = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(customArtworkUrl, tier) ?: customArtworkUrl
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(customArtworkUrl)
-                        .size(360)
+                        .data(url)
+                        .size(if (iconSize >= 36.dp) coil.size.Size.ORIGINAL else coil.size.Size(360, 360))
                         .crossfade(true)
                         .build(),
                     contentDescription = contentDescription,
@@ -72,10 +74,12 @@ fun PlaylistCollageArt(
                 }
             }
             collageUrls.isNotEmpty() -> {
+                val tier = if (iconSize >= 36.dp) app.sonora.desktop.ArtworkTier.HERO else app.sonora.desktop.ArtworkTier.CARD
+                val url = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(collageUrls.first(), tier) ?: collageUrls.first()
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(collageUrls.first())
-                        .size(360)
+                        .data(url)
+                        .size(if (iconSize >= 36.dp) coil.size.Size.ORIGINAL else coil.size.Size(360, 360))
                         .crossfade(true)
                         .build(),
                     contentDescription = contentDescription,

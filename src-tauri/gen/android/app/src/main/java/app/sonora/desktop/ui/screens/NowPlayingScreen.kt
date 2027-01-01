@@ -77,9 +77,11 @@ import androidx.compose.ui.unit.sp
 import app.sonora.desktop.AudioVersionOption
 import app.sonora.desktop.SponsorSkipEvent
 import app.sonora.desktop.data.NativeTrackItem
+import app.sonora.desktop.ui.components.AudioRouteIndicator
 import app.sonora.desktop.ui.components.AudioVersionSheet
 import app.sonora.desktop.ui.components.ExpandingScrubber
 import app.sonora.desktop.ui.components.FluidMeshBackground
+import app.sonora.desktop.ui.components.HeroArtworkImage
 import app.sonora.desktop.ui.components.InlineSyncedLyric
 import app.sonora.desktop.ui.components.TrackActionSheet
 import app.sonora.desktop.ui.components.VolumeControlBar
@@ -90,12 +92,14 @@ import app.sonora.desktop.ui.icons.SonoraIcons
 import app.sonora.desktop.ui.theme.GroupedSurface
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.SecondarySurface
+import app.sonora.desktop.ui.theme.sonoraSharedArtwork
 import app.sonora.desktop.ui.theme.specularGlass
 import app.sonora.desktop.ui.theme.tabular
 import app.sonora.desktop.viewmodel.LyricsUiState
 import app.sonora.desktop.viewmodel.PlaybackUiState
 import app.sonora.desktop.viewmodel.PlaylistUiSummary
 import app.sonora.desktop.viewmodel.SonoraRepeatMode
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
@@ -133,7 +137,7 @@ fun NowPlayingScreen(
     onDownload: (NativeTrackItem) -> Unit,
     onAddToPlaylist: (String, NativeTrackItem) -> Unit,
     onGoToAlbum: ((String) -> Unit)?,
-    onGoToArtist: ((String) -> Unit)? = null,
+    onGoToArtist: ((artistName: String, knownTrackTitle: String?) -> Unit)? = null,
     onOpenFocusMixer: (() -> Unit)? = null,
     onOpenLyrics: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -176,7 +180,10 @@ fun NowPlayingScreen(
     var specDialogOpen by remember { mutableStateOf(false) }
     var seekFlashLabel by remember { mutableStateOf<String?>(null) }
     var seekFlashIsLeft by remember { mutableStateOf(false) }
+    var centerLikeFlash by remember { mutableStateOf(false) }
     var activeSponsorToast by remember { mutableStateOf<SponsorSkipEvent?>(null) }
+    val artDragX = remember { Animatable(0f) }
+    val swipeThresholdPx = with(density) { 72.dp.toPx() }
 
     LaunchedEffect(sponsorSkipEvents) {
         sponsorSkipEvents.collect { evt ->
@@ -187,6 +194,12 @@ fun NowPlayingScreen(
         if (activeSponsorToast != null) {
             delay(2_500L)
             activeSponsorToast = null
+        }
+    }
+    LaunchedEffect(centerLikeFlash) {
+        if (centerLikeFlash) {
+            delay(650L)
+            centerLikeFlash = false
         }
     }
 
@@ -309,12 +322,19 @@ fun NowPlayingScreen(
             } else {
                 Spacer(Modifier.weight(0.45f))
 
-                // Generous 88% width hero artwork with 18dp radius, Play/Pause breathing, & double-tap ±10s seek
+                // Generous 88% width hero artwork with shared bounds, swipe-to-skip, and 25/50/25 double-tap zones
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.88f)
                         .aspectRatio(1f)
+                        .sonoraSharedArtwork(
+                            key = "mini-art-${track.canonicalId}",
+                            shape = RoundedCornerShape(18.dp),
+                            useBounds = true
+                        )
                         .graphicsLayer {
+                            translationX = artDragX.value
+                            rotationZ = (artDragX.value / (swipeThresholdPx * 2f)).coerceIn(-1f, 1f) * 4f
                             scaleX = artScale
                             scaleY = artScale
                             shadowElevation = if (state.isPlaying) 52f else 20f
@@ -327,38 +347,76 @@ fun NowPlayingScreen(
                         .background(SecondarySurface)
                         .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
                         .pointerInput(track.canonicalId) {
+                            val velTracker = VelocityTracker()
+                            detectHorizontalDragGestures(
+                                onDragStart = { velTracker.resetTracking() },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    velTracker.addPosition(change.uptimeMillis, change.position)
+                                    scope.launch {
+                                        artDragX.snapTo((artDragX.value + dragAmount * 0.78f).coerceIn(-swipeThresholdPx * 2f, swipeThresholdPx * 2f))
+                                    }
+                                },
+                                onDragEnd = {
+                                    val vx = velTracker.calculateVelocity().x
+                                    val dx = artDragX.value
+                                    when {
+                                        dx < -swipeThresholdPx || vx < -900f -> {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            onSkipNext()
+                                        }
+                                        dx > swipeThresholdPx || vx > 900f -> {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            onSkipPrevious()
+                                        }
+                                    }
+                                    scope.launch {
+                                        artDragX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch {
+                                        artDragX.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium))
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(track.canonicalId) {
                             detectTapGestures(
                                 onDoubleTap = { offset ->
-                                    if (offset.x < size.width * 0.42f) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onSeekByDelta(-10_000L)
-                                        seekFlashIsLeft = true
-                                        seekFlashLabel = "-10s"
-                                    } else if (offset.x > size.width * 0.58f) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onSeekByDelta(10_000L)
-                                        seekFlashIsLeft = false
-                                        seekFlashLabel = "+10s"
+                                    when {
+                                        offset.x < size.width * 0.25f -> {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            onSeekByDelta(-10_000L)
+                                            seekFlashIsLeft = true
+                                            seekFlashLabel = "-10s"
+                                        }
+                                        offset.x > size.width * 0.75f -> {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            onSeekByDelta(10_000L)
+                                            seekFlashIsLeft = false
+                                            seekFlashLabel = "+10s"
+                                        }
+                                        else -> {
+                                            heartPopKey++
+                                            centerLikeFlash = true
+                                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                            onToggleLike(track)
+                                        }
                                     }
                                 }
                             )
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (track.artworkUrl != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(track.artworkUrl)
-                                .size(1000)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        PhIcon(SonoraIcons.MusicNote, null, tint = Color.White.copy(alpha = 0.35f), size = 64.dp)
-                    }
+                    HeroArtworkImage(
+                        rawUrl = track.artworkUrl,
+                        contentDescription = track.title,
+                        isArtistPortrait = false,
+                        placeholderCacheKey = track.artworkUrl,
+                        emptyIconSize = 64.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
 
                     Box(
                         modifier = Modifier
@@ -393,6 +451,28 @@ fun NowPlayingScreen(
                             )
                         }
                     }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = centerLikeFlash,
+                        enter = fadeIn(tween(120)),
+                        exit = fadeOut(tween(280)),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.50f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PhIcon(
+                                resId = SonoraIcons.HeartFill,
+                                contentDescription = null,
+                                tint = if (state.isLiked) colors.accent else Color.White,
+                                size = 34.dp
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.weight(0.65f))
@@ -424,7 +504,7 @@ fun NowPlayingScreen(
                             modifier = if (onGoToArtist != null && track.artist.isNotBlank()) {
                                 Modifier.clickable {
                                     onDismiss()
-                                    onGoToArtist(track.artist)
+                                    onGoToArtist(track.artist, track.title)
                                 }
                             } else Modifier
                         )
@@ -482,9 +562,9 @@ fun NowPlayingScreen(
                     playbackSpeed = state.playbackSpeed
                 )
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(6.dp))
 
-                // Isolated leaf: Custom Apple expanding Canvas scrubber + single centered spec badge
+                // Isolated leaf: Custom Apple expanding scrubber with fine-scrubbing & lyric preview
                 ExpandingScrubber(
                     positionMsFlow = positionMsFlow,
                     durationMs = state.durationMs.coerceAtLeast(track.durationMs),
@@ -493,10 +573,12 @@ fun NowPlayingScreen(
                     onSpecClick = { specDialogOpen = true },
                     sponsorSegments = state.sponsorSegments,
                     playbackSpeed = state.playbackSpeed,
-                    onSpeedClick = onOpenEqualizer
+                    onSpeedClick = onOpenEqualizer,
+                    syncedLines = lyricsState.lines,
+                    syncOffsetMs = lyricsState.offsetMs
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
 
                 // Tactile bare Phosphor transport controls
                 Row(
@@ -545,12 +627,17 @@ fun NowPlayingScreen(
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 // Isolated leaf: Hardware-synced STREAM_MUSIC volume bar
                 VolumeControlBar()
 
-                Spacer(Modifier.weight(0.45f))
+                Spacer(Modifier.height(6.dp))
+
+                // Live audio output route indicator + System Media Output Switcher trigger
+                AudioRouteIndicator()
+
+                Spacer(Modifier.weight(0.4f))
 
                 // Floating Specular Glass Utility Dock (4 clean Phosphor icons)
                 FloatingUtilityDock(
@@ -623,7 +710,7 @@ fun NowPlayingScreen(
                 { onDismiss(); onGoToAlbum?.invoke(cid) }
             },
             onGoToArtist = onGoToArtist?.takeIf { track.artist.isNotBlank() }?.let { open ->
-                { onDismiss(); open(track.artist) }
+                { onDismiss(); open(track.artist, track.title) }
             },
             onOpenFocusMixer = onOpenFocusMixer,
             onSwitchAudioVersion = {

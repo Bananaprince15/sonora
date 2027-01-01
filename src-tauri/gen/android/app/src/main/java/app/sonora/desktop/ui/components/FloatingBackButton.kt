@@ -9,11 +9,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import app.sonora.desktop.ui.icons.PhIcon
 import app.sonora.desktop.ui.icons.SonoraIcons
+import app.sonora.desktop.ui.theme.GlassFillObsidian
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.specularGlass
 
@@ -23,7 +25,8 @@ val DETAIL_TOP_CLEARANCE = 68.dp
 @Composable
 fun FloatingBackButton(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fillColor: Color = GlassFillObsidian
 ) {
     val colors = LocalSonoraColors.current
     val haptic = LocalHapticFeedback.current
@@ -32,7 +35,7 @@ fun FloatingBackButton(
             .statusBarsPadding()
             .padding(start = 16.dp, top = 12.dp)
             .size(44.dp)
-            .specularGlass(CircleShape)
+            .specularGlass(CircleShape, fillColor = fillColor)
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()

@@ -53,6 +53,7 @@ import app.sonora.desktop.ui.theme.GroupedSurface
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.OledBlack
 import app.sonora.desktop.ui.theme.SecondarySurface
+import app.sonora.desktop.ui.theme.sonoraSharedArtwork
 import app.sonora.desktop.ui.theme.tabular
 import app.sonora.desktop.viewmodel.HomeUiState
 import coil.compose.AsyncImage
@@ -451,8 +452,12 @@ private fun JumpBackInTile(
             contentAlignment = Alignment.Center
         ) {
             if (track.artworkUrl != null) {
+                val thumbUrl = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(
+                    track.artworkUrl,
+                    app.sonora.desktop.ArtworkTier.THUMB
+                ) ?: track.artworkUrl
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(track.artworkUrl).size(160).crossfade(true).build(),
+                    model = ImageRequest.Builder(context).data(thumbUrl).size(200).crossfade(true).build(),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -489,13 +494,18 @@ private fun AlbumCard(album: NativeAlbumItem, onClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
+                .sonoraSharedArtwork("art-alb-${album.collectionId}", RoundedCornerShape(12.dp))
                 .clip(RoundedCornerShape(12.dp))
                 .background(GroupedSurface),
             contentAlignment = Alignment.Center
         ) {
             if (album.artworkUrl != null) {
+                val cardUrl = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(
+                    album.artworkUrl,
+                    app.sonora.desktop.ArtworkTier.CARD
+                ) ?: album.artworkUrl
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(album.artworkUrl).size(360).crossfade(true).build(),
+                    model = ImageRequest.Builder(context).data(cardUrl).size(500).crossfade(true).build(),
                     contentDescription = album.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -545,8 +555,12 @@ private fun CompactChartSongRow(
             contentAlignment = Alignment.Center
         ) {
             if (track.artworkUrl != null) {
+                val thumbUrl = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(
+                    track.artworkUrl,
+                    app.sonora.desktop.ArtworkTier.THUMB
+                ) ?: track.artworkUrl
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(track.artworkUrl).size(160).crossfade(true).build(),
+                    model = ImageRequest.Builder(context).data(thumbUrl).size(200).crossfade(true).build(),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

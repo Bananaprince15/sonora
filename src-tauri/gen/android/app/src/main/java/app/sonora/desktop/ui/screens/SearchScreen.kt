@@ -27,13 +27,22 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,10 +67,29 @@ fun SearchScreen(
     onPlayTracks: (List<NativeTrackItem>, Int) -> Unit,
     onPlayNext: (NativeTrackItem) -> Unit,
     onAddToQueue: (NativeTrackItem) -> Unit,
-    onTrackMore: (NativeTrackItem) -> Unit
+    onTrackMore: (NativeTrackItem) -> Unit,
+    focusTrigger: Int = 0
 ) {
     val colors = LocalSonoraColors.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(state.query, TextRange(state.query.length)))
+    }
+
+    LaunchedEffect(state.query) {
+        if (textFieldValue.text != state.query) {
+            textFieldValue = TextFieldValue(state.query, TextRange(state.query.length))
+        }
+    }
+
+    LaunchedEffect(focusTrigger) {
+        if (focusTrigger > 0) {
+            textFieldValue = textFieldValue.copy(selection = TextRange(0, textFieldValue.text.length))
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -93,7 +121,7 @@ fun SearchScreen(
                 PhIcon(SonoraIcons.Search, null, tint = colors.textMuted, size = 18.dp)
                 Spacer(Modifier.width(10.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (state.query.isEmpty()) {
+                    if (textFieldValue.text.isEmpty()) {
                         Text(
                             text = "Songs, artists, albums",
                             style = MaterialTheme.typography.bodyLarge,
@@ -101,8 +129,11 @@ fun SearchScreen(
                         )
                     }
                     BasicTextField(
-                        value = state.query,
-                        onValueChange = onQueryChange,
+                        value = textFieldValue,
+                        onValueChange = { next ->
+                            textFieldValue = next
+                            if (next.text != state.query) onQueryChange(next.text)
+                        },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
                         cursorBrush = SolidColor(colors.accent),
@@ -110,14 +141,19 @@ fun SearchScreen(
                         keyboardActions = KeyboardActions(
                             onSearch = {
                                 keyboard?.hide()
-                                onSubmitQuery(state.query)
+                                onSubmitQuery(textFieldValue.text)
                             }
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
                     )
                 }
-                if (state.query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(30.dp)) {
+                if (textFieldValue.text.isNotEmpty()) {
+                    IconButton(onClick = {
+                        textFieldValue = TextFieldValue("")
+                        onQueryChange("")
+                    }, modifier = Modifier.size(30.dp)) {
                         PhIcon(SonoraIcons.Close, "Clear search", tint = colors.textMuted, size = 16.dp)
                     }
                 }

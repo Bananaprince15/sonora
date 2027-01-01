@@ -370,9 +370,28 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun removeTrackFromPlaylist(playlistId: String, canonicalId: String) {
+    fun removeTrackFromPlaylist(
+        playlistId: String,
+        canonicalId: String,
+        onRemoved: ((PlaylistTrackEntity) -> Unit)? = null
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
+            val existing = db.playlistDao().getTracksForPlaylist(playlistId)
+                .firstOrNull { it.canonicalId == canonicalId }
             db.playlistDao().deleteTrackFromPlaylist(playlistId, canonicalId)
+            if (existing != null) {
+                onRemoved?.invoke(existing)
+            }
+        }
+    }
+
+    fun restorePlaylistTrack(entity: PlaylistTrackEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.playlistDao().upsertTracks(listOf(entity))
+            val pl = db.playlistDao().getPlaylistById(entity.playlistId)
+            if (pl != null) {
+                db.playlistDao().updatePlaylistMeta(pl.id, pl.name, pl.description, System.currentTimeMillis())
+            }
         }
     }
 

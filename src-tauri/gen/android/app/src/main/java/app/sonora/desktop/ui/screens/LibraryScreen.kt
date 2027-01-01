@@ -50,6 +50,7 @@ import app.sonora.desktop.ui.theme.GroupedSurface
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.OledBlack
 import app.sonora.desktop.ui.theme.SecondarySurface
+import app.sonora.desktop.ui.theme.sonoraSharedArtwork
 import app.sonora.desktop.ui.theme.tabular
 import app.sonora.desktop.viewmodel.LibraryUiState
 import app.sonora.desktop.viewmodel.PlaylistUiSummary
@@ -264,13 +265,18 @@ fun LibraryScreen(
                             Box(
                                 modifier = Modifier
                                     .size(132.dp)
+                                    .sonoraSharedArtwork("art-alb-${rel.collectionId}", RoundedCornerShape(12.dp))
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(GroupedSurface),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (!rel.artworkUrl.isNullOrBlank()) {
+                                    val cardUrl = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(
+                                        rel.artworkUrl,
+                                        app.sonora.desktop.ArtworkTier.CARD
+                                    ) ?: rel.artworkUrl
                                     AsyncImage(
-                                        model = ImageRequest.Builder(context).data(rel.artworkUrl).size(300).crossfade(true).build(),
+                                        model = ImageRequest.Builder(context).data(cardUrl).size(500).crossfade(true).build(),
                                         contentDescription = rel.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -316,10 +322,16 @@ fun LibraryScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (!artist.artworkUrl.isNullOrBlank()) {
+                                    val cardUrl = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(
+                                        artist.artworkUrl,
+                                        app.sonora.desktop.ArtworkTier.CARD,
+                                        isArtistPortrait = true
+                                    ) ?: artist.artworkUrl
                                     AsyncImage(
-                                        model = ImageRequest.Builder(context).data(artist.artworkUrl).size(200).crossfade(true).build(),
+                                        model = ImageRequest.Builder(context).data(cardUrl).size(280).crossfade(true).build(),
                                         contentDescription = artist.name,
                                         contentScale = ContentScale.Crop,
+                                        alignment = androidx.compose.ui.BiasAlignment(0f, -0.25f),
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
@@ -493,7 +505,9 @@ private fun PlaylistSummaryRow(
             customArtworkUrl = playlist.artworkUrl,
             collageUrls = playlist.collageUrls,
             contentDescription = playlist.name,
-            modifier = Modifier.size(58.dp),
+            modifier = Modifier
+                .size(58.dp)
+                .sonoraSharedArtwork("art-pl-${playlist.id}", RoundedCornerShape(10.dp)),
             shape = RoundedCornerShape(10.dp),
             iconSize = 22.dp
         )

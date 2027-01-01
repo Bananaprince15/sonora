@@ -62,6 +62,7 @@ import app.sonora.desktop.ui.theme.GroupedSurface
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.OledBlack
 import app.sonora.desktop.ui.theme.SecondarySurface
+import app.sonora.desktop.ui.theme.sonoraSharedArtwork
 import app.sonora.desktop.ui.theme.tabular
 import app.sonora.desktop.viewmodel.LibraryUiState
 import app.sonora.desktop.viewmodel.LibraryViewModel
@@ -114,20 +115,19 @@ fun AlbumDetailScreen(
                         Box(
                             modifier = Modifier
                                 .size(224.dp)
+                                .sonoraSharedArtwork("art-alb-$collectionId", RoundedCornerShape(14.dp))
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(GroupedSurface),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (album?.artworkUrl != null) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(album.artworkUrl).size(720).crossfade(true).build(),
-                                    contentDescription = album.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                PhIcon(SonoraIcons.MusicNote, null, tint = colors.textMuted, size = 40.dp)
-                            }
+                            app.sonora.desktop.ui.components.HeroArtworkImage(
+                                rawUrl = album?.artworkUrl,
+                                contentDescription = album?.title ?: "Album",
+                                isArtistPortrait = false,
+                                placeholderCacheKey = album?.artworkUrl,
+                                emptyIconSize = 40.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                         Spacer(Modifier.height(18.dp))
                         Text(
@@ -289,7 +289,9 @@ fun PlaylistDetailScreen(
                         customArtworkUrl = playlistSummary?.artworkUrl,
                         collageUrls = collage,
                         contentDescription = title,
-                        modifier = Modifier.size(196.dp),
+                        modifier = Modifier
+                            .size(196.dp)
+                            .sonoraSharedArtwork("art-pl-$routeKey", RoundedCornerShape(16.dp)),
                         shape = RoundedCornerShape(16.dp),
                         iconSize = 44.dp
                     )

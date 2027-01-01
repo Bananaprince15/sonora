@@ -59,6 +59,9 @@ object SonoraIcons {
     val CloudRain = R.drawable.ic_ph_cloud_rain
     val User = R.drawable.ic_ph_user
     val Bell = R.drawable.ic_ph_bell
+    val Bluetooth = R.drawable.ic_ph_bluetooth
+    val Headphones = R.drawable.ic_ph_headphones
+    val Usb = R.drawable.ic_ph_usb
 }
 
 @Composable

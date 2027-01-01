@@ -45,9 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.sonora.desktop.ui.icons.PhIcon
 import app.sonora.desktop.ui.icons.SonoraIcons
+import app.sonora.desktop.ArtworkTier
+import app.sonora.desktop.ArtworkUrlUpgrader
 import app.sonora.desktop.ui.theme.FigtreeFontFamily
 import app.sonora.desktop.ui.theme.LocalSonoraColors
 import app.sonora.desktop.ui.theme.SecondarySurface
+import app.sonora.desktop.ui.theme.sonoraSharedArtwork
 import app.sonora.desktop.ui.theme.specularGlass
 import app.sonora.desktop.viewmodel.PlaybackUiState
 import coil.compose.AsyncImage
@@ -169,22 +172,37 @@ fun SonoraFloatingBar(
                         .padding(start = 7.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Circular 42dp Coil Artwork
+                    // Circular 42dp Coil Artwork with shared bounds continuity into Now Playing hero
+                    val miniArtUrl = remember(displayTrack?.artworkUrl) {
+                        ArtworkUrlUpgrader.upgrade(
+                            displayTrack?.artworkUrl,
+                            ArtworkTier.THUMB
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(42.dp)
+                            .then(
+                                if (displayTrack != null) {
+                                    Modifier.sonoraSharedArtwork(
+                                        key = "mini-art-${displayTrack.canonicalId}",
+                                        shape = CircleShape,
+                                        useBounds = true
+                                    )
+                                } else Modifier
+                            )
                             .clip(CircleShape)
                             .background(SecondarySurface),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (displayTrack?.artworkUrl != null) {
+                        if (miniArtUrl != null) {
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
-                                    .data(displayTrack.artworkUrl)
-                                    .size(160)
+                                    .data(miniArtUrl)
+                                    .size(200)
                                     .crossfade(true)
                                     .build(),
-                                contentDescription = displayTrack.title,
+                                contentDescription = displayTrack?.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )

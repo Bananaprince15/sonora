@@ -746,9 +746,13 @@ object NativeCatalogRepository {
                         return AlbumDetailResult(false, null, emptyList(), "Deezer returned HTTP ${resp.code}")
                     }
                     val obj = JSONObject(resp.body?.string().orEmpty())
-                    val cover = obj.optString("cover_xl").takeIf { it.isNotBlank() }
+                    val rawCover = obj.optString("cover_xl").takeIf { it.isNotBlank() }
                         ?: obj.optString("cover_big").takeIf { it.isNotBlank() }
                         ?: fallbackArt
+                    val cover = app.sonora.desktop.ArtworkUrlUpgrader.upgrade(
+                        rawCover,
+                        app.sonora.desktop.ArtworkTier.HERO
+                    ) ?: rawCover
                     val albumTitle = obj.optString("title").ifBlank { fallbackTitle.ifBlank { "Album" } }
                     val artistName = obj.optJSONObject("artist")?.optString("name").orEmpty().ifBlank { fallbackArtist.ifBlank { "Unknown Artist" } }
                     val album = NativeAlbumItem(
